@@ -16,14 +16,29 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 [[HISTORY004]]
+
 === Querying the Past
 
-There are four ways to read data as of a past time. They differ in what
-is read as of that time:
+To read data as it was at a past time, use a *historical session*. It
+reads everything as of one time: the objects it returns, every
+relationship you navigate from them at any depth, and every query you
+run in it. Since each transaction writes all of its history with one
+time (see
+xref:{relativedir}/history003.adoc#HISTORY003A[One Time for Each Transaction]),
+a historical session sees all of the changes of a transaction or none
+of them, so the object graph it reads is one that existed.
+
+To read only part of a query's results as of a past time, three
+single-query options remain. They differ in what they read as of that
+time:
 
 [cols="<,<,<",options="header"]
 |===
 |Approach |Read as of the time |Read as current data
+|Historical session (recommended)
+|Every object read, every relationship navigated, and every query run
+in it
+|Nothing
 |JPQL `AS OF` clause
 |The selected entities and values, the tables in the `FROM` clause and
 its joins, and relationships fetched with `JOIN FETCH`
@@ -37,15 +52,69 @@ relationships of the results
 |As the hint; with `cascadeAllParts()`, also the relationships of the
 results
 |Other relationships, unless `cascadeAllParts()` is set
-|Historical session
-|Every object read, and every relationship navigated
-|Nothing
 |===
 
 Entities read as of a past time are not managed and are not stored in
 the shared cache, so they never replace the current state: changing
 them has no effect on the database. A managed entity of the persistence
 context keeps its current state.
+
+Past rows are read only from the history tables. Rows that existed
+before history was turned on are seen only once they are copied there
+(see
+xref:{relativedir}/history002.adoc#HISTORY002D[Task 4: Copy the Existing Rows]).
+
+[[HISTORY004D]]
+
+==== Using a Historical Session
+
+A historical session reads everything as of one time: the objects it
+returns, every relationship you navigate from them, at any depth, and
+every query you run in it, whose conditions use the values of that time.
+It has its own cache, so an object read twice is the same instance, and
+objects that refer to the same object share it. It is read-only: it
+refuses transactions and units of work.
+
+Acquire it from a client session of the persistence unit's server
+session:
+
+[source,java]
+----
+Server server = JpaHelper.getServerSession(emf);
+Session client = server.acquireClientSession();
+try {
+    Session past = client.acquireHistoricalSession(new AsOfClause(lastYear));
+
+    Employee pastBob = (Employee) past.readObject(Employee.class,
+        new ExpressionBuilder().get("id").equal(1L));
+    String city = pastBob.getAddress().getCity();          // as of lastYear
+    List<Phone> phones = pastBob.getPhones();               // as of lastYear
+    Set<String> nicknames = pastBob.getNicknames();         // as of lastYear
+} finally {
+    client.release();
+}
+----
+
+Queries run in the session select by the values of that time:
+
+[source,java]
+----
+// The employees who earned more than 50,000 at that time, as they were then
+List<?> earners = past.readAllObjects(Employee.class,
+    new ExpressionBuilder().get("salary").greaterThan(50000));
+
+ReadAllQuery query = new ReadAllQuery(Employee.class);
+query.setSelectionCriteria(query.getExpressionBuilder()
+    .get("address").get("city").equal("Ottawa"));
+List<?> inOttawa = (List<?>) past.executeQuery(query);
+----
+
+Acquire one historical session for each time you read, and release its
+client session when you are done.
+
+A historical session cannot be acquired from a server session, a unit
+of work, or a JPA entity manager; acquire a client session first.
+Without a `HistoryPolicy`, a historical session needs Oracle Flashback.
 
 [[HISTORY004A]]
 
@@ -93,9 +162,8 @@ Employee pastBob = em.createQuery(
 
 A relationship of the result that is not fetched in the query is
 loaded with its current data when it is accessed. To navigate past
-object graphs, use the query hints described in
-link:#HISTORY004B[Using the history.as-of Query Hint] or a historical
-session (see link:#HISTORY004D[Using a Historical Session]).
+object graphs, use a historical session (see
+link:#HISTORY004D[Using a Historical Session]).
 
 `AS OF SCN` reads as of an Oracle system change number and needs Oracle
 Flashback.
@@ -156,36 +224,3 @@ List<?> employees = (List<?>) JpaHelper.getEntityManager(em).getActiveSession().
 Call `query.cascadeAllParts()` as well to read the query's relationships
 as of the same time, both those joined in the query and those loaded
 later.
-
-[[HISTORY004D]]
-
-==== Using a Historical Session
-
-A historical session reads everything as of one time: the objects it
-returns and every relationship you navigate from them, at any depth. It
-has its own cache, so an object read twice is the same instance. It is
-read-only: it refuses transactions and units of work.
-
-Acquire it from a client session of the persistence unit's server
-session:
-
-[source,java]
-----
-Server server = JpaHelper.getServerSession(emf);
-Session client = server.acquireClientSession();
-try {
-    Session past = client.acquireHistoricalSession(new AsOfClause(lastYear));
-
-    Employee pastBob = (Employee) past.readObject(Employee.class,
-        new ExpressionBuilder().get("id").equal(1L));
-    String city = pastBob.getAddress().getCity();          // as of lastYear
-    List<Phone> phones = pastBob.getPhones();               // as of lastYear
-    Set<String> nicknames = pastBob.getNicknames();         // as of lastYear
-} finally {
-    client.release();
-}
-----
-
-A historical session cannot be acquired from a server session, a unit
-of work, or a JPA entity manager; acquire a client session first.
-Without a `HistoryPolicy`, a historical session needs Oracle Flashback.

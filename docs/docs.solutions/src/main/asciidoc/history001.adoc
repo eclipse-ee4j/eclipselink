@@ -62,13 +62,13 @@ in the same transaction as the change. See
 xref:{relativedir}/history003.adoc#HISTORY003[How History Is Written].
 If your database maintains the history tables itself, for example with
 triggers, EclipseLink can use them for queries only.
-* *Querying one point in time.* A JPQL `AS OF` clause, the
-`eclipselink.history.as-of` query hint, or an `AsOfClause` on a native
-query reads entities as of a past time. See
+* *Reading the data as of a time.* A historical session reads every
+object, every relationship you navigate and every query you run as of
+the same time, and is the recommended way to read the past. See
 xref:{relativedir}/history004.adoc#HISTORY004[Querying the Past].
-* *Reading a whole object graph as of a time.* A historical session
-reads every object, and every relationship you navigate, as of the
-same time.
+* *Querying one point in time in a single query.* A JPQL `AS OF`
+clause, the `eclipselink.history.as-of` query hint, or an `AsOfClause`
+on a native query reads a query's entities as of a past time.
 * *Listing versions.* A version entity, a read-only entity mapped to a
 history table, lists every version of a row, which a point-in-time query cannot do.
 See xref:{relativedir}/history005.adoc#HISTORY005[Working with Versions].

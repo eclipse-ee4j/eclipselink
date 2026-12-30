@@ -117,11 +117,12 @@ change therefore finds the row with the values it had before the
 change. EclipseLink logs a message the first time it writes a missing
 version for a policy.
 
-So there is no need to copy the existing rows into the history tables
-when history is turned on; they get their first version when they first
-change. To read existing rows as of a past time before they change, copy
-them into the history tables yourself, with a start of your choice and a
-`NULL` end.
+This keeps the history of a changed row whole when its rows were not
+copied into the history tables. It does not replace the copy described
+in
+xref:{relativedir}/history002.adoc#HISTORY002D[Task 4: Copy the Existing Rows]:
+rows that no transaction changes get no version, so they are not seen
+when the past is read.
 
 The previous values come from the unit of work: the original values of
 the changed attributes, and the deleted object. EclipseLink does not write

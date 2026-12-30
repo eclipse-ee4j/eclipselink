@@ -24,6 +24,8 @@ import static org.junit.Assert.assertTrue;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 import jakarta.persistence.CollectionTable;
@@ -48,12 +50,17 @@ import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.Table;
 
 import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.history.AsOfClause;
+import org.eclipse.persistence.jpa.JpaHelper;
+import org.eclipse.persistence.sessions.server.ClientSession;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.history.HistoryPolicy;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.queries.DeleteAllQuery;
+import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.server.ServerSession;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
@@ -80,7 +87,9 @@ import org.junit.runner.RunWith;
  * deleted in one transaction leaves no version;
  * <li>a row with no open version, for example one that existed before history was turned on, gets
  * the version it is missing, with its previous values, when it is updated or deleted;
- * <li>the table of a JOINED subclass gets history only if the inherited policy names a history table for it.
+ * <li>the table of a JOINED subclass gets history only if the inherited policy names a history table for it;
+ * <li>a historical session at a fixed time reads the whole object graph, and runs queries, as of that time:
+ * all of a transaction or none of it.
  * </ul>
  */
 @RunWith(EmfRunner.class)
@@ -630,6 +639,24 @@ public class TestHistoryTransactionTime {
                 }
                 assertNull(versions.get(rounds)[3]);
             }
+            // At the time of every transaction, a historical session sees each employee with both changes of one
+            // transaction (two flushes), never one of them.
+            for (Object[] start : rows("SELECT DISTINCT ROW_START FROM HT_EMP_HIST")) {
+                ClientSession client = JpaHelper.getServerSession(factory).acquireClientSession();
+                try {
+                    Session past = client.acquireHistoricalSession(new AsOfClause(toTimestamp(start[0])));
+                    List<?> employees = past.readAllObjects(HEmployee.class);
+                    assertEquals(factory + " as of " + start[0], threads, employees.size());
+                    for (Object each : employees) {
+                        HEmployee employee = (HEmployee) each;
+                        String expected = employee.getSalary() == 0 ? "E" + (employee.getId() - 100)
+                                : "E" + employee.getId() + "." + employee.getSalary();
+                        assertEquals(factory + " as of " + start[0], expected, employee.getName());
+                    }
+                } finally {
+                    client.release();
+                }
+            }
 
             // The first transaction to write is stamped first, though it commits last.
             createTables();
@@ -891,6 +918,371 @@ public class TestHistoryTransactionTime {
         }
     }
 
+    /** The history tables that a transaction can write. */
+    private static final String[] HISTORY_TABLES = {"HT_EMP_HIST", "HT_EMP_X_HIST", "HT_EMP_PROJ_HIST", "HT_EMP_NICK_HIST",
+            "HT_DEPT_HIST", "HT_PERSON_HIST", "HT_MANAGER_HIST"};
+
+    /**
+     * A historical session at a fixed time reads the whole object graph as it was after the last transaction
+     * that committed before that time: every table, secondary table, join table and collection table, and
+     * every relationship navigated, all of one transaction or none of it. Checked at, between and before the
+     * time of each transaction, including one with two flushes, one that inserts and deletes an employee, and
+     * the delete of the employee.
+     */
+    @Test
+    public void testHistoricalSessionReadsOneTransactionAtATime() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            Map<Timestamp, String> states = new TreeMap<>();
+            inTransaction(factory, em -> {
+                HDepartment sales = new HDepartment(1, "Sales");
+                em.persist(sales);
+                em.persist(new HDepartment(2, "Support"));
+                HProject p1 = new HProject(1, "P1");
+                em.persist(p1);
+                em.persist(new HProject(2, "P2"));
+                em.persist(new HProject(3, "P3"));
+                HEmployee ann = new HEmployee(10, "Ann", 100);
+                ann.getAddress().setCity("Toronto");
+                ann.getAddress().setStreet("Main");
+                ann.setNote("n1");
+                ann.setDept(sales);
+                ann.getProjects().add(p1);
+                ann.getNicknames().add("Annie");
+                em.persist(ann);
+            });
+            states.put(lastHistoryTime(), current(factory, 10L));
+            pause();
+            inTransaction(factory, em -> {
+                HEmployee ann = em.find(HEmployee.class, 10L);
+                ann.setSalary(110);
+                em.flush();
+                pause();
+                ann.getProjects().add(em.find(HProject.class, 2L));
+                ann.getNicknames().add("A");
+                ann.setSalary(115);
+            });
+            states.put(lastHistoryTime(), current(factory, 10L));
+            pause();
+            inTransaction(factory, em -> {
+                HEmployee ann = em.find(HEmployee.class, 10L);
+                ann.getDept().setName("Sales East");
+                ann.getAddress().setCity("Ottawa");
+                ann.getProjects().remove(0);
+                ann.setNote("n2");
+            });
+            states.put(lastHistoryTime(), current(factory, 10L));
+            pause();
+            inTransaction(factory, em -> {
+                HEmployee ann = em.find(HEmployee.class, 10L);
+                ann.setDept(em.find(HDepartment.class, 2L));
+                ann.getNicknames().clear();
+                ann.setAddress(null);
+                ann.getProjects().add(em.find(HProject.class, 3L));
+            });
+            states.put(lastHistoryTime(), current(factory, 10L));
+            pause();
+            inTransaction(factory, em -> {
+                HEmployee bob = new HEmployee(11, "Bob", 50);
+                bob.getNicknames().add("B");
+                em.persist(bob);
+                em.flush();
+                em.remove(bob);
+                em.find(HEmployee.class, 10L).setSalary(120);
+            });
+            states.put(lastHistoryTime(), current(factory, 10L));
+            pause();
+            inTransaction(factory, em -> em.remove(em.find(HEmployee.class, 10L)));
+            states.put(lastHistoryTime(), null);
+
+            List<Timestamp> times = new ArrayList<>(states.keySet());
+            assertEquals(factory + ": one time per transaction " + times, 6, times.size());
+            assertEquals("before the first transaction", null, pastState(factory, earlier(times.get(0)), 10L));
+            for (int i = 0; i < times.size(); i++) {
+                Timestamp time = times.get(i);
+                String expected = states.get(time);
+                assertEquals(factory + ": as of transaction " + (i + 1), expected, pastState(factory, time, 10L));
+                if (i + 1 < times.size()) {
+                    assertEquals(factory + ": between transactions " + (i + 1) + " and " + (i + 2), expected,
+                            pastState(factory, between(time, times.get(i + 1)), 10L));
+                    assertEquals(factory + ": just before transaction " + (i + 2), expected,
+                            pastState(factory, earlier(times.get(i + 1)), 10L));
+                }
+                assertEquals("an employee inserted and deleted in one transaction is never seen", null,
+                        pastState(factory, time, 11L));
+                assertEquals(factory + ": employees as of transaction " + (i + 1), expected == null ? 0 : 1,
+                        pastEmployees(factory, time, null).size());
+                assertEquals(factory + ": employees in Ottawa as of transaction " + (i + 1),
+                        expected != null && expected.contains("address Ottawa/") ? 1 : 0, pastInCity(factory, time, "Ottawa"));
+            }
+        }
+    }
+
+    /**
+     * A query that a historical session runs selects by the past values, and the objects it returns are those of
+     * that time; an object read twice is the same instance; and the session refuses to write.
+     */
+    @Test
+    public void testHistoricalSessionQueriesAndIdentity() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                HDepartment sales = new HDepartment(1, "Sales");
+                em.persist(sales);
+                for (int id = 1; id <= 3; id++) {
+                    HEmployee employee = new HEmployee(id, "E" + id, 100 * id);
+                    employee.setDept(sales);
+                    em.persist(employee);
+                }
+            });
+            Timestamp first = lastHistoryTime();
+            pause();
+            inTransaction(factory, em -> {
+                em.find(HEmployee.class, 1L).setSalary(500);
+                em.find(HEmployee.class, 3L).setSalary(50);
+                em.find(HDepartment.class, 1L).setName("Sales East");
+            });
+            Timestamp second = lastHistoryTime();
+
+            assertEquals(factory.toString(), List.of(2L, 3L), pastEmployees(factory, first, 150));
+            assertEquals(factory.toString(), List.of(1L, 2L), pastEmployees(factory, second, 150));
+
+            ClientSession client = JpaHelper.getServerSession(factory).acquireClientSession();
+            try {
+                Session past = client.acquireHistoricalSession(new AsOfClause(first));
+                HEmployee one = (HEmployee) past.readObject(HEmployee.class, new ExpressionBuilder().get("id").equal(1L));
+                HEmployee again = (HEmployee) past.readObject(HEmployee.class, new ExpressionBuilder().get("id").equal(1L));
+                assertTrue("one instance per object in a historical session", one == again);
+                assertEquals(Integer.valueOf(100), one.getSalary());
+                HEmployee two = (HEmployee) past.readObject(HEmployee.class, new ExpressionBuilder().get("id").equal(2L));
+                assertTrue("employees share their past department", one.getDept() == two.getDept());
+                assertEquals("Sales", one.getDept().getName());
+                try {
+                    past.acquireUnitOfWork();
+                    org.junit.Assert.fail("a historical session must not write");
+                } catch (RuntimeException expected) {
+                    // refused
+                }
+            } finally {
+                client.release();
+            }
+            try (EntityManager em = factory.createEntityManager()) {
+                assertEquals("the current state is not replaced", Integer.valueOf(500), em.find(HEmployee.class, 1L).getSalary());
+                assertEquals("Sales East", em.find(HEmployee.class, 1L).getDept().getName());
+            }
+        }
+    }
+
+    /**
+     * Rows that existed before history, copied into the history tables once as the guide says: a historical session
+     * reads the whole previous graph before the first change and the whole new one after it, and nothing before
+     * the copy.
+     */
+    @Test
+    public void testHistoricalSessionReadsCopiedExistingRows() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            existingEmployee();
+            // a whole second: SQL Server reads a literal with milliseconds as DATETIME, in steps of 1/300 s
+            Timestamp copied = new Timestamp((System.currentTimeMillis() - 3_600_000) / 1000 * 1000);
+            copyIntoHistory(copied);
+            String before = current(factory, 10L);
+            pause();
+            changeExistingEmployee(factory);
+            Timestamp time = lastHistoryTime();
+            String after = current(factory, 10L);
+            assertEquals(factory + ": the copied state", before, pastState(factory, earlier(time), 10L));
+            assertEquals(factory + ": just after the copy", before, pastState(factory, secondLater(copied), 10L));
+            assertEquals(factory.toString(), after, pastState(factory, time, 10L));
+            assertEquals(factory + ": before the copy", null, pastState(factory, secondEarlier(copied), 10L));
+            for (String table : HISTORY_TABLES) {
+                for (Object[] row : rows("SELECT ROW_START FROM " + table)) {
+                    assertTrue("no missing version is needed in " + table, !unknownStart().equals(toTimestamp(row[0])));
+                }
+            }
+        }
+    }
+
+    /**
+     * Rows that existed before history and were not copied: a historical session sees only the rows that a
+     * transaction changed (with their missing versions), not the rows no transaction has changed yet.
+     */
+    @Test
+    public void testHistoricalSessionWithoutCopiedRows() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            existingEmployee();
+            pause();
+            changeExistingEmployee(factory);
+            Timestamp time = lastHistoryTime();
+            String past = pastState(factory, earlier(time), 10L);
+            assertTrue(factory + ": " + past, past.startsWith("Ann, salary 100, address Toronto/Main, note old, dept null, projects ["));
+            assertTrue("only the removed project and nickname have a version: " + past,
+                    past.matches(".*projects \\[[56]\\], nicknames \\[A\\]"));
+            String now = pastState(factory, time, 10L);
+            assertEquals(factory.toString(), "Ann, salary 200, address Ottawa/Main, note new, dept null, projects [], nicknames []", now);
+            assertEquals(factory + ": before the unknown start", null, pastState(factory, secondEarlier(unknownStart()), 10L));
+        }
+    }
+
+    private static void changeExistingEmployee(EntityManagerFactory factory) {
+        inTransaction(factory, em -> {
+            HEmployee ann = em.find(HEmployee.class, 10L);
+            ann.setSalary(200);
+            ann.getAddress().setCity("Ottawa");
+            ann.setNote("new");
+            ann.setDept(em.find(HDepartment.class, 2L));
+            ann.getProjects().remove(0);
+            ann.getNicknames().remove("A");
+        });
+    }
+
+    /** Copies the current rows into the history tables as open versions, as the guide describes. */
+    private void copyIntoHistory(Timestamp start) {
+        String ts = "CAST(? AS " + timestampType() + ")";
+        String[][] tables = {{"HT_DEPT", "ID, NAME"}, {"HT_EMP", "ID, NAME, SALARY, CITY, STREET, DEPT_ID"}, {"HT_EMP_X", "ID, NOTE"},
+                {"HT_EMP_PROJ", "EMP_ID, PROJ_ID"}, {"HT_EMP_NICK", "EMP_ID, NICK"}};
+        for (String[] table : tables) {
+            inTransaction(localEmf, em -> em.createNativeQuery("INSERT INTO " + table[0] + "_HIST (" + table[1] + ", ROW_START) SELECT "
+                    + table[1] + ", " + ts + " FROM " + table[0]).setParameter(1, start).executeUpdate());
+        }
+    }
+
+    /** A historical session reads a JOINED subclass from the history tables of both of its tables, as of one time. */
+    @Test
+    public void testHistoricalSessionReadsJoinedSubclass() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> em.persist(new HManager(20, "Bob", 1)));
+            Timestamp first = lastHistoryTime();
+            pause();
+            inTransaction(factory, em -> {
+                HManager bob = em.find(HManager.class, 20L);
+                bob.setName("Robert");
+                bob.setGrade(2);
+            });
+            Timestamp second = lastHistoryTime();
+            pause();
+            inTransaction(factory, em -> em.find(HManager.class, 20L).setGrade(3));
+            Timestamp third = lastHistoryTime();
+            assertEquals(factory.toString(), "HManager Bob 1", pastPerson(factory, first, 20L));
+            assertEquals(factory.toString(), "HManager Robert 2", pastPerson(factory, second, 20L));
+            assertEquals(factory.toString(), "HManager Robert 2", pastPerson(factory, earlier(third), 20L));
+            assertEquals(factory.toString(), "HManager Robert 3", pastPerson(factory, third, 20L));
+            assertEquals(factory.toString(), null, pastPerson(factory, earlier(first), 20L));
+        }
+    }
+
+    /** The latest time that any transaction wrote to a history table. */
+    private Timestamp lastHistoryTime() {
+        Timestamp last = null;
+        for (String table : HISTORY_TABLES) {
+            for (Object[] row : rows("SELECT MAX(ROW_START), MAX(ROW_END) FROM " + table)) {
+                for (Object value : row) {
+                    if (value != null && (last == null || after(value, last))) {
+                        last = toTimestamp(value);
+                    }
+                }
+            }
+        }
+        return last;
+    }
+
+    private static Timestamp earlier(Timestamp time) {
+        // a millisecond earlier, at most
+        return new Timestamp(time.getTime() - 1);
+    }
+
+    /**
+     * A second earlier, for a time in whole seconds: SQL Server reads a literal with milliseconds (bind parameters
+     * off) as DATETIME, which can round it up to the time itself.
+     */
+    private static Timestamp secondEarlier(Timestamp time) {
+        return new Timestamp(time.getTime() - 1000);
+    }
+
+    private static Timestamp secondLater(Timestamp time) {
+        return new Timestamp(time.getTime() + 1000);
+    }
+
+    private static Timestamp between(Timestamp from, Timestamp to) {
+        return new Timestamp((from.getTime() + to.getTime()) / 2);
+    }
+
+    /** The current state of an employee and of what it refers to. */
+    private static String current(EntityManagerFactory factory, long id) {
+        try (EntityManager em = factory.createEntityManager()) {
+            return describe(em.find(HEmployee.class, id));
+        }
+    }
+
+    /** The state of an employee and of what it refers to, read with a historical session. */
+    private static String pastState(EntityManagerFactory factory, Timestamp time, long id) {
+        ClientSession client = JpaHelper.getServerSession(factory).acquireClientSession();
+        try {
+            Session past = client.acquireHistoricalSession(new AsOfClause(time));
+            return describe((HEmployee) past.readObject(HEmployee.class, new ExpressionBuilder().get("id").equal(id)));
+        } finally {
+            client.release();
+        }
+    }
+
+    /** The ids of the employees, with a salary above a minimum if one is given, read with a historical session. */
+    private static List<Long> pastEmployees(EntityManagerFactory factory, Timestamp time, Integer minimum) {
+        ClientSession client = JpaHelper.getServerSession(factory).acquireClientSession();
+        try {
+            Session past = client.acquireHistoricalSession(new AsOfClause(time));
+            ExpressionBuilder builder = new ExpressionBuilder();
+            List<?> employees = minimum == null ? past.readAllObjects(HEmployee.class)
+                    : past.readAllObjects(HEmployee.class, builder.get("salary").greaterThan(minimum));
+            return employees.stream().map(e -> ((HEmployee) e).getId()).sorted().toList();
+        } finally {
+            client.release();
+        }
+    }
+
+    /** The number of employees in a city, with a ReadAllQuery run in a historical session. */
+    private static int pastInCity(EntityManagerFactory factory, Timestamp time, String city) {
+        ClientSession client = JpaHelper.getServerSession(factory).acquireClientSession();
+        try {
+            Session past = client.acquireHistoricalSession(new AsOfClause(time));
+            ReadAllQuery query = new ReadAllQuery(HEmployee.class);
+            query.setSelectionCriteria(query.getExpressionBuilder().get("address").get("city").equal(city));
+            return ((List<?>) past.executeQuery(query)).size();
+        } finally {
+            client.release();
+        }
+    }
+
+    private static String pastPerson(EntityManagerFactory factory, Timestamp time, long id) {
+        ClientSession client = JpaHelper.getServerSession(factory).acquireClientSession();
+        try {
+            Session past = client.acquireHistoricalSession(new AsOfClause(time));
+            HPerson person = (HPerson) past.readObject(HPerson.class, new ExpressionBuilder().get("id").equal(id));
+            if (person == null) {
+                return null;
+            }
+            return person.getClass().getSimpleName() + " " + person.getName()
+                    + (person instanceof HManager manager ? " " + manager.getGrade() : "");
+        } finally {
+            client.release();
+        }
+    }
+
+    private static String describe(HEmployee employee) {
+        if (employee == null) {
+            return null;
+        }
+        HAddress address = employee.getAddress();
+        List<Long> projects = employee.getProjects().stream().map(HProject::getId).sorted().toList();
+        List<String> nicknames = employee.getNicknames().stream().sorted().toList();
+        return employee.getName() + ", salary " + employee.getSalary()
+                + ", address " + (address == null ? null : address.getCity() + "/" + address.getStreet())
+                + ", note " + employee.getNote()
+                + ", dept " + (employee.getDept() == null ? null : employee.getDept().getName())
+                + ", projects " + projects + ", nicknames " + nicknames;
+    }
+
     private List<EntityManagerFactory> factories() {
         return List.of(localEmf, databaseEmf, batchEmf, unboundEmf);
     }
@@ -1112,6 +1504,10 @@ public class TestHistoryTransactionTime {
         void setName(String name) {
             this.name = name;
         }
+
+        String getName() {
+            return name;
+        }
     }
 
     @Entity(name = "HProject")
@@ -1141,6 +1537,18 @@ public class TestHistoryTransactionTime {
 
         void setCity(String city) {
             this.city = city;
+        }
+
+        void setStreet(String street) {
+            this.street = street;
+        }
+
+        String getCity() {
+            return city;
+        }
+
+        String getStreet() {
+            return street;
         }
     }
 
@@ -1200,6 +1608,26 @@ public class TestHistoryTransactionTime {
             return address;
         }
 
+        Long getId() {
+            return id;
+        }
+
+        String getName() {
+            return name;
+        }
+
+        Integer getSalary() {
+            return salary;
+        }
+
+        String getNote() {
+            return note;
+        }
+
+        HDepartment getDept() {
+            return dept;
+        }
+
         List<HProject> getProjects() {
             return projects;
         }
@@ -1228,6 +1656,10 @@ public class TestHistoryTransactionTime {
 
         void setName(String name) {
             this.name = name;
+        }
+
+        String getName() {
+            return name;
         }
     }
 

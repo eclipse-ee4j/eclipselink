@@ -18,11 +18,12 @@
 [[HISTORY002]]
 === Configuring History
 
-Configuring history takes three tasks:
+Configuring history takes four tasks:
 
 * link:#HISTORY002A[Task 1: Create the History Tables]
 * link:#HISTORY002B[Task 2: Add a HistoryPolicy]
 * link:#HISTORY002C[Task 3: Choose the Clock]
+* link:#HISTORY002D[Task 4: Copy the Existing Rows]
 
 The examples in this chapter use the following entities. `Employee`
 is the root of a joined inheritance hierarchy with `Manager`, and has a
@@ -258,3 +259,34 @@ with `setHistoryTimeQuery`.
 The times are written to the history columns as `TIMESTAMP` values
 without a time zone. Run the application and the database in the same
 time zone, preferably UTC, and give `AS OF` times in that time zone.
+
+[[HISTORY002D]]
+
+==== Task 4: Copy the Existing Rows
+
+When history is turned on for tables that already hold data, copy their
+rows into the history tables once, as open versions, before the
+application changes them. Copy every table that has a history table:
+entity tables, secondary tables, and join and collection tables.
+
+[source,sql]
+----
+INSERT INTO EMPLOYEE_HIST (ID, NAME, SALARY, EMP_TYPE, VERSION, ADDR_ID, ROW_START)
+    SELECT ID, NAME, SALARY, EMP_TYPE, VERSION, ADDR_ID, CURRENT_TIMESTAMP FROM EMPLOYEE;
+INSERT INTO EMP_PROJ_HIST (EMP_ID, PROJ_ID, ROW_START)
+    SELECT EMP_ID, PROJ_ID, CURRENT_TIMESTAMP FROM EMP_PROJ;
+-- and so on for MANAGER, ADDRESS, PHONE, PROJECT and EMP_NICKNAME
+----
+
+Run the copy while nothing writes to the tables, with a start in the
+past of every time the application will read, and in the time zone
+the history columns use (see
+link:#HISTORY002C[Task 3: Choose the Clock]). The end stays `NULL`.
+
+Without the copy, a historical session or an `AS OF` query sees only
+the rows that EclipseLink has changed since history was turned on: an
+employee that changed is read, but its department, or a project link
+that did not change, is missing, at every time. EclipseLink writes the
+version a changed row is missing (see
+xref:{relativedir}/history003.adoc#HISTORY003B[Rows Without a Version]),
+but it does not write versions for rows that no transaction changes.
