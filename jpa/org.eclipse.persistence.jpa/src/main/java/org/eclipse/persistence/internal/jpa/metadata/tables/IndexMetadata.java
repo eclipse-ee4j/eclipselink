@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.StringTokenizer;
 
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
@@ -334,7 +336,8 @@ public class IndexMetadata extends ORMetadata {
         if (hasName()) {
             return m_name;
         } else {
-            String tableName = String.valueOf(table.getName());
+            // The table of a generator keeps its delimiters.
+            String tableName = SQLIdentifiers.withoutDelimiters(String.valueOf(table.getName()));
             // Calculate name length to avoid StringBuilder resizing
             int length = INDEX.length() + 1 + tableName.length();
             for (String field : indexDefinition.getFields()) {

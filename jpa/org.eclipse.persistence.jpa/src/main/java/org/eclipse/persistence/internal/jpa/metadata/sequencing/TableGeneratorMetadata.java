@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,6 +21,10 @@
 //       - 337323: Multi-tenant with shared schema support (part 1)
 package org.eclipse.persistence.internal.jpa.metadata.sequencing;
 
+import java.util.List;
+import java.util.Locale;
+
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 
@@ -27,6 +32,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.tables.TableMetadata;
 import org.eclipse.persistence.sequencing.TableSequence;
+import org.eclipse.persistence.tools.schemaframework.IndexDefinition;
 
 /**
  * A wrapper class to a table generator metadata.
@@ -51,6 +57,8 @@ public class TableGeneratorMetadata extends TableMetadata {
     private String m_pkColumnValue;
     private String m_pkColumnName;
     private String m_valueColumnName;
+    private boolean m_keepsTableDelimiters;
+    private boolean m_delimitsNames;
 
     /**
      * INTERNAL:
@@ -233,7 +241,7 @@ public class TableGeneratorMetadata extends TableMetadata {
      */
     public TableSequence process(MetadataLogger logger, String generatedName) {
         TableSequence sequence = new TableSequence();
-        String name = (m_generatorName != null) ? m_generatorName : generatedName;
+        String name = (m_generatorName != null && !m_generatorName.isEmpty()) ? m_generatorName : generatedName;
 
         // Process the sequence name.
         if (m_pkColumnValue == null || m_pkColumnValue.isEmpty()) {
@@ -252,8 +260,9 @@ public class TableGeneratorMetadata extends TableMetadata {
         sequence.setTable(getDatabaseTable());
         sequence.setTableDeclaredInSchema(getName() != null && !getName().isEmpty());
 
-        // If the table has a qualifer, make sure to set it on the sequence.
-        //sequence.setQualifier(getDatabaseTable().getTableQualifier());
+        // Without a qualifier of its own, the sequence uses the default schema
+        // of the persistence unit, also if the table is in another schema.
+        sequence.setQualifier(getDatabaseTable().getTableQualifier());
 
         // Process the pk column name
         if (m_pkColumnName != null && !m_pkColumnName.isEmpty()) {
@@ -265,7 +274,41 @@ public class TableGeneratorMetadata extends TableMetadata {
             sequence.setCounterFieldName(m_valueColumnName);
         }
 
+        if (m_delimitsNames) {
+            sequence.setNameFieldName(delimitColumn(sequence.getNameFieldName(), m_pkColumnName));
+            sequence.setCounterFieldName(delimitColumn(sequence.getCounterFieldName(), m_valueColumnName));
+        }
+
         return sequence;
+    }
+
+    /**
+     * The default columns of a table without a name of its own stay, because
+     * the table of the platform is shared with other generators.
+     */
+    private String delimitColumn(String column, String declared) {
+        boolean isShared = (declared == null || declared.isEmpty()) && (getName() == null || getName().isEmpty());
+        return isShared ? column : SQLIdentifiers.quote(column);
+    }
+
+    /**
+     * INTERNAL:
+     * The columns of the indexes are delimited like the columns of the table.
+     */
+    @Override
+    public void processIndexes() {
+        super.processIndexes();
+
+        if (m_delimitsNames) {
+            for (IndexDefinition index : getDatabaseTable().getIndexes()) {
+                index.getFields().replaceAll(field -> {
+                    // The column can be followed by its order.
+                    int order = field.toUpperCase(Locale.ROOT).endsWith(" DESC") ? field.length() - 5
+                            : field.toUpperCase(Locale.ROOT).endsWith(" ASC") ? field.length() - 4 : field.length();
+                    return SQLIdentifiers.quote(field.substring(0, order).trim()) + field.substring(order);
+                });
+            }
+        }
     }
 
     /**
@@ -274,6 +317,74 @@ public class TableGeneratorMetadata extends TableMetadata {
      */
     public void setAllocationSize(Integer allocationSize) {
         m_allocationSize = allocationSize;
+    }
+
+    /**
+     * INTERNAL:
+     * The name of the table can contain its schema and catalog. These replace
+     * the defaults, and don't need to be repeated.
+     */
+    @Override
+    public String buildQualifiedName(String catalog, String schema, String name) {
+        return super.buildQualifiedName(catalogInFrontOf(name, getCatalog(), getSchema(), catalog, schema),
+                schemaInFrontOf(name, getSchema(), schema), name);
+    }
+
+    /** The schema to add in front of a name that can contain one. */
+    static String schemaInFrontOf(String name, String declaredSchema, String schema) {
+        List<String> identifiers = SQLIdentifiers.split(name);
+        int count = identifiers.size();
+        return count > 1 && isDefaultOrEqual(declaredSchema, identifiers.get(count - 2)) ? "" : schema;
+    }
+
+    /**
+     * The catalog to add in front of a name that can contain one. A declared
+     * catalog is only left out if the name contains it as its catalog.
+     */
+    static String catalogInFrontOf(String name, String declaredCatalog, String declaredSchema, String catalog, String schema) {
+        List<String> identifiers = SQLIdentifiers.split(name);
+        int count = identifiers.size();
+        String remainingSchema = schemaInFrontOf(name, declaredSchema, schema);
+        if (count > 2) {
+            return isDefaultOrEqual(declaredCatalog, identifiers.get(count - 3)) ? "" : catalog;
+        }
+        if (count < 2 || declaredCatalog != null && !declaredCatalog.isEmpty()) {
+            return catalog;
+        }
+        // A schema in front of a qualified name is the catalog. Databases
+        // without schemas have the catalog in front of the name.
+        return !remainingSchema.isEmpty() || isEqual(catalog, identifiers.get(0)) ? "" : catalog;
+    }
+
+    private static boolean isDefaultOrEqual(String declared, String identifier) {
+        return declared == null || declared.isEmpty() || isEqual(declared, identifier);
+    }
+
+    private static boolean isEqual(String first, String second) {
+        return SQLIdentifiers.withoutDelimiters(first).equals(SQLIdentifiers.withoutDelimiters(second))
+                || first.equalsIgnoreCase(second) && !SQLIdentifiers.isDelimited(first);
+    }
+
+    /**
+     * INTERNAL:
+     * The sequence writes the names into its SQL, so they keep their delimiters.
+     * The name of the table only keeps them if it needs them or if the generator
+     * was ignored before. Otherwise, the counters of existing databases are in a
+     * table whose name has no delimiters.
+     */
+    @Override
+    public void setFullyQualifiedTableName(String fullyQualifiedTableName) {
+        List<String> identifiers = SQLIdentifiers.split(fullyQualifiedTableName);
+        int last = identifiers.size() - 1;
+        String tableName = identifiers.get(last);
+        if (!m_keepsTableDelimiters && tableName.startsWith("\"")) {
+            String plainName = SQLIdentifiers.withoutDelimiters(tableName);
+            if (plainName.chars().allMatch(Character::isJavaIdentifierPart)) {
+                tableName = plainName;
+            }
+        }
+        getDatabaseTable().setName(tableName);
+        getDatabaseTable().setTableQualifier(String.join(".", identifiers.subList(0, last)));
     }
 
     /**
@@ -290,6 +401,30 @@ public class TableGeneratorMetadata extends TableMetadata {
      */
     public void setInitialValue(Integer initialValue) {
         m_initialValue = initialValue;
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the name of the table always keeps its delimiters, and gets them
+     * if the persistence unit uses delimited identifiers.
+     */
+    public void setKeepsTableDelimiters(boolean keepsTableDelimiters) {
+        m_keepsTableDelimiters = keepsTableDelimiters;
+    }
+
+    /**
+     * INTERNAL:
+     * A sequence doesn't use this setting of its table, so add the delimiters
+     * to the names. The other generators have never had them.
+     */
+    @Override
+    public void setUseDelimiters(boolean useDelimiters) {
+        super.setUseDelimiters(useDelimiters);
+        m_delimitsNames = useDelimiters && m_keepsTableDelimiters;
+        if (m_delimitsNames) {
+            getDatabaseTable().setName(SQLIdentifiers.delimit(getDatabaseTable().getName()));
+            getDatabaseTable().setTableQualifier(SQLIdentifiers.delimit(getDatabaseTable().getTableQualifier()));
+        }
     }
 
     /**

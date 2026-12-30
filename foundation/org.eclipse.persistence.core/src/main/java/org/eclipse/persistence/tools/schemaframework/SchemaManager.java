@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -69,6 +70,8 @@ import org.eclipse.persistence.exceptions.EclipseLinkException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
+import org.eclipse.persistence.internal.databaseaccess.Platform;
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.internal.sequencing.Sequencing;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -566,8 +569,8 @@ public class SchemaManager {
      * delimited identifier does not separate. Delimited identifiers are returned with the platform's delimiters.
      */
     private List<String> identifiers(String qualifier, String name) {
-        List<String> identifiers = splitName(qualifier == null || qualifier.isEmpty() ? name : qualifier + "." + name);
-        identifiers.replaceAll(this::withPlatformDelimiters);
+        List<String> identifiers = SQLIdentifiers.split(qualifier == null || qualifier.isEmpty() ? name : qualifier + "." + name);
+        identifiers.replaceAll(identifier -> SQLIdentifiers.withDelimitersOf(getSession().getPlatform(), identifier));
         return identifiers;
     }
 
@@ -576,47 +579,10 @@ public class SchemaManager {
      * Empty if the name has no schema.
      */
     static String schemaOf(String sqlName) {
-        List<String> identifiers = splitName(sqlName);
+        List<String> identifiers = SQLIdentifiers.split(sqlName);
         int schemaEnd = identifiers.size() - 1;
         return schemaEnd == 0 || identifiers.get(schemaEnd - 1).isEmpty()
                 ? "" : String.join(".", identifiers.subList(0, schemaEnd));
-    }
-
-    private static List<String> splitName(String sqlName) {
-        List<String> identifiers = new ArrayList<>();
-        int start = 0;
-        char end = 0;
-        for (int i = 0; i <= sqlName.length(); i++) {
-            char c = i < sqlName.length() ? sqlName.charAt(i) : '.';
-            if (i == sqlName.length() || (end == 0 && c == '.')) {
-                identifiers.add(sqlName.substring(start, i).trim());
-                start = i + 1;
-            } else if (end != 0) {
-                // A doubled delimiter closes and opens again, which has the same effect
-                end = c == end ? 0 : end;
-            } else {
-                end = endDelimiter(c);
-            }
-        }
-        return identifiers;
-    }
-
-    private String withPlatformDelimiters(String identifier) {
-        char end = identifier.length() < 2 ? 0 : endDelimiter(identifier.charAt(0));
-        if (end == 0 || identifier.charAt(identifier.length() - 1) != end) {
-            return identifier;
-        }
-        String name = identifier.substring(1, identifier.length() - 1)
-                .replace(String.valueOf(end) + end, String.valueOf(end));
-        return getSession().getPlatform().getStartDelimiter() + name + getSession().getPlatform().getEndDelimiter();
-    }
-
-    private static char endDelimiter(char start) {
-        return switch (start) {
-            case '"', '`' -> start;
-            case '[' -> ']';
-            default -> 0;
-        };
     }
 
     /**
@@ -766,7 +732,12 @@ public class SchemaManager {
             if (nativeSequence.hasDelegateSequence()) {
                 return buildSequenceDefinition(((NativeSequence)sequence).getDelegateSequence());
             }
-            return initSequenceDefinition(new SequenceObjectDefinition(sequence.getName()), sequence);
+            Platform platform = getSession().getPlatform();
+            SequenceObjectDefinition definition = initSequenceDefinition(
+                    new SequenceObjectDefinition(SQLIdentifiers.withPlatformDelimiters(platform, sequence.getName())), sequence);
+            definition.setQualifier(nativeSequence.hasOwnQualifier(sequence.getName())
+                    ? "" : SQLIdentifiers.withPlatformDelimiters(platform, sequence.getQualifier()));
+            return definition;
         } else {
             return null;
         }

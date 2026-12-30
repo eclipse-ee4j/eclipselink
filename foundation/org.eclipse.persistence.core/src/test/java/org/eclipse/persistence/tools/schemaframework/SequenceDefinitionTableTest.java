@@ -18,6 +18,7 @@ import java.util.Set;
 
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.platform.database.H2Platform;
+import org.eclipse.persistence.platform.database.MariaDBPlatform;
 import org.eclipse.persistence.platform.database.MySQLPlatform;
 import org.eclipse.persistence.sequencing.DefaultSequence;
 import org.eclipse.persistence.sequencing.NativeSequence;
@@ -84,6 +85,23 @@ public class SequenceDefinitionTableTest {
         SequenceDefinition counter = define(null, new TableSequence("COUNTER", 1, "SALES.SEQ"));
         assertSequenceTable(counter, true, "SEQ", "SALES");
         assertSequenceTable(counter, false, "SEQ", "OTHER");
+    }
+
+    @Test
+    void quotedSequenceObjectUsesTheDelimitersOfThePlatform() {
+        MariaDBPlatform mariaDB = new MariaDBPlatform();
+        var sequence = new NativeSequence("\"Seq\"", 1, false) {
+            String selectSQL() {
+                return buildSelectQuery(getName(), 1).getSQLString();
+            }
+        };
+        sequence.setQualifier("\"own\"");
+        sequence.onConnect(mariaDB);
+        SchemaManager manager = new SchemaManager(new DatabaseSessionImpl(new DatabaseLogin(mariaDB)));
+
+        assertEquals("`own`.`Seq`", manager.buildSequenceDefinition(sequence).getFullName());
+        assertEquals("select nextval(`own`.`Seq`)", sequence.selectSQL());
+        assertEquals("\"Seq\"", sequence.getName());
     }
 
     @Test

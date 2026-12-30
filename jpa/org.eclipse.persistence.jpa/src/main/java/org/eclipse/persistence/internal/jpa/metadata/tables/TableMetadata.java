@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -348,6 +349,16 @@ public class TableMetadata extends ORMetadata {
                 m_databaseTable.addUniqueConstraints(uniqueConstraint.getName(), uniqueConstraint.getColumnNames());
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Attach the schema and the catalog to the name, if specified. They can be
+     * the defaults of the table.
+     */
+    public String buildQualifiedName(String catalog, String schema, String name) {
+        String qualifiedName = schema.isEmpty() ? name : schema + "." + name;
+        return catalog.isEmpty() ? qualifiedName : catalog + "." + qualifiedName;
     }
 
     /**

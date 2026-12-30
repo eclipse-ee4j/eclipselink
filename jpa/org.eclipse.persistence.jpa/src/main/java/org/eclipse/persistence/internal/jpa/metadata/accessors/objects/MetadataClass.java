@@ -258,6 +258,16 @@ public class MetadataClass extends MetadataAnnotatedElement {
 
     /**
      * INTERNAL:
+     * Return the name of the package of this class, or an empty string for the
+     * unnamed package.
+     */
+    public String getPackageName() {
+        int end = getName().lastIndexOf('.');
+        return end < 0 ? "" : getName().substring(0, end);
+    }
+
+    /**
+     * INTERNAL:
      * Return the list of classes defined within this metadata class. E.g.
      * enums and inner classes.
      */
