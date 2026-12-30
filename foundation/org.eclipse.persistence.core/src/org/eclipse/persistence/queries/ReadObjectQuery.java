@@ -277,7 +277,7 @@ public class ReadObjectQuery extends ObjectLevelReadQuery {
                 }
 
                 // check locking.  If clone has not been locked, do not early return cached object
-                if (isLockQuery() && (session.isUnitOfWork() && !((UnitOfWorkImpl)session).isPessimisticLocked(cachedObject))) {
+                if (isLockQuery() && (session.isUnitOfWork() && !((UnitOfWorkImpl)session).isPessimisticLocked(cachedObject, getLockMode()))) {
                     return null;
                 }
                 if (QueryMonitor.shouldMonitor()) {

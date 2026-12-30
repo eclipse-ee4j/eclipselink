@@ -121,6 +121,7 @@ import org.eclipse.persistence.queries.FetchGroupTracker;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.ResultSetMappingQuery;
 import org.eclipse.persistence.queries.SQLResultSetMapping;
 import org.eclipse.persistence.queries.StoredProcedureCall;
@@ -919,8 +920,15 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
                 query.setSelectionId(primaryKey);
                 query.checkCacheOnly();
                 Object cachedEntity = session.executeQuery(query);
-                if (cachedEntity != null && ((UnitOfWorkImpl)session).isPessimisticLocked(cachedEntity)) {
-                    return cachedEntity;
+                if (cachedEntity != null) {
+                    if (isPessimisticLocked((UnitOfWorkImpl) session, cachedEntity, lockMode)) {
+                        return cachedEntity;
+                    }
+                    if (((UnitOfWorkImpl) session).isPessimisticLocked(cachedEntity)) {
+                        // The entity is locked, but not strongly enough. Upgrade the lock without a refresh.
+                        upgradePessimisticLock((UnitOfWorkImpl) session, cachedEntity, lockMode, properties);
+                        return cachedEntity;
+                    }
                 }
             }
         }
@@ -996,7 +1004,7 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
     /**
      * Execute the locking query.
      */
-    private Object executeQuery(ReadObjectQuery query, LockModeType lockMode, AbstractSession session) {
+    private Object executeQuery(ObjectLevelReadQuery query, LockModeType lockMode, AbstractSession session) {
         // Make sure we set the lock mode type if there is one. It will
         // be handled in the query prepare statement. Setting the lock mode
         // will validate that a valid locking policy is in place if needed. If
@@ -1017,8 +1025,13 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
             // be a PessimisticLockException or a LockTimeoutException (if
             // the query was executed using a wait timeout value)
             if (lockMode != null && lockMode.name().contains(ObjectLevelReadQuery.PESSIMISTIC_)) {
-                // ask the platform if it is a lock timeout
-                if (query.getExecutionSession().getPlatform().isLockTimeoutException(e)) {
+                // ask the platform if it is a lock timeout. A query that is not an
+                // execution clone has no execution session after it was executed.
+                AbstractSession executionSession = query.getExecutionSession();
+                if (executionSession == null) {
+                    executionSession = session.getExecutionSession(query);
+                }
+                if (executionSession.getPlatform().isLockTimeoutException(e)) {
                     throw new LockTimeoutException(e);
                 } else {
                     throw new PessimisticLockException(e);
@@ -1029,6 +1042,47 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
         }
 
         return result;
+    }
+
+    /**
+     * Upgrade the pessimistic lock of an entity that already has a weaker pessimistic lock in the
+     * unit of work. The managed entity is not refreshed, so its uncommitted changes are kept, the
+     * same as when its lock is already strong enough. A shared lock is upgraded with a query that
+     * locks the entity's row and builds no objects. The query uses the lock mode and the lock
+     * timeout hints in the properties. PESSIMISTIC_FORCE_INCREMENT then marks the version for
+     * increment. No version check is needed: the shared lock has kept other transactions from
+     * changing the row since the entity was read with it.
+     */
+    private void upgradePessimisticLock(UnitOfWorkImpl uow, Object entity, LockModeType lockMode, Map<String, Object> properties) {
+        // Same validation as a new PESSIMISTIC_FORCE_INCREMENT lock (ObjectLevelReadQuery.setLockModeType).
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
+            OptimisticLockingPolicy lockingPolicy = uow.getDescriptor(entity).getOptimisticLockingPolicy();
+            if ((lockingPolicy == null) || !(lockingPolicy instanceof VersionLockingPolicy)) {
+                throw new PersistenceException(ExceptionLocalization.buildMessage("ejb30-wrong-lock_called_without_version_locking-index", null));
+            }
+        }
+        if (!uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)) {
+            ClassDescriptor descriptor = uow.getDescriptor(entity);
+            ReportQuery lockQuery = new ReportQuery(descriptor.getJavaClass(),
+                    descriptor.getObjectBuilder().buildPrimaryKeyExpressionFromObject(entity, uow));
+            lockQuery.retrievePrimaryKeys();
+            // Execute this query and not a clone, so that it keeps its execution session (as getReadObjectQuery does).
+            lockQuery.setIsExecutionClone(true);
+            if (properties != null) {
+                Map<String, Object> lockHints = new HashMap<String, Object>();
+                for (String hint : new String[] { QueryHints.PESSIMISTIC_LOCK_TIMEOUT, QueryHints.PESSIMISTIC_LOCK_TIMEOUT_UNIT }) {
+                    if (properties.containsKey(hint)) {
+                        lockHints.put(hint, properties.get(hint));
+                    }
+                }
+                QueryHintsHandler.apply(lockHints, lockQuery, uow.getLoader(), uow);
+            }
+            executeQuery(lockQuery, lockMode, uow);
+            uow.addPessimisticLockedClone(entity, lockQuery.getLockMode());
+        }
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
+            uow.forceUpdateToVersionField(entity, true);
+        }
     }
 
     /**
@@ -2024,8 +2078,14 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
             if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_READ) || lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_WRITE )
                     || lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
 
-                // return if the entity has previously been pessimistically locked
-                if (((UnitOfWorkImpl)uow).isPessimisticLocked(entity)) {
+                // return if the entity has previously been pessimistically locked at least as strongly
+                if (isPessimisticLocked((UnitOfWorkImpl) uow, entity, lockMode)) {
+                    return;
+                }
+
+                // The entity is locked, but not strongly enough. Upgrade the lock without a refresh.
+                if (((UnitOfWorkImpl) uow).isPessimisticLocked(entity)) {
+                    upgradePessimisticLock((UnitOfWorkImpl) uow, entity, lockMode, properties);
                     return;
                 }
 
@@ -2839,23 +2899,27 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
                 throw new IllegalArgumentException(ExceptionLocalization.buildMessage("cant_getLockMode_of_not_managed_object", new Object[] { entity }));
             }
             Boolean optimistickLock = (Boolean) uowImpl.getOptimisticReadLockObjects().get(entity);
-            if (optimistickLock != null) {
-                if (optimistickLock.equals(Boolean.FALSE)) {
-                    lockMode = LockModeType.OPTIMISTIC;
+            if (Boolean.TRUE.equals(optimistickLock)) {
+                // The entity is present in the map and its version is
+                // marked for increment.
+                // The lockMode can be OPTIMISTIC_FORCE_INCREMENT ||
+                // PESSIMISTIC_FORCE_INCREMENT. A shared pessimistic lock is not
+                // PESSIMISTIC_FORCE_INCREMENT, which needs an exclusive lock.
+                if (uowImpl.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)) {
+                    lockMode = LockModeType.PESSIMISTIC_FORCE_INCREMENT;
                 } else {
-                    // The entity is present in the map and its version is
-                    // marked for increment.
-                    // The lockMode can be OPTIMISTIC_FORCE_INCREMENT ||
-                    // PESSIMISTIC_FORCE_INCREMENT
-                    if (uowImpl.getPessimisticLockedObjects().get(entity) != null) {
-                        lockMode = LockModeType.PESSIMISTIC_FORCE_INCREMENT;
-                    } else {
-                        lockMode = LockModeType.OPTIMISTIC_FORCE_INCREMENT;
-                    }
+                    lockMode = LockModeType.OPTIMISTIC_FORCE_INCREMENT;
                 }
-            } else { // Not optimistically locked
-                if (uowImpl.getPessimisticLockedObjects().get(entity) != null) {
-                    lockMode = LockModeType.PESSIMISTIC_WRITE;
+            } else {
+                Object pessimisticLock = uowImpl.getPessimisticLockedObjects().get(entity);
+                if (pessimisticLock != null) {
+                    if ((pessimisticLock instanceof Short) && ObjectLevelReadQuery.isSharedLockMode(((Short) pessimisticLock).shortValue())) {
+                        lockMode = LockModeType.PESSIMISTIC_READ;
+                    } else {
+                        lockMode = LockModeType.PESSIMISTIC_WRITE;
+                    }
+                } else if (optimistickLock != null) {
+                    lockMode = LockModeType.OPTIMISTIC;
                 }
             }
             return lockMode;
@@ -2863,6 +2927,23 @@ public class EntityManagerImpl implements org.eclipse.persistence.jpa.JpaEntityM
             setRollbackOnly();
             throw exception;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if the entity already holds a pessimistic lock in the given
+     * UnitOfWork that is at least as strong as the requested lockMode.
+     */
+    private boolean isPessimisticLocked(UnitOfWorkImpl uow, Object entity, LockModeType lockMode) {
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_READ)) {
+            return uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK_SHARED);
+        }
+        if (lockMode.name().equals(ObjectLevelReadQuery.PESSIMISTIC_FORCE_INCREMENT)) {
+            return uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK)
+                    && uow.hasOptimisticReadLockObjects()
+                    && Boolean.TRUE.equals(uow.getOptimisticReadLockObjects().get(entity));
+        }
+        return uow.isPessimisticLocked(entity, ObjectLevelReadQuery.LOCK);
     }
 
     /**

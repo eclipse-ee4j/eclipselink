@@ -1619,6 +1619,30 @@ public class DatabasePlatform extends DatasourcePlatform {
     }
 
     /**
+     * Returns the string used for a shared (read) lock that must not wait for the lock.
+     * Defaults to {@link #getSelectForUpdateNoWaitString()}, because a platform may obtain
+     * an exclusive lock when a shared lock was requested. Platforms with a shared lock
+     * NOWAIT form (e.g. PostgreSQL) should override this.
+     */
+    public String getSelectForShareNoWaitString() {
+        return getSelectForUpdateNoWaitString();
+    }
+
+    /**
+     * Returns the string used for a shared (read) lock with a lock wait timeout in seconds.
+     * If the platform supports a lock wait timeout ({@link #supportsWaitForUpdate()}), this is
+     * {@link #getSelectForUpdateWaitString(Integer)}, because a platform may obtain an exclusive
+     * lock when a shared lock was requested. Otherwise the timeout cannot be observed for any lock,
+     * so this is {@link #getSelectForShareString()}.
+     */
+    public String getSelectForShareWaitString(Integer waitTimeout) {
+        if (supportsWaitForUpdate()) {
+            return getSelectForUpdateWaitString(waitTimeout);
+        }
+        return getSelectForShareString();
+    }
+
+    /**
      * Platforms that support the WAIT option should override this method.
      * By default the wait timeout is ignored.
      * 

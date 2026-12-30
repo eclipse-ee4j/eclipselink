@@ -102,7 +102,7 @@ public class ForUpdateOfClause extends ForUpdateClause {
                     fieldExp.writeForUpdateOf(printer, statement);
                 }
             }
-            if (lockMode == ObjectBuildingQuery.LOCK_NOWAIT) {
+            if (lockMode == ObjectBuildingQuery.LOCK_NOWAIT || lockMode == ObjectBuildingQuery.LOCK_SHARED_NOWAIT) {
                 printer.printString(printer.getSession().getPlatform().getNoWaitString());
             }
         } else {
