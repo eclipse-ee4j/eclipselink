@@ -1,0 +1,191 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI005]]
+=== Preserving Documents with XMLBinder
+
+An unmarshaller keeps only the mapped content of a document. When you
+marshal the objects again, comments, processing instructions and
+unmapped elements and attributes are lost, and the mapped content is
+written in mapping order. If you need to change part of a document and
+keep the rest of it, use an `XMLBinder`, which is the native form of
+the JAXB `Binder` described in
+xref:{relativedir}/runtime009.adoc#RUNTIME009[Binding to an Existing Document].
+
+The binder unmarshals a DOM node and remembers which node each object
+came from. You can then:
+
+* change the objects and call `updateXML(object)` to write the changes
+into the same DOM,
+* change the DOM and call `updateObject(node)` to refresh the object
+built from that node,
+* find the node for an object with `getXMLNode(object)`, or the object
+for a node with `getObject(node)`.
+
+A binder holds the document it unmarshalled, so use one binder for each
+document, and one thread at a time.
+
+[[native-ex-binder]]
+
+*_Example 11-11 Using XMLBinder_*
+
+[source,oac_no_warn]
+----
+DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+dbf.setNamespaceAware(true);
+Document document = dbf.newDocumentBuilder().parse(new File("customer.xml"));
+
+XMLContext context = new XMLContext(new CustomerProject());
+XMLBinder binder = context.createBinder();
+
+// Unmarshal; the binder keeps the DOM and links each object to its node
+Customer customer = (Customer) binder.unmarshal(document);
+
+// Change the objects, then write the changes back into the same DOM
+customer.setName("Jane Smith");
+customer.getAddress().setCity("Toronto");
+customer.getPhoneNumbers().add(new PhoneNumber("work", "555-2222"));
+binder.updateXML(customer);
+
+// Change a node, then refresh the object built from it
+Element addressNode = (Element) binder.getXMLNode(customer.getAddress());
+addressNode.getElementsByTagName("street").item(0).setTextContent("2 King Street");
+binder.updateObject(addressNode);
+// customer.getAddress().getStreet() is now "2 King Street"
+----
+
+With this `customer.xml`:
+
+[source,oac_no_warn]
+----
+<customer id="123">
+   <!-- loyalty tier: gold -->
+   <personal-info><name>Jane Doe</name><since>2001</since></personal-info>
+   <address><street>1 Main Street</street><city>Ottawa</city></address>
+   <phone-number type="home">555-1111</phone-number>
+   <notes>Prefers email</notes>
+</customer>
+----
+
+the DOM ends up as follows. The comment, the unmapped `since` and
+`notes` elements, and the original layout are kept, and the new phone
+number is placed after the existing one:
+
+[source,oac_no_warn]
+----
+<customer id="123">
+   <!-- loyalty tier: gold -->
+   <personal-info><name>Jane Smith</name><since>2001</since></personal-info>
+   <address><street>2 King Street</street><city>Toronto</city></address>
+   <phone-number type="home">555-1111</phone-number><phone-number type="work">555-2222</phone-number>
+   <notes>Prefers email</notes>
+</customer>
+----
+
+To write an object that the binder did not unmarshal into a node of
+your choice, call `marshal(object, node)`. To validate the node before
+unmarshalling, call `setSchema` on the binder.
+
+==== Where New Elements Go
+
+The binder's document preservation policy decides where new elements
+are added. By default it uses a `RelativePositionOrderingPolicy`, which
+places a new element after the element written for the previous
+mapping, as in the example above. To change this, set another
+`NodeOrderingPolicy` from the
+`org.eclipse.persistence.oxm.documentpreservation` package:
+
+[source,oac_no_warn]
+----
+binder.getDocumentPreservationPolicy().setNodeOrderingPolicy(new AppendNewElementsOrderingPolicy());
+----
+
+The policy applies to the element of a mapping that had no element in
+the document before, for example a first nickname:
+
+* `RelativePositionOrderingPolicy`: after the element written for the
+previous mapping (the default for a binder).
+* `AppendNewElementsOrderingPolicy`: at the end of the parent element.
+* `IgnoreNewElementsOrderingPolicy`: the element is not added; only
+existing nodes are updated.
+
+An additional item of a collection that already has elements in the
+document is different: with all three policies it is written right
+after the last existing item, as the second phone number is in
+<<native-ex-binder,Example 11-11>>.
+
+[[native-descriptor-preservation]]
+==== Preserving Documents without a Binder
+
+You can also preserve documents with the ordinary marshaller and
+unmarshaller, by turning preservation on in the descriptors. The
+unmarshaller then remembers the node of every object it builds, and
+the marshaller writes changes into that node instead of creating a new
+document.
+
+[[native-ex-descriptor-preservation]]
+
+*_Example 11-12 Preserving Documents with the Descriptors_*
+
+[source,oac_no_warn]
+----
+Project project = new CustomerProject();
+for (ClassDescriptor descriptor : project.getOrderedDescriptors()) {
+    ((XMLDescriptor) descriptor).setShouldPreserveDocument(true);
+}
+XMLContext context = new XMLContext(project);
+
+Document document = ...; // parse customer.xml as in Example 11-11
+Customer customer = (Customer) context.createUnmarshaller().unmarshal(document);
+customer.setName("Jane Smith");
+customer.getPhoneNumbers().add(new PhoneNumber("work", "555-2222"));
+
+context.createMarshaller().marshal(customer, System.out);
+----
+
+[source,oac_no_warn]
+----
+<customer id="123">
+<!-- loyalty tier: gold -->
+   <personal-info>
+      <name>Jane Smith</name>
+      <since>2001</since>
+   </personal-info>
+   <address>
+      <street>1 Main Street</street>
+      <city>Ottawa</city>
+   </address>
+   <phone-number type="home">555-1111</phone-number>
+   <phone-number type="work">555-2222</phone-number>
+   <notes>Prefers email</notes>
+</customer>
+----
+
+The unmapped content is kept, and the marshaller formats the output as
+usual. A new item of a collection follows the existing items, but a new
+element with nothing of its kind in the document yet is added at the
+end of its parent, not in mapping order as with a binder. Keep in mind:
+
+* Unmarshal from a DOM `Node`. Documents read from an `InputStream`, a
+`Reader` or a SAX `InputSource` are not preserved.
+* The context keeps every object it unmarshals, and its node, in memory
+for as long as the context exists, and it shares them between all of
+its unmarshallers and marshallers without synchronization. Use this
+only for a few documents, read and written by one thread at a time. In
+other cases, use a binder for each document.

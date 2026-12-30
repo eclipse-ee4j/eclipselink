@@ -28,6 +28,11 @@
 //       - 531305: Canonical model generator fails to run on JDK9
 package org.eclipse.persistence.internal.jpa.modelgen;
 
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_JAKARTA_QUERY;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_JAKARTA_STATEMENT;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NATIVE_QUERY;
+import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JPA_NATIVE_STATEMENT;
+
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -69,6 +74,9 @@ import org.eclipse.persistence.sessions.server.ServerSession;
  * @since EclipseLink 1.2
  */
 public class MetadataMirrorFactory extends MetadataFactory {
+    /** Annotations of the methods which declare a static query or statement. */
+    private static final Set<String> STATIC_QUERIES = Set.of(JPA_JAKARTA_QUERY, JPA_JAKARTA_STATEMENT, JPA_NATIVE_QUERY, JPA_NATIVE_STATEMENT);
+
     private ElementVisitor<MetadataClass, MetadataClass> elementVisitor;
 
     // Thing to note: persistence units can be reloaded. We do not however
@@ -305,6 +313,17 @@ public class MetadataMirrorFactory extends MetadataFactory {
 
     /**
      * INTERNAL:
+     * Return true if the type has a metamodel class although it may not be managed. It has a discoverable annotation,
+     * or a method which declares a static query or statement.
+     */
+    public static boolean isEligible(TypeElement element) {
+        return CanonicalModelProcessor.getAnnotationTypes(element).anyMatch(CanonicalModelProcessor::isDiscoverable)
+                || ElementFilter.methodsIn(element.getEnclosedElements()).stream().flatMap(CanonicalModelProcessor::getAnnotationTypes)
+                        .anyMatch(annotation -> STATIC_QUERIES.contains(annotation.getQualifiedName().toString()));
+    }
+
+    /**
+     * INTERNAL:
      */
     public boolean isRoundElement(Element element) {
         return roundElements.containsKey(element);
@@ -332,7 +351,7 @@ public class MetadataMirrorFactory extends MetadataFactory {
     }
 
     private void addRoundElements(TypeElement element) {
-        if (element.getKind().isClass()) {
+        if (element.getKind().isClass() || isEligible(element)) {
             roundElements.put(element, null);
         }
         ElementFilter.typesIn(element.getEnclosedElements()).forEach(this::addRoundElements);
@@ -362,8 +381,8 @@ public class MetadataMirrorFactory extends MetadataFactory {
         // trigger the visiting of elements which has a dependency on round
         // elements.
         for (Element element : roundEnvironment.getRootElements()) {
-            // Look at only class elements, an interface may contain some.
-            if (element.getKind().isClass() || element.getKind() == ElementKind.INTERFACE) {
+            // Look at only types, a package or a module has no metamodel class.
+            if (element.getKind().isClass() || element.getKind().isInterface()) {
                 // Don't look at the generated classes. We must look at all the
                 // classes and not only those decorated with @Entity,
                 // @MappedSuperclass or @Embeddable, since it may be a class

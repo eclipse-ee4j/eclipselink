@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -18,8 +19,12 @@ import org.eclipse.persistence.exceptions.EclipseLinkException;
 import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 
 import java.net.URL;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 public class StaticWeaveException  extends EclipseLinkException {
+
+    private static final long serialVersionUID = 2782629038479933451L;
 
     private String resourceName = null;
 
@@ -30,6 +35,7 @@ public class StaticWeaveException  extends EclipseLinkException {
     public static final int EXCEPTION_OPEN_LOGGING_FILE = 40005;
     public static final int EXCEPTION_FOR_ILLEGALE_LOGGING_LEVEL = 40006;
     public static final int EXCEPTION_WEAVING = 40007;
+    public static final int EXCEPTION_CLASSES_NOT_WOVEN = 40008;
 
     /**
      * INTERNAL:
@@ -142,6 +148,25 @@ public class StaticWeaveException  extends EclipseLinkException {
         loadingException.setResourceName(null);
         loadingException.setErrorCode(EXCEPTION_WEAVING);
         return loadingException;
+    }
+
+    /**
+     * INTERNAL:
+     * Managed classes of the source could not be woven.
+     * @param source the source of the classes
+     * @param failures the reasons by class name
+     */
+    public static StaticWeaveException classesNotWoven(String source, Map<String, Throwable> failures) {
+        String classes = failures.entrySet().stream()
+                .map(failure -> System.lineSeparator() + "    " + failure.getKey() + ": " + failure.getValue())
+                .collect(Collectors.joining());
+        Object[] args = { source, classes };
+
+        StaticWeaveException exception = new StaticWeaveException(ExceptionMessageGenerator.buildMessage(StaticWeaveException.class, EXCEPTION_CLASSES_NOT_WOVEN, args));
+        failures.values().forEach(exception::addSuppressed);
+        exception.setResourceName(source);
+        exception.setErrorCode(EXCEPTION_CLASSES_NOT_WOVEN);
+        return exception;
     }
 
     public String getResourceName(){

@@ -37,6 +37,7 @@ import org.eclipse.persistence.internal.descriptors.ClassNameConversionRequired;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.InstanceVariableAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.MethodAttributeAccessor;
+import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.helper.ConversionManager;
@@ -1597,7 +1598,8 @@ public abstract class DatabaseMapping extends CoreMapping<AttributeAccessor, Abs
      * the object.
      */
     public Object readFromRowIntoObject(AbstractRecord databaseRow, JoinedAttributeManager joinManager, Object targetObject, CacheKey parentCacheKey, ObjectBuildingQuery sourceQuery, AbstractSession executionSession, boolean isTargetProtected) throws DatabaseException {
-        Object attributeValue = valueFromRow(databaseRow, joinManager, sourceQuery, parentCacheKey, executionSession, isTargetProtected, null);
+        CacheKey sourceCacheKey = ObjectBuilder.getSourceCacheKey(this, targetObject, parentCacheKey, isTargetProtected);
+        Object attributeValue = valueFromRow(databaseRow, joinManager, sourceQuery, sourceCacheKey, executionSession, isTargetProtected, null);
         setAttributeValueInObject(targetObject, attributeValue);
         return attributeValue;
     }

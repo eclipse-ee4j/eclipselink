@@ -64,6 +64,9 @@ public abstract class ProcessorTestBase {
     @Rule
     public final TestName testMethod = new TestName();
 
+    /** A test can use another compiler. */
+    JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+
     /** The folder of the current test, no other test uses it. */
     File workDir;
 
@@ -137,7 +140,6 @@ public abstract class ProcessorTestBase {
         } catch (IOException x) {
             throw x;
         }
-        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
         DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
 
         StandardJavaFileManager sfm = compiler.getStandardFileManager(diagnostics, null, null);
@@ -163,6 +165,14 @@ public abstract class ProcessorTestBase {
         }
         return new Result(srcOut, cpDir, result,
                 diagnostics.getDiagnostics().stream().map(d -> d.getMessage(null)).toList());
+    }
+
+    List<JavaFileObject> getSources(Path file) throws IOException {
+        List<JavaFileObject> sources = new ArrayList<>();
+        try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(null, null, null)) {
+            fileManager.getJavaFileObjects(file).forEach(sources::add);
+        }
+        return sources;
     }
 
     static class TestFO extends SimpleJavaFileObject {

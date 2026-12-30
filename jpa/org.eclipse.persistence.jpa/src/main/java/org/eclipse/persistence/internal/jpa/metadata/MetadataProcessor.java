@@ -58,6 +58,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiFunction;
 
 import jakarta.persistence.EntityListeners;
 import jakarta.persistence.NamedNativeStatement;
@@ -91,6 +92,8 @@ import org.eclipse.persistence.internal.jpa.metadata.listeners.PersistenceUnitLi
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedNativeQueryMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.MethodQueryMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.NamedStoredProcedureQueryMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappingsReader;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -374,10 +377,15 @@ public class MetadataProcessor {
         return annotation;
     }
 
-    private static class NamedQueryAccessor extends MetadataAccessor {
+    /**
+     * INTERNAL:
+     * The queries, statements and result set mappings of a class which is not an entity or a mapped superclass, or of
+     * a package descriptor.
+     */
+    public static class NamedQueryAccessor extends MetadataAccessor {
         private boolean processed;
 
-        NamedQueryAccessor(MetadataClass type, MetadataProject project) {
+        public NamedQueryAccessor(MetadataClass type, MetadataProject project) {
             super(null, type, new MetadataDescriptor(type), project);
         }
 
@@ -398,30 +406,42 @@ public class MetadataProcessor {
 
         @Override
         public void process() {
-            addQueries(MetadataConstants.JPA_NAMED_QUERY, MetadataConstants.JPA_NAMED_QUERIES, false);
-            addQueries(MetadataConstants.JPA_NAMED_NATIVE_QUERY, MetadataConstants.JPA_NAMED_NATIVE_QUERIES, true);
-            addQueries(MetadataConstants.JPA_NAMED_STATEMENT, MetadataConstants.JPA_NAMED_STATEMENTS, false);
-            addQueries(MetadataConstants.JPA_NAMED_NATIVE_STATEMENT, MetadataConstants.JPA_NAMED_NATIVE_STATEMENTS, true);
+            processTypeAnnotations();
             MethodQueryMetadata.process((MetadataClass) getAccessibleObject(), this);
             processed = true;
         }
 
-        private void addQueries(String single, String multiple, boolean nativeSql) {
+        /**
+         * Add what the annotations of the class itself declare, without the static queries of its methods.
+         */
+        public void processTypeAnnotations() {
+            addQueries(MetadataConstants.JPA_NAMED_QUERY, MetadataConstants.JPA_NAMED_QUERIES, NamedQueryMetadata::new);
+            addQueries(MetadataConstants.JPA_NAMED_NATIVE_QUERY, MetadataConstants.JPA_NAMED_NATIVE_QUERIES, NamedNativeQueryMetadata::new);
+            addQueries(MetadataConstants.JPA_NAMED_STATEMENT, MetadataConstants.JPA_NAMED_STATEMENTS, NamedQueryMetadata::new);
+            addQueries(MetadataConstants.JPA_NAMED_NATIVE_STATEMENT, MetadataConstants.JPA_NAMED_NATIVE_STATEMENTS, NamedNativeQueryMetadata::new);
+            addQueries(MetadataConstants.JPA_NAMED_STORED_PROCEDURE_QUERY, MetadataConstants.JPA_NAMED_STORED_PROCEDURE_QUERIES, NamedStoredProcedureQueryMetadata::new);
+            getAnnotations(MetadataConstants.JPA_SQL_RESULT_SET_MAPPING, MetadataConstants.JPA_SQL_RESULT_SET_MAPPINGS)
+                    .forEach(mapping -> getProject().addSQLResultSetMapping(new SQLResultSetMappingMetadata(mapping, this)));
+        }
+
+        private void addQueries(String single, String multiple,
+                BiFunction<MetadataAnnotation, MetadataAccessor, NamedQueryMetadata> query) {
+            getAnnotations(single, multiple).forEach(annotation -> getProject().addQuery(query.apply(annotation, this)));
+        }
+
+        private List<MetadataAnnotation> getAnnotations(String single, String multiple) {
+            List<MetadataAnnotation> annotations = new ArrayList<>();
             MetadataAnnotation annotation = getAnnotation(single);
             if (annotation != null) {
-                addQuery(annotation, nativeSql);
+                annotations.add(annotation);
             }
             MetadataAnnotation container = getAnnotation(multiple);
             if (container != null) {
                 for (Object item : container.getAttributeArray("value")) {
-                    addQuery((MetadataAnnotation) item, nativeSql);
+                    annotations.add((MetadataAnnotation) item);
                 }
             }
-        }
-
-        private void addQuery(MetadataAnnotation annotation, boolean nativeSql) {
-            getProject().addQuery(nativeSql ? new NamedNativeQueryMetadata(annotation, this)
-                    : new NamedQueryMetadata(annotation, this));
+            return annotations;
         }
     }
 
@@ -667,7 +687,9 @@ public class MetadataProcessor {
                             && !PersistenceUnitProcessor.isEntity(candidateClass)
                             && !PersistenceUnitProcessor.isMappedSuperclass(candidateClass)
                             && !m_project.hasEntity(candidateClass)) {
-                        new NamedQueryAccessor(candidateClass, m_project).process();
+                        NamedQueryAccessor accessor = new NamedQueryAccessor(candidateClass, m_project);
+                        accessor.process();
+                        m_project.addDeclaringAccessor(accessor);
                     }
                     if (candidateClass.isAnnotationPresent("jakarta.persistence.EntityListener")) {
                         m_discoveredEntityListeners.put(className, candidateClass);

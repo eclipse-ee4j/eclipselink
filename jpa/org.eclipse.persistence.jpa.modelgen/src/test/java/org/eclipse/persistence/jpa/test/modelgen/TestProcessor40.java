@@ -12,26 +12,54 @@
  */
 package org.eclipse.persistence.jpa.test.modelgen;
 
+import org.eclipse.jdt.internal.compiler.tool.EclipseCompiler;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
+import org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProcessor;
 import org.eclipse.persistence.internal.jpa.modelgen.MetadataMirrorFactory;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnitReader;
 import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
+import org.eclipse.persistence.logging.SessionLog;
 import org.junit.Assert;
 import org.junit.Test;
 
+import javax.annotation.processing.AbstractProcessor;
 import javax.annotation.processing.ProcessingEnvironment;
+import javax.annotation.processing.Processor;
+import javax.annotation.processing.RoundEnvironment;
+import javax.lang.model.SourceVersion;
+import javax.lang.model.element.TypeElement;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler.CompilationTask;
+import javax.tools.JavaFileObject;
+import javax.tools.ToolProvider;
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.io.Writer;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
-import java.nio.file.Files;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import jakarta.persistence.Entity;
+import jakarta.persistence.metamodel.StaticMetamodel;
 
 /**
  * Tests for the additions of Jakarta Persistence 4.0.
@@ -333,6 +361,132 @@ public class TestProcessor40 extends ProcessorTestBase {
                 getFields(result, "org/basic/Virtual", "public static volatile "));
     }
 
+    /** The type of the elements is unknown, so the attribute is no relationship. */
+    @Test
+    public void testCollectionsOfUnknownType() throws Exception {
+        TestFO entity = new TestFO("org.basic.Wildcards", """
+                package org.basic;
+                import java.util.*;
+                import jakarta.persistence.*;
+                @Entity
+                public class Wildcards {
+                    @Id int id; List<?> list; Set<?> set; Collection<?> collection; Map<?, ?> map; Map<String, ?> values;
+                    Map<?, String> keys; Map<String, List<?>> nested; List<Wildcards> entities;
+                    @ElementCollection(targetClass = String.class) List<?> elements;
+                }
+                """);
+        TestFO property = new TestFO("org.basic.WildcardProperty", """
+                package org.basic;
+                import java.util.List;
+                import jakarta.persistence.*;
+                @Entity
+                public class WildcardProperty {
+                    @Id public int getId() { return 0; }
+                    public void setId(int id) { }
+                    public List<?> getList() { return null; }
+                    public void setList(List<?> list) { }
+                }
+                """);
+        Result result = runProject("collectionsOfUnknownType", getFullJavacOptions(), List.of(entity, property), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Wildcards> class_", "ListAttribute<Wildcards, String> elements",
+                "ListAttribute<Wildcards, Wildcards> entities", "NumericAttribute<Wildcards, Integer> id",
+                "SingularAttribute<Wildcards, Collection<?>> collection", "SingularAttribute<Wildcards, List<?>> list",
+                "SingularAttribute<Wildcards, Map<?, ?>> map", "SingularAttribute<Wildcards, Map<?, String>> keys",
+                "SingularAttribute<Wildcards, Map<String, ?>> values", "SingularAttribute<Wildcards, Map<String, List<?>>> nested",
+                "SingularAttribute<Wildcards, Set<?>> set"),
+                getFields(result, "org/basic/Wildcards", "public static volatile "));
+        Assert.assertEquals(List.of("EntityType<WildcardProperty> class_", "NumericAttribute<WildcardProperty, Integer> id",
+                "SingularAttribute<WildcardProperty, List<?>> list"),
+                getFields(result, "org/basic/WildcardProperty", "public static volatile "));
+    }
+
+    /** A mapping file can use the binary name of an array, and the metadata has it for an array of a primitive type. */
+    @Test
+    public void testBinaryNamesOfArrays() throws Exception {
+        String oxml = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <entity class="org.named.Arrays">
+                        <named-query name="objects" result-class="[Ljava.lang.Object;"><query>SELECT a.id, a.id FROM Arrays a</query></named-query>
+                        <named-native-query name="strings" result-class="[[Ljava.lang.String;"><query>SELECT 1</query></named-native-query>
+                        <named-native-query name="nested" result-class="[Lorg.named.Arrays$Nested;"><query>SELECT 1</query></named-native-query>
+                        <named-native-query name="longs" result-class="[[J"><query>SELECT 1</query></named-native-query>
+                        <sql-result-set-mapping name="column"><column-result name="C" class="[Ljava.lang.Integer;"/></sql-result-set-mapping>
+                        <attributes>
+                            <id name="id"/>
+                            <element-collection name="names" target-class="[Ljava.lang.String;"/>
+                        </attributes>
+                    </entity>
+                </entity-mappings>
+                """;
+        TestFO entity = new TestFO("org.named.Arrays", """
+                package org.named;
+                import java.util.List;
+                import jakarta.persistence.*;
+                @Entity
+                public class Arrays {
+                    @Id int id; List names; @ElementCollection(targetClass = byte[].class) List data;
+                    public static class Nested { }
+                }
+                """);
+        Result result = runProject("binaryNamesOfArrays", getFullJavacOptions(), List.of(entity), PXML32, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Arrays> class_", "ListAttribute<Arrays, String[]> names", "ListAttribute<Arrays, byte[]> data",
+                "NumericAttribute<Arrays, Integer> id", "ResultSetMapping<Integer[]> _column",
+                "TypedQueryReference<Nested[]> _nested_", "TypedQueryReference<Object[]> _objects_",
+                "TypedQueryReference<String[][]> _strings_", "TypedQueryReference<long[][]> _longs_"),
+                getFields(result, "org/named/Arrays", "public static volatile "));
+    }
+
+    /** The Eclipse compiler also finds a nested class by its binary name, but it can't be used in the metamodel class. */
+    @Test
+    public void testBinaryNamesOfNestedClassesWithEclipseCompiler() throws Exception {
+        String oxml = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <entity class="org.named.Item">
+                        <named-native-query name="array" result-class="[Lorg.named.Item$Nested;"><query>SELECT 1</query></named-native-query>
+                        <named-native-query name="nested" result-class="org.named.Item$Nested"><query>SELECT 1</query></named-native-query>
+                    </entity>
+                </entity-mappings>
+                """;
+        // This compiler only reads files.
+        var sources = getSources(Files.writeString(workDir.toPath().resolve("Item.java"), """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity
+                public class Item {
+                    @Id int id;
+                    public static class Nested { }
+                }
+                """));
+        compiler = new EclipseCompiler();
+        List<String> options = List.of("--release", "21",
+                "-Aeclipselink.canonicalmodel.use_static_factory=false", "-Aeclipselink.logging.level.processor=OFF");
+        Result result = runProject("eclipseCompiler", options, sources, PXML32, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EntityType<Item> class_", "NumericAttribute<Item, Integer> id",
+                "TypedQueryReference<Nested> _nested_", "TypedQueryReference<Nested[]> _array_"),
+                getFields(result, "org/named/Item", "public static volatile "));
+    }
+
+    @Test
+    public void testInvalidNamesOfArrays() throws Exception {
+        TestFO entity = new TestFO("org.named.Item", "package org.named; import jakarta.persistence.*; @Entity public class Item { @Id int id; }");
+        for (String name : List.of("[", "[X", "[Ljava.lang.Object", "[L;")) {
+            String oxml = """
+                    <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                        <entity class="org.named.Item">
+                            <named-native-query name="q" result-class="%s"><query>SELECT 1</query></named-native-query>
+                        </entity>
+                    </entity-mappings>
+                    """.formatted(name);
+            Result result = runProject("invalidNamesOfArrays" + name.length(), getFullJavacOptions(), List.of(entity), PXML32, oxml);
+            Assert.assertFalse(name, result.success);
+            Assert.assertEquals(List.of("The mappings of the class [org.named.Item] use the type \"" + name + "\", which is not a valid class name."),
+                    result.messages);
+        }
+    }
+
     @Test
     public void testNamedStatementsAndResultSetMappings() throws Exception {
         TestFO item = new TestFO("org.named.Item", """
@@ -494,4 +648,559 @@ public class TestProcessor40 extends ProcessorTestBase {
         Assert.assertFalse(messages, messages.contains("already defined"));
     }
 
+    private static final TestFO REPOSITORY = new TestFO("jakarta.data.repository.Repository", """
+            package jakarta.data.repository;
+            public @interface Repository { }
+            """);
+
+    private static final TestFO DISCOVERED = new TestFO("org.eligible.Discovered", """
+            package org.eligible;
+            @jakarta.persistence.spi.Discoverable
+            @java.lang.annotation.Retention(java.lang.annotation.RetentionPolicy.CLASS)
+            public @interface Discovered { }
+            """);
+
+    /** Return the names and the modifiers of the generated classes, for example "Outer_.Inner_". */
+    private static Map<String, String> getGeneratedClasses(Result result) throws Exception {
+        Map<String, String> classes = new TreeMap<>();
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {result.binOut.toURI().toURL()}, getTestClassLoader());
+                Stream<Path> files = Files.walk(result.srcOut.toPath())) {
+            for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
+                String name = result.srcOut.toPath().relativize(file).toString().replace(File.separatorChar, '.');
+                addClass(classes, loader.loadClass(name.substring(0, name.length() - ".java".length())));
+            }
+        }
+        return classes;
+    }
+
+    private static ClassLoader getTestClassLoader() {
+        return TestProcessor40.class.getClassLoader();
+    }
+
+    private static void addClass(Map<String, String> classes, Class<?> type) {
+        Assert.assertFalse(type.getName(), type.isInterface() || type.isEnum() || type.isRecord());
+        classes.put(type.getCanonicalName(), Modifier.toString(type.getModifiers()));
+        for (Class<?> nested : type.getDeclaredClasses()) {
+            addClass(classes, nested);
+        }
+    }
+
+    /**
+     * A class with a discoverable annotation has a metamodel class, although it is not managed.
+     */
+    @Test
+    public void testEligibleTypes() throws Exception {
+        TestFO types = new TestFO("org.eligible.Types", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                import jakarta.persistence.query.*;
+                public interface Types {
+                    @Converter class Conv implements AttributeConverter<String, String> {
+                        public String convertToDatabaseColumn(String value) { return value; }
+                        public String convertToEntityAttribute(String value) { return value; }
+                    }
+                    @EntityListener class Listener { @PrePersist void persist(Object entity) { } }
+                    @SequenceGenerator(name = "seq") class Sequence { }
+                    @TableGenerator(name = "tab") enum Table { ONE }
+                    @Discovered record Custom(int id) { }
+                    @NamedStatement(name = "s", statement = "DELETE FROM Item") @interface Annotation { }
+                    @NamedQuery(name = "g", query = "SELECT i FROM Item i", resultClass = Item.class)
+                    abstract sealed class Generic<T extends Number> permits Sub { protected static class Plain { } }
+                    final class Sub extends Generic<Integer> { @JakartaQuery("SELECT i FROM Item i") static Object find() { return null; } }
+                    interface NativeQueries { @NativeQuery("SELECT 1") Object one(); }
+                    interface Statements { @JakartaStatement("DELETE FROM Item") int delete(); }
+                    interface NativeStatements { @NativeStatement("DELETE FROM ITEM") int delete(); }
+                    class Plain { @PrePersist void persist() { } }
+                    class Private { @Converter private static class Hidden { } }
+                }
+                """);
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository interface Library { }
+                """);
+        TestFO item = new TestFO("org.eligible.Item", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; }
+                """);
+        Result result = runProject("eligibleTypes", getFullJavacOptions(), List.of(REPOSITORY, DISCOVERED, types, repository, item), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Map<String, String> classes = getGeneratedClasses(result);
+        List<String> nested = List.of("Annotation", "Conv", "Custom", "Generic", "Listener", "NativeQueries", "NativeStatements",
+                "Sequence", "Statements", "Sub", "Table");
+        Assert.assertEquals(Stream.concat(Stream.of("org.eligible.Item_", "org.eligible.Library_", "org.eligible.Types_"),
+                nested.stream().map(name -> "org.eligible.Types_." + name + "_")).collect(Collectors.toCollection(TreeSet::new)), classes.keySet());
+        Assert.assertEquals("abstract", classes.get("org.eligible.Library_"));
+        for (String name : nested) {
+            Map<String, String> fields = getFieldTypes(result, "org.eligible.Types_$" + name + "_");
+            Assert.assertEquals(name, switch (name) {
+                case "Annotation" -> Map.of("_s_", "jakarta.persistence.StatementReference");
+                case "Generic" -> Map.of("QUERY_G", "java.lang.String", "_g_", "jakarta.persistence.TypedQueryReference<org.eligible.Item>");
+                default -> Map.of();
+            }, fields);
+        }
+        try (URLClassLoader loader = new URLClassLoader(new URL[] {result.binOut.toURI().toURL()}, getTestClassLoader())) {
+            Assert.assertEquals(loader.loadClass("org.eligible.Types$Generic"),
+                    loader.loadClass("org.eligible.Types_$Generic_").getAnnotation(StaticMetamodel.class).value());
+            Assert.assertEquals(Object.class, loader.loadClass("org.eligible.Types_$Sub_").getSuperclass());
+        }
+    }
+
+    /**
+     * All the elements which are declared by the annotations of a class have a constant or a field.
+     */
+    @Test
+    public void testNamedDeclarationsOfUnmanagedClass() throws Exception {
+        TestFO queries = new TestFO("org.eligible.Queries", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                import jakarta.persistence.query.*;
+                @NamedQueries({@NamedQuery(name = "all", query = "SELECT i FROM Item i", resultClass = Item.class),
+                        @NamedQuery(name = "untyped", query = "SELECT i FROM Item i")})
+                @NamedNativeQuery(name = "nat", query = "SELECT NAME FROM ITEM", resultClass = String.class)
+                @NamedStatement(name = "one", statement = "DELETE FROM Item")
+                @NamedStatement(name = "two", statement = "DELETE FROM Item")
+                @NamedNativeStatement(name = "three", statement = "DELETE FROM ITEM")
+                @SqlResultSetMapping(name = "item", entities = @EntityResult(entityClass = Item.class))
+                @SqlResultSetMapping(name = "name", columns = @ColumnResult(name = "N", type = String.class))
+                @NamedEntityGraph(name = "graph")
+                public class Queries { @JakartaQuery("SELECT i FROM Item i") static Object find() { return null; } }
+                """);
+        TestFO procedures = new TestFO("org.eligible.Procedures", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                @NamedStoredProcedureQuery(name = "first", procedureName = "P", resultClasses = Item.class)
+                @NamedStoredProcedureQuery(name = "second", procedureName = "Q")
+                public interface Procedures { }
+                """);
+        TestFO item = new TestFO("org.eligible.Item", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; }
+                """);
+        TestFO descriptor = new TestFO("org.eligible.package-info", """
+                @jakarta.persistence.NamedStatement(name = "package", statement = "DELETE FROM Item")
+                package org.eligible;
+                """);
+        Result result = runProject("unmanagedClass", getFullJavacOptions(), List.of(queries, procedures, item, descriptor), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.Item_", "org.eligible.Procedures_", "org.eligible.Queries_"), getGeneratedClasses(result).keySet());
+        String string = "java.lang.String";
+        String statement = "jakarta.persistence.StatementReference";
+        String query = "jakarta.persistence.TypedQueryReference<";
+        String mapping = "jakarta.persistence.sql.ResultSetMapping<";
+        Assert.assertEquals(new TreeMap<>(Map.ofEntries(Map.entry("QUERY_ALL", string), Map.entry("QUERY_NAT", string),
+                Map.entry("QUERY_UNTYPED", string), Map.entry("MAPPING_ITEM", string), Map.entry("MAPPING_NAME", string),
+                Map.entry("_all_", query + "org.eligible.Item>"), Map.entry("_nat_", query + string + ">"),
+                Map.entry("_one_", statement), Map.entry("_two_", statement), Map.entry("_three_", statement),
+                Map.entry("_item", mapping + "org.eligible.Item>"), Map.entry("_name", mapping + string + ">"))),
+                new TreeMap<>(getFieldTypes(result, "org.eligible.Queries_")));
+        Assert.assertEquals(Map.of("QUERY_FIRST", string, "QUERY_SECOND", string), getFieldTypes(result, "org.eligible.Procedures_"));
+    }
+
+    @Test
+    public void testNamedDeclarationsClashOfUnmanagedClass() throws Exception {
+        TestFO queries = new TestFO("org.eligible.Clash", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                @NamedStatement(name = "delete.all", statement = "DELETE FROM Item")
+                @NamedNativeStatement(name = "delete-all", statement = "DELETE FROM ITEM")
+                public interface Clash { }
+                """);
+        Result result = runProject("unmanagedClash", getFullJavacOptions(), List.of(queries), PXML32, OXML32);
+        Assert.assertFalse("Compilation must fail", result.success);
+        String messages = String.join("\n", result.messages);
+        Assert.assertTrue(messages, messages.contains("in the class [org.eligible.Clash] have the same field [_delete_all_]"));
+    }
+
+    /**
+     * An unlisted class does not belong to the persistence unit if the unlisted classes are excluded.
+     */
+    @Test
+    public void testEligibleTypesOfUnits() throws Exception {
+        int start = PXML32.indexOf("<persistence-unit ");
+        int end = PXML32.indexOf("</persistence>");
+        String unit = PXML32.substring(start, end);
+        String listed = unit.replace("<exclude-unlisted-classes>false</exclude-unlisted-classes>",
+                "<class>org.eligible.Listed</class><exclude-unlisted-classes>true</exclude-unlisted-classes>");
+        TestFO first = new TestFO("org.eligible.Listed", """
+                package org.eligible;
+                @jakarta.persistence.NamedStatement(name = "s", statement = "DELETE FROM Item") public class Listed { }
+                """);
+        TestFO second = new TestFO("org.eligible.Unlisted", """
+                package org.eligible;
+                @jakarta.persistence.NamedStatement(name = "u", statement = "DELETE FROM Item") public class Unlisted { }
+                """);
+        Result result = runProject("listed", getFullJavacOptions(), List.of(first, second),
+                PXML32.substring(0, start) + listed + PXML32.substring(end), OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.Listed_"), getGeneratedClasses(result).keySet());
+
+        result = runProject("both", getFullJavacOptions(), List.of(first, second), PXML32.substring(0, start) + listed
+                + unit.replace("sample-pu", "other-pu") + PXML32.substring(end), OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.Listed_", "org.eligible.Unlisted_"), getGeneratedClasses(result).keySet());
+    }
+
+    /**
+     * A repository may already have a metamodel class, for example the one of another processor.
+     */
+    @Test
+    public void testExistingMetamodelClass() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        TestFO existing = new TestFO("org.eligible.Library_", """
+                package org.eligible;
+                @jakarta.persistence.metamodel.StaticMetamodel(Library.class) public class Library_ { }
+                """);
+        Result result = runProject("existing", getWarningOptions(), List.of(REPOSITORY, repository, existing), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertFalse(String.join("\n", result.messages), result.messages.stream().anyMatch(message -> message.contains("Library")));
+        Assert.assertEquals(Set.of(), getGeneratedClasses(result).keySet());
+    }
+
+    /**
+     * The static factory still knows the class of the last compilation.
+     */
+    @Test
+    public void testChangedClassWithStaticFactory() throws Exception {
+        String statement = "@NamedStatement(name = \"%s\", statement = \"DELETE FROM Item\")";
+        changeClass("first", statement.formatted("first"), Set.of("_first_"));
+        changeClass("second", statement.formatted("second"), Set.of("_second_"));
+        changeClass("entity", "@Entity " + statement.formatted("second"), Set.of("class_", "ID", "id", "_second_"));
+        changeClass("noEntity", statement.formatted("second"), Set.of("_second_"));
+        changeClass("nothing", "", Set.of());
+        changeClass("statement", statement.formatted("first"), Set.of("_first_"));
+    }
+
+    private void changeClass(String name, String annotations, Set<String> fields) throws Exception {
+        TestFO type = new TestFO("org.eligible.Changed", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                %s public class Changed { @Id int id; }
+                """.formatted(annotations));
+        Result result = runProject(name, getFullJavacOptions(true), List.of(type), PXML32.replace("sample-pu", "changed-class-pu"), OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        if (fields.isEmpty()) {
+            Assert.assertEquals(Set.of(), getGeneratedClasses(result).keySet());
+        } else {
+            Assert.assertEquals(annotations, fields, getFieldTypes(result, "org.eligible.Changed_").keySet());
+        }
+    }
+
+    /**
+     * The processor gets all the classes, but it must not even look for a persistence unit without a relevant annotation.
+     */
+    @Test
+    public void testNoRelevantAnnotation() throws Exception {
+        TestFO type = new TestFO("org.eligible.Plain", """
+                package org.eligible;
+                @Deprecated public class Plain { @Override public String toString() { return ""; } }
+                """);
+        Result result = runProject("noRelevantAnnotation", getJavacOptions("-Aeclipselink.logging.level.processor=FINE"), List.of(type), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of(), getGeneratedClasses(result).keySet());
+        Assert.assertFalse(String.join("\n", result.messages), result.messages.stream().anyMatch(message -> message.contains("Creating")));
+    }
+
+    /**
+     * A project without the Persistence API can have the processor on its path, as a part of eclipselink.jar for example.
+     */
+    @Test
+    public void testNoPersistenceApi() throws Exception {
+        TestFO plain = new TestFO("org.eligible.Plain", "package org.eligible; public class Plain { }");
+        TestFO annotated = new TestFO("org.eligible.Annotated", """
+                package org.eligible;
+                @Deprecated public class Annotated { @Override public String toString() { return ""; } }
+                """);
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        // The processor, the metadata and the core of EclipseLink, but no API.
+        URL[] urls = Stream.of(CanonicalModelProcessor.class, MetadataClass.class, SessionLog.class)
+                .map(type -> type.getProtectionDomain().getCodeSource().getLocation()).toArray(URL[]::new);
+        for (List<TestFO> sources : List.of(List.of(plain), List.of(annotated), List.of(REPOSITORY, repository))) {
+            try (URLClassLoader loader = new NoPersistenceApiLoader(urls)) {
+                Processor processor = (Processor) loader.loadClass(CanonicalModelProcessor.class.getName()).getConstructor().newInstance();
+                DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+                CompilationTask task = ToolProvider.getSystemJavaCompiler().getTask(null, null, diagnostics,
+                        List.of("-proc:full", "-classpath", workDir.getPath(), "-d", workDir.getPath()), null, sources);
+                task.setProcessors(List.of(processor));
+                Assert.assertTrue(diagnostics.getDiagnostics().toString(), task.call());
+            }
+        }
+        Assert.assertFalse(new File(workDir, "org/eligible/Library_.class").exists());
+    }
+
+    private static final class NoPersistenceApiLoader extends URLClassLoader {
+        private NoPersistenceApiLoader(URL[] urls) {
+            super(urls, ClassLoader.getPlatformClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            // The platform class loader finds the classes of all modules, if the tests run as a module.
+            if (name.startsWith("jakarta.")) {
+                throw new ClassNotFoundException(name);
+            }
+            if (!name.startsWith("org.eclipse.persistence.")) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                return loaded == null ? findClass(name) : loaded;
+            }
+        }
+    }
+
+    /** Each module must be able to read the types referenced by its generated sources. */
+    @Test
+    public void testRepositoriesInDifferentModules() throws Exception {
+        Path root = workDir.toPath();
+        Path src = root.resolve("src");
+        Path out = Files.createDirectories(root.resolve("out"));
+        Path generated = Files.createDirectories(root.resolve("generated"));
+        Path xml = Files.writeString(root.resolve("persistence.xml"), PXML32);
+        Path data = Files.createDirectories(src.resolve("data/jakarta/data/repository"));
+        Files.writeString(src.resolve("data/module-info.java"), "module data { exports jakarta.data.repository; }");
+        Files.writeString(data.resolve("Repository.java"), REPOSITORY.getCharContent(true));
+        for (String name : List.of("books", "authors")) {
+            Path pkg = Files.createDirectories(src.resolve(name).resolve(name));
+            String requires = name.equals("books") ? "requires jakarta.persistence;" : "";
+            Files.writeString(pkg.getParent().resolve("module-info.java"), "module " + name + " { requires data; " + requires + " }");
+            Files.writeString(pkg.resolve("Library.java"), "package " + name + "; @jakarta.data.repository.Repository public interface Library { }");
+        }
+
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        var diagnostics = new DiagnosticCollector<JavaFileObject>();
+        String api = Path.of(Entity.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        try (var manager = compiler.getStandardFileManager(diagnostics, null, null); var paths = Files.walk(src)) {
+            var sources = manager.getJavaFileObjectsFromPaths(paths.filter(p -> p.toString().endsWith(".java")).toList());
+            List<String> options = getFullJavacOptions();
+            options.addAll(List.of("--module-path", api, "--module-source-path", src.toString(),
+                    "-d", out.toString(), "-s", generated.toString(), "-Aeclipselink.persistencexml=" + xml));
+            var task = compiler.getTask(null, manager, diagnostics, options, null, sources);
+            task.setProcessors(List.of(new CanonicalModelProcessor()));
+            boolean success = task.call();
+            Assert.assertTrue(diagnostics.getDiagnostics().toString(), success);
+        }
+        Assert.assertTrue(Files.exists(out.resolve("books/books/Library_.class")));
+        Assert.assertFalse(Files.exists(generated.resolve("authors/authors/Library_.java")));
+    }
+
+    /** An XML-listed converter belongs to the unit even when unlisted classes are excluded. */
+    @Test
+    public void testConverterListedInMappingFile() throws Exception {
+        String code = """
+                package org.eligible;
+                @jakarta.persistence.Converter
+                public class CodeConverter implements jakarta.persistence.AttributeConverter<Integer, String> {
+                    public String convertToDatabaseColumn(Integer value) { return value.toString(); }
+                    public Integer convertToEntityAttribute(String value) { return Integer.valueOf(value); }
+                }
+                """;
+        String xml = OXML32.replace("</entity-mappings>", """
+                <converter class="org.eligible.CodeConverter"/>
+                </entity-mappings>""");
+        Result result = runProject("converter", getFullJavacOptions(), List.of(
+                new TestFO("org.eligible.CodeConverter", code),
+                new TestFO("org.eligible.Unlisted", code.replace("CodeConverter", "Unlisted"))),
+                PXML32.replace(">false</exclude-unlisted-classes>", ">true</exclude-unlisted-classes>"), xml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.CodeConverter_"), getGeneratedClasses(result).keySet());
+    }
+
+    /**
+     * The module of a repository may not read the Persistence API, or the module of the Generated annotation.
+     */
+    @Test
+    public void testEligibleTypeInModule() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        String api = Path.of(Entity.class.getProtectionDomain().getCodeSource().getLocation().toURI()).toString();
+        List<String> options = Stream.concat(getFullJavacOptions().stream(),
+                Stream.of("--module-path", api, "--add-modules", "jakarta.persistence")).toList();
+        Map<String, Set<String>> expected = Map.of("", Set.of(), "requires jakarta.persistence;", Set.of("org.eligible.Library_"));
+        for (Map.Entry<String, Set<String>> module : expected.entrySet()) {
+            TestFO info = new TestFO("module-info", "module eligible { " + module.getKey() + " }");
+            Result result = runProject("module" + module.getValue().size(), options, List.of(info, REPOSITORY, repository), PXML32, OXML32);
+            Assert.assertTrue(String.join("\n", result.messages), result.success);
+            Assert.assertEquals(module.getValue(), getGeneratedClasses(result).keySet());
+        }
+    }
+
+    /**
+     * There are no modules in Java 8.
+     */
+    @Test
+    public void testEligibleTypeWithJava8() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        List<String> options = Stream.concat(getJavacOptions("-Aeclipselink.logging.level.processor=OFF").stream(), Stream.of("--release", "8")).toList();
+        Result result = runProject("java8", options, List.of(REPOSITORY, repository), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        String generated = Files.readString(result.srcOut.toPath().resolve("org/eligible/Library_.java"));
+        Assert.assertTrue(generated, generated.contains("import jakarta.annotation.Generated;"));
+    }
+
+    /**
+     * The containers of some discoverable annotations are not discoverable.
+     */
+    @Test
+    public void testRepeatedDiscoverableAnnotations() throws Exception {
+        TestFO marker = new TestFO("org.eligible.Marker", """
+                package org.eligible;
+                import java.lang.annotation.Repeatable;
+                @jakarta.persistence.spi.Discoverable @Repeatable(Marker.Markers.class)
+                public @interface Marker {
+                    @interface Markers { Marker[] value(); }
+                    @interface NoContainer { Marker[] value(); }
+                }
+                """);
+        TestFO types = new TestFO("org.eligible.Types", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                @TableGenerator(name = "a") @TableGenerator(name = "b") public @interface Types {
+                    @SequenceGenerator(name = "c") @SequenceGenerator(name = "d") class Sequences { }
+                    @Marker @Marker class Marked { }
+                    @Marker.NoContainer({}) class NotMarked { }
+                }
+                """);
+        Result result = runProject("repeated", getFullJavacOptions(), List.of(marker, types), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.Types_", "org.eligible.Types_.Marked_", "org.eligible.Types_.Sequences_"),
+                getGeneratedClasses(result).keySet());
+    }
+
+    /**
+     * Only a class using Jakarta Persistence needs a persistence.xml.
+     */
+    @Test
+    public void testMissingPersistenceXml() throws Exception {
+        for (String annotation : List.of("jakarta.data.repository.Repository", "jakarta.persistence.Converter")) {
+            TestFO type = new TestFO("org.eligible.Type", "package org.eligible; @" + annotation + " public class Type { }");
+            List<String> options = getJavacOptions("-Aeclipselink.logging.level.processor=WARNING", "-Aeclipselink.persistencexml=missing.xml");
+            Result result = runProject(annotation, options, List.of(REPOSITORY, type), PXML32, OXML32);
+            Assert.assertTrue(result.success);
+            Assert.assertEquals(annotation + result.messages, annotation.startsWith("jakarta.persistence"),
+                    result.messages.stream().anyMatch(message -> message.contains("NO GENERATION")));
+        }
+    }
+
+    /**
+     * The static factory still has the persistence unit of another project.
+     */
+    @Test
+    public void testMissingPersistenceXmlWithStaticFactory() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        List<String> options = getFullJavacOptions(true);
+        Result result = runProject("first", options, List.of(REPOSITORY, repository), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("org.eligible.Library_"), getGeneratedClasses(result).keySet());
+
+        options = Stream.concat(options.stream(), Stream.of("-Aeclipselink.persistencexml=missing.xml")).toList();
+        result = runProject("second", options, List.of(REPOSITORY, repository), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of(), getGeneratedClasses(result).keySet());
+    }
+
+    private List<String> getWarningOptions() {
+        return getFullJavacOptions().stream().map(option -> option.replace("processor=OFF", "processor=WARNING")).toList();
+    }
+
+    /**
+     * Another processor generates the metamodel class of a repository in the same round.
+     */
+    @Test
+    public void testMetamodelClassOfOtherProcessor() throws Exception {
+        TestFO repository = new TestFO("org.eligible.Library", """
+                package org.eligible;
+                @jakarta.data.repository.Repository public interface Library { }
+                """);
+        AbstractProcessor other = new AbstractProcessor() {
+            private boolean done;
+
+            @Override
+            public Set<String> getSupportedAnnotationTypes() {
+                return Set.of("*");
+            }
+
+            @Override
+            public SourceVersion getSupportedSourceVersion() {
+                return SourceVersion.latest();
+            }
+
+            @Override
+            public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
+                if (!done) {
+                    done = true;
+                    try (Writer writer = processingEnv.getFiler().createSourceFile("org.eligible.Library_").openWriter()) {
+                        writer.write("package org.eligible; public class Library_ { public static int other; }");
+                    } catch (IOException e) {
+                        throw new UncheckedIOException(e);
+                    }
+                }
+                return false;
+            }
+        };
+        Result result = runProject("other", getWarningOptions(), List.of(REPOSITORY, repository), PXML32, OXML32, other, new CanonicalModelProcessor());
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("other"), getFieldTypes(result, "org.eligible.Library_").keySet());
+        Assert.assertFalse(String.join("\n", result.messages), result.messages.stream().anyMatch(message -> message.contains("Library")));
+    }
+
+    /**
+     * A class with the name of the metamodel class is an error for an entity only.
+     */
+    @Test
+    public void testUnrelatedClassWithNameOfMetamodelClass() throws Exception {
+        TestFO unrelated = new TestFO("org.eligible.Type_", "package org.eligible; public class Type_ { }");
+        TestFO converter = new TestFO("org.eligible.Type", "package org.eligible; @jakarta.persistence.Converter public class Type { }");
+        Result result = runProject("converter", getJavacOptions("-Aeclipselink.logging.level.processor=WARNING"), List.of(unrelated, converter), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertTrue(String.join("\n", result.messages),
+                result.messages.stream().anyMatch(message -> message.contains("The class [org.eligible.Type] has no generated metamodel class")));
+
+        TestFO entity = new TestFO("org.eligible.Type", """
+                package org.eligible;
+                import jakarta.persistence.*;
+                @Entity public class Type { @Id int id; }
+                """);
+        Assert.assertThrows(RuntimeException.class,
+                () -> runProject("entity", getFullJavacOptions(), List.of(unrelated, entity), PXML32, OXML32));
+    }
+
+    /**
+     * The class is managed in one persistence unit only, and unlisted in the other ones.
+     */
+    @Test
+    public void testManagedInOneOfTheUnits() throws Exception {
+        TestFO type = new TestFO("org.eligible.Type", """
+                package org.eligible;
+                @jakarta.persistence.NamedStatement(name = "s", statement = "DELETE FROM Type") public class Type { int id; }
+                """);
+        int start = PXML32.indexOf("<persistence-unit ");
+        int end = PXML32.indexOf("</persistence>");
+        String unit = PXML32.substring(start, end);
+        String managed = unit.replace("sample-pu", "managed").replace("<exclude-unlisted-classes>", "<mapping-file>META-INF/type.xml</mapping-file><exclude-unlisted-classes>");
+        // The order of the units does not matter.
+        String pxml = PXML32.substring(0, start) + unit.replace("sample-pu", "a") + managed + unit.replace("sample-pu", "z") + PXML32.substring(end);
+        Path mapping = workDir.toPath().resolve("units/cp/META-INF/type.xml");
+        Files.createDirectories(mapping.getParent());
+        Files.writeString(mapping, OXML32.replace("</entity-mappings>", """
+                <entity class="org.eligible.Type" access="FIELD"><attributes><id name="id"/></attributes></entity></entity-mappings>"""));
+        Result result = runProject("units", getFullJavacOptions(), List.of(type), pxml, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("class_", "ID", "id", "_s_"), getFieldTypes(result, "org.eligible.Type_").keySet());
+    }
 }

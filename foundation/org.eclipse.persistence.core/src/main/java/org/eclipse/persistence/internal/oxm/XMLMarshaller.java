@@ -164,8 +164,8 @@ public abstract class XMLMarshaller<
         super(xmlMarshaller);
         attachmentMarshaller = xmlMarshaller.getAttachmentMarshaller();
         attributePrefix = xmlMarshaller.getAttributePrefix();
-        fragment = xmlMarshaller.isFragment();
-        includeRoot = xmlMarshaller.isIncludeRoot();
+        fragment = xmlMarshaller.fragment;
+        includeRoot = xmlMarshaller.includeRoot;
         marshalEmptyCollections = xmlMarshaller.isMarshalEmptyCollections();
         mediaType = (MEDIA_TYPE) xmlMarshaller.mediaType;
         namespaceSeparator = xmlMarshaller.getNamespaceSeparator();

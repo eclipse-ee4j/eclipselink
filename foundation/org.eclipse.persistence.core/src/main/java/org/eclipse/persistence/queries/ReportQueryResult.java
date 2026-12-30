@@ -198,9 +198,8 @@ public class ReportQueryResult implements Serializable, Map {
         Class<?>[] constructorArgTypes = constructorItem.getConstructorArgTypes();
         int numberOfArguments = constructorItem.getReportItems().size();
         Object[] constructorArgs = new Object[numberOfArguments];
-
+        boolean[] typed = new boolean[numberOfArguments];
         Constructor<?> itemConstructor = constructorItem.getConstructor();
-        Class<?>[] actualParamTypes = itemConstructor != null ? itemConstructor.getParameterTypes() : null;
 
         for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
             ReportItem argumentItem = constructorItem.getReportItems().get(argumentIndex);
@@ -219,16 +218,31 @@ public class ReportQueryResult implements Serializable, Map {
             if (itemConstructor != null && preparer instanceof UnaryOperator<?> operator) {
                 result = ((UnaryOperator<Object>) operator).apply(result);
             }
-
-            // Use actual constructor parameter type if constructorArgTypes is Object.class
             Class<?> targetType = constructorArgTypes[argumentIndex];
-            if (targetType == CoreClassConstants.OBJECT && actualParamTypes != null) {
-                targetType = actualParamTypes[argumentIndex];
-            }
-
-            constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(result, targetType);
+            typed[argumentIndex] = targetType != CoreClassConstants.OBJECT;
+            constructorArgs[argumentIndex] = typed[argumentIndex]
+                    ? ConversionManager.getDefaultManager().convertResult(result, targetType) : result;
         }
-        return constructorItem.buildResult(constructorArgs, query);
+        if (itemConstructor == null) {
+            // The item packages the values itself
+            return constructorItem.buildResult(constructorArgs, query);
+        }
+
+        Constructor<?> constructor = constructorItem.chooseConstructor(constructorArgs, typed);
+        Class<?>[] parameterTypes = constructor.getParameterTypes();
+        for (int argumentIndex = 0; argumentIndex < numberOfArguments; argumentIndex++) {
+            // Use the constructor parameter type if the type of the argument is not known
+            if (!typed[argumentIndex] && !(parameterTypes[argumentIndex] == Number.class && isNotFinite(constructorArgs[argumentIndex]))) {
+                constructorArgs[argumentIndex] = ConversionManager.getDefaultManager().convertResult(constructorArgs[argumentIndex], parameterTypes[argumentIndex]);
+            }
+        }
+        return constructorItem.buildResult(constructor, constructorArgs, query);
+    }
+
+    /** NaN and infinity are numbers, but the conversion to Number fails, because a BigDecimal can't hold them. */
+    private static boolean isNotFinite(Object value) {
+        return value instanceof Double doubleValue && !Double.isFinite(doubleValue)
+                || value instanceof Float floatValue && !Float.isFinite(floatValue);
     }
 
     private Object processItemFromMapping(ReportQuery query, AbstractRecord row, DatabaseMapping mapping, ReportItem item, int itemIndex) {

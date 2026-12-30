@@ -18,7 +18,6 @@ import org.eclipse.persistence.oxm.attachment.XMLAttachmentMarshaller;
 import org.eclipse.persistence.platform.xml.XMLTransformer;
 import org.xml.sax.ErrorHandler;
 
-import java.util.Map.Entry;
 import java.util.Properties;
 
 /**
@@ -66,11 +65,9 @@ public abstract class Marshaller<
         this.indentString = marshaller.getIndentString();
         this.mapper = (NAMESPACE_PREFIX_MAPPER) marshaller.getNamespacePrefixMapper();
         this.marshalListener = (MARSHALLER_LISTENER) marshaller.getMarshalListener();
-        if(marshaller.marshalProperties != null) {
+        if (marshaller.marshalProperties != null) {
             marshalProperties = new Properties();
-            for(Entry entry : marshalProperties.entrySet()) {
-                marshalProperties.put(entry.getKey(), entry.getValue());
-            }
+            marshalProperties.putAll(marshaller.marshalProperties);
         }
     }
 

@@ -21,6 +21,7 @@ import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.RecordInstantiationPolicy;
 import org.eclipse.persistence.internal.descriptors.UnmappedComponentAccessor;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.MappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -80,6 +81,9 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     private static final long serialVersionUID = -2974884101866255026L;
 
+    /** INTERNAL: Returned by the function of {@link #buildDetachedClone} for a component that is null in the clone. */
+    public static final Object NULL_COMPONENT = new Object();
+
     /** Types without mutable state. A value of any other type, except enums and primitives, may change. */
     private static final Set<Class<?>> IMMUTABLE_TYPES = Set.of(
             Boolean.class, Byte.class, Character.class, Short.class, Integer.class, Long.class, Float.class, Double.class,
@@ -89,6 +93,15 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     /** Whether nothing in the records can change, null if not known yet. */
     private transient volatile Boolean immutable;
+
+    /**
+     * The backup clone currently being built on this thread. A subclass that
+     * delegates to {@link #buildClone} keeps backup semantics for that one call.
+     */
+    private static final ThreadLocal<BackupRequest> BACKUP = new ThreadLocal<>();
+
+    private record BackupRequest(RecordCopyPolicy policy, Object source, Session session) {
+    }
 
     public RecordCopyPolicy() {
         super();
@@ -102,7 +115,10 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
 
     @Override
     public Object buildClone(Object domainObject, Session session) throws DescriptorException {
-        return cloneRecord((Record) domainObject, session, false);
+        BackupRequest request = getClass() == RecordCopyPolicy.class ? null : BACKUP.get();
+        boolean backup = request != null && request.policy == this
+                && request.source == domainObject && request.session == session;
+        return cloneRecord((Record) domainObject, session, false, backup);
     }
 
     /**
@@ -112,7 +128,32 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      * stay transient and flush fails instead of inserting a clone (Jakarta Persistence 3.2 §3.3.4).
      */
     public Object buildClonePreservingReferences(Object domainObject, Session session) throws DescriptorException {
-        return cloneRecord((Record) domainObject, session, true);
+        return cloneRecord((Record) domainObject, session, true, false);
+    }
+
+    /**
+     * Backup shares non-mutable {@code Date} and {@code Calendar} components with the working
+     * copy. An independent copy would make deferred change detection flush {@code setTime}.
+     * {@code byte[]} and {@code char[]} are still copied.
+     */
+    @Override
+    public Object buildBackupClone(Object object, Session session) throws DescriptorException {
+        if (getClass() == RecordCopyPolicy.class) {
+            return cloneRecord((Record) object, session, false, true);
+        }
+        // Preserve the application's buildClone override. If it delegates to super,
+        // only that copy of this record should use backup semantics.
+        BackupRequest previous = BACKUP.get();
+        BACKUP.set(new BackupRequest(this, object, session));
+        try {
+            return buildClone(object, session);
+        } finally {
+            if (previous == null) {
+                BACKUP.remove();
+            } else {
+                BACKUP.set(previous);
+            }
+        }
     }
 
     @Override
@@ -121,17 +162,20 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
     }
 
     // Limited functionality: some complex nested objects should not be cloned.
-    private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences) {
-        return cloneRecord(template, session, preserveReferences, null, null);
+    private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences, boolean shareTemporal) {
+        return cloneRecord(template, session, preserveReferences, shareTemporal, null, null);
     }
 
     /**
      * INTERNAL: Supply detached components before calling the canonical constructor.
      * The source record may still be reachable through another object graph.
+     *
+     * @param copyComponent called for embeddables and relationships that are not null. It returns null to let this policy
+     *        copy the value, and {@link #NULL_COMPONENT} for a component that is null in the clone.
      */
     public Record buildDetachedClone(Record template, Session session,
             BiFunction<DatabaseMapping, Object, Object> copyComponent) {
-        return cloneRecord(template, session, false, null, copyComponent);
+        return cloneRecord(template, session, false, false, null, copyComponent);
     }
 
     /**
@@ -139,9 +183,13 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      *        AggregateObjectMapping's initialized (cloned) reference descriptor.
      *        {@code session.getDescriptor(nestedClass)} is the uninitialized template
      *        and would skip mutable temporal cloning.
+     * @param shareTemporal when true, a non-mutable {@code Date} or {@code Calendar}
+     *        stays the working instance. Nested records and class embeddables receive
+     *        the same flag. Merge leaves this false so the cache gets its own copy.
      */
     private <R extends Record> R cloneRecord(R template, Session session, boolean preserveReferences,
-            ClassDescriptor nestedDescriptor, BiFunction<DatabaseMapping, Object, Object> copyComponent) {
+            boolean shareTemporal, ClassDescriptor nestedDescriptor,
+            BiFunction<DatabaseMapping, Object, Object> copyComponent) {
         try {
             @SuppressWarnings("unchecked")
             Class<R> recordClass = (Class<R>) template.getClass();
@@ -159,16 +207,19 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
                     if (mapping != null && mapping.isAggregateObjectMapping()) {
                         childDescriptor = mapping.getReferenceDescriptor();
                     }
-                    value = cloneRecord(nested, session, preserveReferences, childDescriptor,
+                    value = cloneRecord(nested, session, preserveReferences, shareTemporal, childDescriptor,
                             childDescriptor == null ? null : copyComponent);
                 } else if (copyComponent != null && value != null && mapping != null
                         && (mapping.isAggregateObjectMapping() || mapping.isForeignReferenceMapping())) {
                     Object detached = copyComponent.apply(mapping, value);
-                    value = detached != null ? detached : cloneMappedValue(value, mapping, session);
+                    if (detached == null) {
+                        detached = cloneMappedValue(value, mapping, session, shareTemporal);
+                    }
+                    value = detached == NULL_COMPONENT ? null : detached;
                 } else if (mapping != null) {
                     value = preserveReferences
                             ? wrapCollection(value, mapping, session)
-                            : cloneMappedValue(value, mapping, session);
+                            : cloneMappedValue(value, mapping, session, shareTemporal);
                 }
                 values[i] = value;
             }
@@ -233,7 +284,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      * Unit-of-work and shared-cache copies. Only existing relationship targets are registered.
      * Mutable direct values are copied through the mapping so persistence contexts do not share them.
      */
-    private Object cloneMappedValue(Object value, DatabaseMapping mapping, Session session) {
+    private Object cloneMappedValue(Object value, DatabaseMapping mapping, Session session, boolean shareTemporal) {
         if (mapping instanceof ObjectReferenceMapping || mapping instanceof OneToManyMapping
                 || mapping instanceof ManyToManyMapping) {
             if (session instanceof UnitOfWorkImpl unitOfWork) {
@@ -247,19 +298,25 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             return value;
         }
         if (value != null && mapping.isAggregateObjectMapping() && session instanceof AbstractSession abstractSession) {
-            return cloneClassEmbeddable(value, mapping, abstractSession);
+            return cloneClassEmbeddable(value, mapping, abstractSession, shareTemporal);
         }
         if (mapping instanceof AbstractDirectMapping directMapping && session instanceof AbstractSession abstractSession) {
-            Object cloned = directMapping.buildElementClone(value, null, null, null, abstractSession, false, false);
-            if (cloned == value && session instanceof UnitOfWorkImpl) {
-                Object copied = copyArray(value);
-                if (copied != value) {
-                    return copied;
-                }
+            // Backup shares a non-mutable Date or Calendar so deferred detection still sees ==.
+            if (shareTemporal && !directMapping.isMutable() && TemporalValueCopy.isSharedMutableTemporal(value)) {
+                return value;
             }
-            return cloned;
+            return cloneDirectValue(value, directMapping, abstractSession);
         }
         return value;
+    }
+
+    /**
+     * INTERNAL:
+     * Copy a value that can change. A unit of work also gets its own arrays.
+     */
+    public static Object cloneDirectValue(Object value, AbstractDirectMapping mapping, AbstractSession session) {
+        Object cloned = mapping.buildElementClone(value, null, null, null, session, false, false);
+        return cloned == value && session instanceof UnitOfWorkImpl ? copyArray(value) : cloned;
     }
 
     /**
@@ -268,7 +325,7 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
      * use the same rule as a relationship declared on the record: an existing target
      * is registered, and a new target stays the application instance.
      */
-    private Object cloneClassEmbeddable(Object value, DatabaseMapping mapping, AbstractSession session) {
+    private Object cloneClassEmbeddable(Object value, DatabaseMapping mapping, AbstractSession session, boolean shareTemporal) {
         ClassDescriptor descriptor = mapping.getReferenceDescriptor();
         if (descriptor == null) {
             descriptor = session.getDescriptor(value);
@@ -282,12 +339,16 @@ public class RecordCopyPolicy extends AbstractCopyPolicy {
             return value;
         }
         // A record's canonical constructor already set its final components.
+        // buildClone copied them. Backup has to build again so non-mutable temporals stay shared.
         if (clone instanceof Record) {
+            if (shareTemporal) {
+                return descriptor.getCopyPolicy().buildBackupClone(value, session);
+            }
             return clone;
         }
         for (DatabaseMapping attribute : descriptor.getMappings()) {
             Object attributeValue = attribute.getAttributeValueFromObject(value);
-            attribute.setAttributeValueInObject(clone, cloneMappedValue(attributeValue, attribute, session));
+            attribute.setAttributeValueInObject(clone, cloneMappedValue(attributeValue, attribute, session, shareTemporal));
         }
         return clone;
     }

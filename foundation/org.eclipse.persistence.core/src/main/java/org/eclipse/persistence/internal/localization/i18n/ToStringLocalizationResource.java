@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2022 IBM Corporation. All rights reserved.
  *
@@ -80,7 +81,6 @@ public class ToStringLocalizationResource extends ListResourceBundle {
                                            { "connector", "connector" },
                                            { "staticweave_processor_unknown_outcome", "Weaving classes stored in a directory and outputting to a JAR often leads to unexpected results." },
                                            { "staticweave_processor_dir_not_created", "The {0} directory cannot be created."},
-                                           { "staticweave_processor_file_not_created", "The {0} file cannot be created." },
 
                                            { "staticweave_commandline_help_message_1of19", "  Usage: StaticWeave [options] source target" },
                                            { "staticweave_commandline_help_message_2of19", "  Options:" },
@@ -94,7 +94,9 @@ public class ToStringLocalizationResource extends ListResourceBundle {
                                            { "staticweave_commandline_help_message_10of19", "    -log" },
                                            { "staticweave_commandline_help_message_11of19", "           Specify logging file." },
                                            { "staticweave_commandline_help_message_12of19", "    -loglevel" },
-                                           { "staticweave_commandline_help_message_13of19", "           Specify the integer value of the logging level (8=OFF,7=SEVERE,6=WARNING,5=INFO,4=CONFIG,3=FINE,2=FINER(default),1=FINEST,0=ALL)." },
+                                           { "staticweave_commandline_help_message_13of19", "           Specify the logging level (OFF,SEVERE,WARNING,INFO,CONFIG,FINE,FINER,FINEST,ALL).  The default is WARNING." },
+                                           { "staticweave_commandline_help_message_failonerror_1of2", "    -failonerror" },
+                                           { "staticweave_commandline_help_message_failonerror_2of2", "           Specify true (default) to fail if a managed class of the source could not be woven, or false to log a warning and to copy the class unwoven." },
                                            { "staticweave_commandline_help_message_14of19", "    The classpath must contain all the classes necessary to load the classes in the source." },
                                            { "staticweave_commandline_help_message_15of19", "    The weaving will be performed in place if source and target point to the same location.  Weaving in place is ONLY applicable for directory-based sources." },
                                            { "staticweave_commandline_help_message_16of19", "  Example:" },

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -40,6 +41,9 @@ import java.util.Map;
  * Database platform for the TimesTen database product.
  */
 public class TimesTenPlatform extends DatabasePlatform {
+
+    // The value computed before the check constraints were added.
+    private static final long serialVersionUID = -8877545329793833341L;
 
     // supportsForeignKeyConstraints is configurable because TimesTen does not support circular references/self references.
     private boolean supportsForeignKeyConstraints;
@@ -249,6 +253,11 @@ public class TimesTenPlatform extends DatabasePlatform {
     @Override
     public boolean supportsSequenceObjects() {
         return true;
+    }
+
+    @Override
+    public boolean supportsCheckConstraints() {
+        return false;
     }
 
     @Override

@@ -14,6 +14,7 @@ package org.eclipse.persistence.internal.jpa;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,7 +40,7 @@ import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
-import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.MappingAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
@@ -48,6 +49,7 @@ import org.eclipse.persistence.internal.jpa.metadata.graphs.NamedEntityGraphMeta
 import org.eclipse.persistence.internal.jpa.metadata.queries.EntityResultMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
+import org.eclipse.persistence.internal.jpa.metamodel.ManagedTypeImpl;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.AttributeGroup;
@@ -62,11 +64,11 @@ import static org.eclipse.persistence.internal.jpa.metadata.MetadataConstants.JP
 
 /**
  * INTERNAL:
- * The queries, statements, entity graphs and result set mappings which the managed classes of a persistence unit
+ * The queries, statements, entity graphs and result set mappings which the classes of a persistence unit
  * declare, with everything the references have to know. Sets the fields for them in the canonical metamodel classes: {@code _n_} for a query
  * or a statement, {@code _n} for an entity graph or a result set mapping.
  * <p>
- * A metamodel class is shared by all the factories using the managed class, so the references are not bound to
+ * A metamodel class is shared by all the factories using the class, so the references are not bound to
  * a factory. They find the query by its name.
  */
 final class NamedDeclarations {
@@ -87,6 +89,8 @@ final class NamedDeclarations {
     private final Declarations<SQLResultSetMapping> mappings = new Declarations<>(ResultSetMapping.class, "", "MAPPING_");
     // Names of the attribute types used by the result set mappings, by entity name and path.
     private final Map<String, String> attributeTypes = new HashMap<>();
+    // Names of the classes other than entities and mapped superclasses. An embeddable can be one of them.
+    private final Set<String> otherClasses = new LinkedHashSet<>();
 
     private NamedDeclarations() {
     }
@@ -94,9 +98,20 @@ final class NamedDeclarations {
     NamedDeclarations(MetadataProject project) {
         project.getEntityAccessors().forEach(accessor -> add(project, accessor));
         project.getMetamodelMappedSuperclasses().forEach(accessor -> add(project, accessor));
+        project.getDeclaringAccessors().forEach(accessor -> {
+            add(project, accessor);
+            otherClasses.add(((MetadataClass) accessor.getAccessibleObject()).getName());
+        });
     }
 
-    private void add(MetadataProject project, ClassAccessor accessor) {
+    /** Return the names of the declaring classes which are not in the metamodel. */
+    Set<String> getUnmanagedClasses(Metamodel metamodel) {
+        Set<String> unmanaged = new LinkedHashSet<>(otherClasses);
+        metamodel.getManagedTypes().forEach(type -> unmanaged.remove(((ManagedTypeImpl<?>) type).getJavaTypeName()));
+        return unmanaged;
+    }
+
+    private void add(MetadataProject project, MetadataAccessor accessor) {
         MetadataClass metadataClass = (MetadataClass) accessor.getAccessibleObject();
         String className = metadataClass.getName();
         statements.annotatedNames.put(className, getAnnotatedStatements(metadataClass));

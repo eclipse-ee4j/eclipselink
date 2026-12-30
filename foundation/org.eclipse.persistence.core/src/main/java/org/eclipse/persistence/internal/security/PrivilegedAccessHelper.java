@@ -21,11 +21,14 @@
 //       - 354678: Temp classloader is still being used during metadata processing
 //     06/16/2015-2.7 Tomas Kraus
 //       - 254437: Added getSystemProperty methods and fixed line separator property.
+//     12/29/2026 - Doug Clarke
+//       - #3512: use SystemProperties.SECURITY_USE_DO_PRIVILEGED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.SystemProperties;
-import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
@@ -51,7 +54,8 @@ import java.util.Set;
  * Java operations such as reflection.  Generally a security manager is not enabled in a JVM, so this is not an issue.
  * If a security manager is enabled, then either the application can be configured to have access to operations such as
  * reflection, or only EclipseLink can be given access.  If only EclipseLink is desired to be given access then
- * do privileged must be enabled through the System property "eclipselink.security.usedoprivileged"=true.
+ * do privileged must be enabled through the System property
+ * {@link SystemProperties#SECURITY_USE_DO_PRIVILEGED "eclipselink.security.usedoprivileged"}=true.
  * <p>
  * Note the usage of do privileged has major impacts on performance, so should normally be avoided.
  */
@@ -302,8 +306,9 @@ public class PrivilegedAccessHelper {
 
     /**
      * INTERNAL
-     * It will be used to set default value of property "eclipselink.security.usedoprivileged"
-     * if not passed as system property. This is used by GlassfishPlatform.
+     * It will be used to set default value of property
+     * {@link SystemProperties#SECURITY_USE_DO_PRIVILEGED "eclipselink.security.usedoprivileged"}
+     * if not passed as system property. This is used by GlassfishPlatform and WebSphere_7_Platform.
      */
     public static void setDefaultUseDoPrivilegedValue(boolean def) {
         defaultUseDoPrivilegedValue = def;
@@ -387,37 +392,19 @@ public class PrivilegedAccessHelper {
 
     /**
      * Get the public constructor for the given class and given arguments and wrap it in doPrivileged if
-     * necessary.  The shouldSetAccessible parameter allows the the setAccessible API to be called as well.
+     * necessary.  Without an exact match it is the one that fits the argument types best.  The shouldSetAccessible parameter allows the the setAccessible API to be called as well.
      * This option was added to avoid making multiple doPrivileged calls within InstantiationPolicy.
      * @param javaClass The class to get the Constructor for
      * @param args An array of classes representing the argument types of the constructor
      * @param shouldSetAccessible whether or not to call the setAccessible API
      */
-    @SuppressWarnings({"unchecked"})
     public static <T> Constructor<T> getConstructorFor(final Class<T> javaClass, final Class<?>[] args, final boolean shouldSetAccessible) throws NoSuchMethodException {
         Constructor<T> result = null;
         try {
             result = javaClass.getConstructor(args);
         } catch (NoSuchMethodException missing) {
-            // Search for any constructor with the same number of arguments and assignable types.
-            for (Constructor<?> constructor : javaClass.getConstructors()) {
-                if (constructor.getParameterTypes().length == args.length) {
-                    boolean found = true;
-                    for (int index = 0; index < args.length; index++) {
-                        Class<?> parameterType = Helper.getObjectClass(constructor.getParameterTypes()[index]);
-                        Class<?> argType = Helper.getObjectClass(args[index]);
-                        if ((!parameterType.isAssignableFrom(argType))
-                                && (!argType.isAssignableFrom(parameterType))) {
-                            found = false;
-                            break;
-                        }
-                    }
-                    if (found) {
-                        result = (Constructor<T>) constructor;
-                        break;
-                    }
-                }
-            }
+            // Search for the best constructor with the same number of arguments and assignable types.
+            result = ConstructorMatcher.find(javaClass, args);
             if (result == null) {
                 throw missing;
             }
@@ -753,7 +740,8 @@ public class PrivilegedAccessHelper {
     /**
      * This method checks to see if calls should be made to doPrivileged.
      * It will only return true if a security manager is enabled,
-     * and the "eclipselink.security.usedoprivileged" property is set.
+     * and the {@link SystemProperties#SECURITY_USE_DO_PRIVILEGED "eclipselink.security.usedoprivileged"}
+     * property is set to "true" (or is not set and the server platform changed the default to true).
      * <p>
      * Note: it is not possible to run EclipseLink using doPrivileged blocks when there is no SecurityManager
      * enabled.
@@ -763,7 +751,7 @@ public class PrivilegedAccessHelper {
         // after explicit call to #setDefaultUseDoPrivilegedValue().
         if (shouldCheckPrivilegedAccess) {
             if (System.getSecurityManager() != null) {
-                String usePrivileged = AccessController.doPrivileged(new PrivilegedGetSystemProperty("eclipselink.security.usedoprivileged"));
+                String usePrivileged = AccessController.doPrivileged(new PrivilegedGetSystemProperty(SystemProperties.SECURITY_USE_DO_PRIVILEGED));
                 if (usePrivileged == null) {
                     shouldUsePrivilegedAccess = defaultUseDoPrivilegedValue;
                 } else {

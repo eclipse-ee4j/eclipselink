@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1441,14 +1442,17 @@ public class ClassWeaver extends ClassVisitor {
      */
     @Override
     public MethodVisitor visitMethod(int access, String methodName, String desc, String signature, String[] exceptions) {
+        if (alreadyWeaved) {
+            // The result is not used. Computing the frames of the method could fail because of a missing class.
+            return null;
+        }
         MethodVisitor mv = super.visitMethodSuper(access, methodName, desc, signature, exceptions);
-        if (!alreadyWeaved) {
-            // skip constructors, they will not changed
-            if (!"<init>".equals(methodName) && !"<cinit>".equals(methodName)) {
-                // remaining modifications to the 'body' of the class are
-                // delegated to MethodWeaver
-                mv = new MethodWeaver(this, methodName, desc, mv);
-            }
+        // skip constructors, they will not changed
+        // the methods added by NestedClassWeaver of another persistence unit access the fields directly on purpose
+        if (!"<init>".equals(methodName) && !"<cinit>".equals(methodName) && !NestedClassWeaver.isAccessMethod(methodName)) {
+            // remaining modifications to the 'body' of the class are
+            // delegated to MethodWeaver
+            mv = new MethodWeaver(this, methodName, desc, mv);
         }
         return mv;
     }
@@ -1537,11 +1541,11 @@ public class ClassWeaver extends ClassVisitor {
                     addFetchGroupMethods(this.classDetails);
                 }
             }
-        }
-        if (classDetails.shouldWeaveREST() && classDetails.getSuperClassDetails() == null) {
-            weavedRest = true;
-            addPersistenceRestVariables();
-            addPersistenceRestMethods(classDetails);
+            if (classDetails.shouldWeaveREST() && classDetails.getSuperClassDetails() == null) {
+                weavedRest = true;
+                addPersistenceRestVariables();
+                addPersistenceRestMethods(classDetails);
+            }
         }
         if (cw != null) {
             cw.visitEnd();

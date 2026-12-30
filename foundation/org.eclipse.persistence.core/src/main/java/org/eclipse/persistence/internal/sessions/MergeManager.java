@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -45,6 +46,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -76,6 +78,9 @@ public class MergeManager {
 
     /** Used to keep track of merged new objects. */
     protected IdentityHashMap<Object, Object> mergedNewObjects;
+
+    /** Merges that have to run again after the whole graph is merged, null if there are none. */
+    private Set<Runnable> repeatedMerges;
 
     /** Used to store the list of locks that this merge manager has acquired for this merge */
     protected ArrayList<CacheKey> acquiredLocks;
@@ -1317,6 +1322,36 @@ public class MergeManager {
      */
     public IdentityHashMap<Object, Object> getMergedNewObjects(){
         return mergedNewObjects;
+    }
+
+    /**
+     * INTERNAL:
+     * Run a merge again after the whole graph is merged. It ignored a new object, which can be registered by then.
+     */
+    public void repeatMerge(Runnable merge) {
+        if (this.repeatedMerges == null) {
+            this.repeatedMerges = new LinkedHashSet<>();
+        }
+        this.repeatedMerges.add(merge);
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether a merge will run again.
+     */
+    public boolean isMergeRepeated(Runnable merge) {
+        return this.repeatedMerges != null && this.repeatedMerges.contains(merge);
+    }
+
+    /**
+     * INTERNAL:
+     * Run what is registered with repeatMerge, called at the end of a merge.
+     */
+    void runRepeatedMerges() {
+        if (this.repeatedMerges != null) {
+            List.copyOf(this.repeatedMerges).forEach(Runnable::run);
+            this.repeatedMerges = null;
+        }
     }
 
     /**

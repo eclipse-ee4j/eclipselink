@@ -554,6 +554,23 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
     }
 
     /**
+     * INTERNAL:
+     * Return the cache key which the mapping can take the value for the target from, or {@code null} if the value has
+     * to be read from the row.
+     * <p>
+     * For a protected target, mappings copy the value from the object of the cache key, which normally is the cached
+     * one. If there is no cached object, for example in an entity agent, the key has the target itself. Its attributes
+     * are not set yet, or are old in a refresh.
+     */
+    public static CacheKey getSourceCacheKey(DatabaseMapping mapping, Object target, CacheKey cacheKey, boolean isTargetProtected) {
+        if (isTargetProtected && cacheKey != null && cacheKey.getObject() == target
+                && mapping.getDescriptor().getCachePolicy().isProtectedIsolation()) {
+            return null;
+        }
+        return cacheKey;
+    }
+
+    /**
      * Each mapping is recursed to assign values from the Record to the attributes in the domain object.
      */
     public void buildAttributesIntoObject(Object domainObject, CacheKey cacheKey, AbstractRecord databaseRow, ObjectBuildingQuery query, JoinedAttributeManager joinManager, FetchGroup executionFetchGroup, boolean forRefresh, AbstractSession targetSession) throws DatabaseException {
@@ -704,9 +721,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
      * The clone sent as parameter is always a working copy from the unit of work.
      */
     public Object buildBackupClone(Object clone, UnitOfWorkImpl unitOfWork) {
-        // The copy policy builds clone    .
+        // A record policy can share non-mutable temporals. The default is still buildClone.
         ClassDescriptor descriptor = this.descriptor;
-        Object backup = descriptor.getCopyPolicy().buildClone(clone, unitOfWork);
+        Object backup = descriptor.getCopyPolicy().buildBackupClone(clone, unitOfWork);
         // A record is already complete: its components are final, so the mapping loop cannot write them.
         if (backup instanceof Record) {
             return backup;
@@ -2930,13 +2947,13 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 if ((unitOfWork != null) && isolated) {
                     ObjectChangePolicy policy = descriptor.getObjectChangePolicy();
                     policy.setChangeListener(object, unitOfWork, descriptor);
+                    // A policy which compares needs a copy of the built object, not the object itself.
+                    unitOfWork.getCloneMapping().put(object, policy.buildBackupClone(object, this, unitOfWork));
                 }
             }
             if ((unitOfWork != null) && !isolated) {
                 // Need to clone the object in the unit of work.
-                // TODO: Doesn't work all the time
-                // With one setup (jpa2.performance tests) produces a shallow clone (which is good enough for isSimple==true case only),
-                // in other (jpa.advanced tests) - just a brand new empty object.
+                // The copy policy returns a shallow copy, which is enough for a simple object, or a new empty object.
                 Object clone = instantiateWorkingCopyClone(object, unitOfWork);
                 ((PersistenceEntity)clone)._persistence_setId(cacheKey.getKey());
                 unitOfWork.getCloneMapping().put(clone, clone);
@@ -2944,6 +2961,12 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 cacheKey.setObject(clone);
                 ObjectChangePolicy policy = descriptor.getObjectChangePolicy();
                 policy.setChangeListener(clone, unitOfWork, descriptor);
+                if (descriptor.getCopyPolicy().buildsNewInstance()) {
+                    policy.dissableEventProcessing(clone);
+                    populateAttributesForClone(object, parentCacheKey, clone, null, unitOfWork);
+                    policy.enableEventProcessing(clone);
+                }
+                unitOfWork.getCloneMapping().put(clone, policy.buildBackupClone(clone, this, unitOfWork));
                 object = clone;
             }
         } finally {

@@ -124,6 +124,13 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
      */
     private List<String> m_genericType;
 
+    /**
+     * The class name of the last type argument if it is known from the
+     * signature, i.e. Part for {@code Map<String, Part<?>>}. The list of the
+     * generic types does not tell which class a wildcard belongs to.
+     */
+    private String m_lastTypeArgument;
+
     /** Defines the field type, or method return type class name. */
     private String m_type;
 
@@ -413,6 +420,52 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
 
     /**
      * INTERNAL:
+     * Return the name of the element class of a generic collection, which may
+     * also be the one of a type variable or a wildcard.
+     */
+    private String getElementClassName(MetadataDescriptor descriptor) {
+        // TODO: This is guessing, need to be more logical.
+        // Collection<String> -> [Collection, String], get element class.
+        String elementClass = m_genericType.get(1);
+        if (m_genericType.size() > 2) {
+            MetadataClass collectionClass = getMetadataClass(m_genericType.get(0));
+            if (collectionClass.extendsInterface(Map.class)) {
+                // If size is greater than 4 then assume it is a double generic Map,
+                // Map<T, Phone> -> [Map, T, Z, T, X]
+                if (m_genericType.size() > 4) {
+                    elementClass = m_genericType.get(4);
+                } else if (m_genericType.size() == 4) {
+                    // If size is greater than 3 then assume it is a generic Map,
+                    // Map<T, Phone> -> [Map, T, Z, Phone]
+                    elementClass = m_genericType.get(3);
+                } else if (m_genericType.size() == 3) {
+                    // If size is greater than 2 then assume it is a Map,
+                    // Map<String, Phone> -> [Map, String, Phone]
+                    elementClass = m_genericType.get(2);
+                }
+                if (elementClass.equals("*") && m_lastTypeArgument != null && isEntityOrEmbeddable(m_lastTypeArgument, descriptor)) {
+                    // It is a type argument of an entity or embeddable,
+                    // Map<String, Part<?>> -> [Map, String, Part, *]
+                    // Other classes stay unknown, a mapped superclass
+                    // writes the values without a conversion then.
+                    elementClass = m_lastTypeArgument;
+                }
+            } else if (elementClass.length() == 1) {
+                // Assume Collection with a generic,
+                // Collection<T> -> [Collection T Z]
+                elementClass = m_genericType.get(2);
+            }
+        }
+        return elementClass;
+    }
+
+    private boolean isEntityOrEmbeddable(String className, MetadataDescriptor descriptor) {
+        return descriptor.getProject().hasEntity(className) || descriptor.getProject().hasEmbeddable(className)
+                || getMetadataClass(className).isAnnotationPresent(JPA_EMBEDDABLE);
+    }
+
+    /**
+     * INTERNAL:
      * Return the reference class from the generic specification on this
      * accessible object.
      * Here is what you will get back from this method given the following
@@ -428,31 +481,7 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
     public MetadataClass getReferenceClassFromGeneric(MetadataDescriptor descriptor) {
         // TODO: investigate multiple levels of generics.
         if (isGenericCollectionType()) {
-            // TODO: This is guessing, need to be more logical.
-            // Collection<String> -> [Collection, String], get element class.
-            String elementClass = m_genericType.get(1);
-            if (m_genericType.size() > 2) {
-                MetadataClass collectionClass = getMetadataClass(m_genericType.get(0));
-                if (collectionClass.extendsInterface(Map.class)) {
-                    // If size is greater than 4 then assume it is a double generic Map,
-                    // Map<T, Phone> -> [Map, T, Z, T, X]
-                    if (m_genericType.size() > 4) {
-                        elementClass = m_genericType.get(4);
-                    } else if (m_genericType.size() == 4) {
-                        // If size is greater than 3 then assume it is a generic Map,
-                        // Map<T, Phone> -> [Map, T, Z, Phone]
-                        elementClass = m_genericType.get(3);
-                    } else if (m_genericType.size() == 3) {
-                        // If size is greater than 2 then assume it is a Map,
-                        // Map<String, Phone> -> [Map, String, Phone]
-                        elementClass = m_genericType.get(2);
-                    }
-                } else if (elementClass.length() == 1) {
-                    // Assume Collection with a generic,
-                    // Collection<T> -> [Collection T Z]
-                    elementClass = m_genericType.get(2);
-                }
-            }
+            String elementClass = getElementClassName(descriptor);
             if (elementClass.length() == 1) {
                 // Assume is a generic type variable, find real type.
                 elementClass = descriptor.getGenericType(elementClass);
@@ -624,6 +653,16 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
 
     /**
      * INTERNAL:
+     * Return true if the element class of a generic collection is a wildcard
+     * without a bound. It is a * in a class file and a ? in the source.
+     */
+    private boolean isElementClassUnknown(MetadataDescriptor descriptor) {
+        String elementClass = getElementClassName(descriptor);
+        return elementClass.equals("*") || elementClass.equals("?");
+    }
+
+    /**
+     * INTERNAL:
      * Return true if this accessor represents an element collection mapping.
      */
     public boolean isElementCollection(ClassAccessor classAccessor) {
@@ -701,7 +740,7 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
      */
     public boolean isOneToMany(ClassAccessor classAccessor) {
         if (isAnnotationNotPresent(JPA_ONE_TO_MANY, classAccessor) && ! classAccessor.excludeDefaultMappings()) {
-            if (isGenericCollectionType() && isSupportedToManyCollectionClass(getRawClass(classAccessor.getDescriptor())) && classAccessor.getProject().hasEntity(getReferenceClassFromGeneric(classAccessor.getDescriptor()))) {
+            if (isGenericCollectionType() && isSupportedToManyCollectionClass(getRawClass(classAccessor.getDescriptor())) && ! isElementClassUnknown(classAccessor.getDescriptor()) && classAccessor.getProject().hasEntity(getReferenceClassFromGeneric(classAccessor.getDescriptor()))) {
                 getLogger().logConfigMessage(MetadataLogger.ONE_TO_MANY_MAPPING, this);
                 return true;
             }
@@ -902,6 +941,13 @@ public class MetadataAnnotatedElement extends MetadataAccessibleObject {
      */
     public void setGenericType(List<String> genericType) {
         m_genericType = genericType;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public void setLastTypeArgument(String lastTypeArgument) {
+        m_lastTypeArgument = lastTypeArgument;
     }
 
     /**

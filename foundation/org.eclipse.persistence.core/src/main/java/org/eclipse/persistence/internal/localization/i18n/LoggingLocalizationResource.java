@@ -362,6 +362,7 @@ Current thread (id: {3} name: {4}) stack trace:
         { "exception_while_weaving", "Weaver encountered an exception while trying to weave class {0}. The exception was: {1}"},
 
         { "weaver_class_not_in_project", "Weaver found a class that is not part of the project: {0}."},
+        { "change_tracking_not_used_custom_accessor", "The change tracking configured for class {0} is not used, because the class or one of its embeddables has a custom attribute accessor. Changes are detected by comparison."},
         { "cannot_weave_changetracking", "Class {0} could not be weaved for change tracking as it is not supported by its mappings."},
         { "cannot_weave_virtual_one_to_one", "Class {0} has attribute {1} that uses a OneToOne or ManyToOne mapping on a virtual attribute.  Weaving of these types of mappings is not supported.  Weaving will be disabled for {0}."},
 
@@ -488,6 +489,7 @@ Current thread (id: {3} name: {4}) stack trace:
         { "sop_object_wrong_pk", "Removing serialized sopObject from the row because it has a wrong primary key [{0}] in [{1}] in [{2}]"},
         // 282751
         { "removing_unique_constraint", "Removing UNIQUE constraint definition from [{0}] because it is also a primary key."},
+        { "check_constraints_not_supported", "The check constraints of table [{0}] are not created because [{1}] does not support them."},
         { "session_manager_no_partition", "No partition instance associated with current SessionManager instance."},
         { "cannot_get_nested_collection_type", "The nested collection type cannot be obtained."},
         // DBWS

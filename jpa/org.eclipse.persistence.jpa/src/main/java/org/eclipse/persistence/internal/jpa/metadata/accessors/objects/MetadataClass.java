@@ -79,6 +79,9 @@ public class MetadataClass extends MetadataAnnotatedElement {
     private String m_enclosingClassName;
     private String m_memberClassName;
 
+    /** Set if this class is nested in another class or if classes are nested in it. */
+    private boolean m_hasNestedClasses;
+
     /**
      * Create the metadata class with the class name.
      */
@@ -254,6 +257,16 @@ public class MetadataClass extends MetadataAnnotatedElement {
      */
     public String getUnqualifiedName() {
         return m_memberClassName == null ? Helper.getShortClassName(getName()) : m_memberClassName;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the name of the package of this class, or an empty string for the
+     * unnamed package.
+     */
+    public String getPackageName() {
+        int end = getName().lastIndexOf('.');
+        return end < 0 ? "" : getName().substring(0, end);
     }
 
     /**
@@ -663,6 +676,21 @@ public class MetadataClass extends MetadataAnnotatedElement {
     public void setEnclosingClass(String enclosingClassName, String memberClassName) {
         m_enclosingClassName = enclosingClassName;
         m_memberClassName = memberClassName;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if this class is nested in another class, or if classes are nested in it.
+     */
+    public boolean hasNestedClasses() {
+        return m_hasNestedClasses;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public void setHasNestedClasses(boolean hasNestedClasses) {
+        m_hasNestedClasses = hasNestedClasses;
     }
 
     /**

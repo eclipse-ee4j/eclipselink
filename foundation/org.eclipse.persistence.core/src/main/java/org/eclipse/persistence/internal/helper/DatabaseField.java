@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -22,6 +23,8 @@
 package org.eclipse.persistence.internal.helper;
 
 import java.io.Serializable;
+import java.util.ArrayList;
+import java.util.List;
 
 //javase imports
 
@@ -30,6 +33,7 @@ import org.eclipse.persistence.internal.core.helper.CoreField;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
+import org.eclipse.persistence.tools.schemaframework.CheckConstraint;
 
 import static java.lang.Integer.MIN_VALUE;
 
@@ -60,6 +64,7 @@ public class DatabaseField implements Cloneable, Serializable, CoreField  {
     protected String columnDefinition;
     protected String comment;
     protected String optionalSuffix;
+    private List<CheckConstraint> checkConstraints;
 
     /** Column name of the field. */
     protected String name;
@@ -284,6 +289,13 @@ public class DatabaseField implements Cloneable, Serializable, CoreField  {
      */
     public String getColumnDefinition() {
         return this.columnDefinition;
+    }
+
+    /**
+     * Return the check constraints of the column. Used for DDL generation.
+     */
+    public List<CheckConstraint> getCheckConstraints() {
+        return checkConstraints == null ? List.of() : checkConstraints;
     }
 
     /**
@@ -533,6 +545,45 @@ public class DatabaseField implements Cloneable, Serializable, CoreField  {
      */
     public void setColumnDefinition(String columnDefinition) {
         this.columnDefinition = columnDefinition;
+    }
+
+    /**
+     * Add the fields whose column is not in the list yet. A column that is in the list already takes over the check
+     * constraints of the field that is left out.
+     */
+    public static void addAllUniqueFields(List<DatabaseField> fields, List<DatabaseField> fieldsToAdd) {
+        if (fieldsToAdd == null) {
+            return;
+        }
+        for (DatabaseField field : fieldsToAdd) {
+            int index = fields.indexOf(field);
+            if (index < 0) {
+                fields.add(field);
+            } else if (fields.get(index) != field && !field.getCheckConstraints().isEmpty()) {
+                fields.get(index).addCheckConstraints(field.getCheckConstraints());
+            }
+        }
+    }
+
+    /**
+     * Add the check constraints that this column does not have yet. Used for DDL generation.
+     */
+    public void addCheckConstraints(List<CheckConstraint> additional) {
+        List<CheckConstraint> all = new ArrayList<>(getCheckConstraints());
+        for (CheckConstraint constraint : additional) {
+            if (all.stream().noneMatch(constraint::hasSameDeclaration)) {
+                all.add(constraint);
+            }
+        }
+        setCheckConstraints(all);
+    }
+
+    /**
+     * Set the check constraints of the column. Used for DDL generation.
+     */
+    public void setCheckConstraints(List<CheckConstraint> checkConstraints) {
+        // Most fields have none, so they do not hold a list.
+        this.checkConstraints = checkConstraints.isEmpty() ? null : new ArrayList<>(checkConstraints);
     }
 
     /**

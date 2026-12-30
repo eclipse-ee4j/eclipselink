@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -22,6 +23,9 @@
 //       - 463726: Added DatabaseSession null check
 //     11/05/2015 Dalia Abo Sheasha
 //       - 480787: Wrap several privileged method calls with a doPrivileged block
+//     12/29/2026 - Doug Clarke
+//       - #3512: refer to SystemProperties.SECURITY_USE_DO_PRIVILEGED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.platform.server.was;
 
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -64,7 +68,7 @@ public class WebSphere_7_Platform extends WebSphere_6_1_Platform implements JMXE
         APP_SERVER_CLASSLOADER_MODULE_WAR_SEARCH_STRING_PREFIX = ".war!/";
         APP_SERVER_CLASSLOADER_MODULE_EJB_WAR_SEARCH_STRING_POSTFIX = "]";
 
-        // Change the default value of property "eclipselink.security.usedoprivileged".
+        // Change the default value of property SystemProperties.SECURITY_USE_DO_PRIVILEGED.
         PrivilegedAccessHelper.setDefaultUseDoPrivilegedValue(true);
     }
 

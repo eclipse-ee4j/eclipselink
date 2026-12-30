@@ -33,7 +33,9 @@ import java.io.InputStream;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.eclipse.persistence.asm.ASMFactory;
 import org.eclipse.persistence.asm.AnnotationVisitor;
@@ -72,6 +74,9 @@ public class MetadataAsmFactory extends MetadataFactory {
     public static final String PRIMITIVES = "VJIBZCSFD";
     /** Set of desc token characters. */
     public static final String TOKENS = "()<>;";
+
+    /** The classes whose bytes could not be read, with the reason. */
+    private final Map<String, Throwable> readFailures = new LinkedHashMap<>();
 
     /**
      * INTERNAL:
@@ -118,8 +123,10 @@ public class MetadataAsmFactory extends MetadataFactory {
                         ? "unsupported_classfile_version_jdk" : "unsupported_classfile_version";
                 log.log(new SessionLogEntry(SessionLog.SEVERE, SessionLog.METADATA, sessionId, ExceptionLocalization.buildMessage(message, new Object[] {className, ASMFactory.JAVA_LATEST_VERSION}), iae));
             }
+            readFailures.put(className, iae);
             addMetadataClass(getVirtualMetadataClass(className));
         } catch (Exception exception) {
+            readFailures.put(className, exception);
             addMetadataClass(getVirtualMetadataClass(className));
         } finally {
             try {
@@ -130,6 +137,15 @@ public class MetadataAsmFactory extends MetadataFactory {
                 // Ignore.
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the classes whose bytes could not be read, with the reason. Their metadata is missing.
+     */
+    @Override
+    public Map<String, Throwable> getReadFailures() {
+        return readFailures;
     }
 
     /**
@@ -235,6 +251,14 @@ public class MetadataAsmFactory extends MetadataFactory {
     }
 
     /**
+     * Return the part of a class name which is the same for a class and all classes nested in it.
+     */
+    private static String topLevelClassName(String className) {
+        int end = className.indexOf('$', className.lastIndexOf('.') + 2);
+        return end < 0 ? className : className.substring(0, end);
+    }
+
+    /**
      * Walk the class byte codes and collect the class info.
      */
     public class ClassMetadataVisitor extends EclipseLinkClassVisitor {
@@ -269,6 +293,10 @@ public class MetadataAsmFactory extends MetadataFactory {
 
         @Override
         public void visitInnerClass(String name, String outerName, String innerName, int access) {
+            // The class file also lists nested classes of other classes used by this one.
+            if (topLevelClassName(toClassName(name)).equals(topLevelClassName(this.classMetadata.getName()))) {
+                this.classMetadata.setHasNestedClasses(true);
+            }
             if (outerName != null && innerName != null && toClassName(name).equals(this.classMetadata.getName())) {
                 this.classMetadata.setEnclosingClass(toClassName(outerName), innerName);
             }
@@ -477,6 +505,7 @@ public class MetadataAsmFactory extends MetadataFactory {
             this.field.setName(name);
             this.field.setAttributeName(name);
             this.field.setGenericType(processDescription(signature, true));
+            this.field.setLastTypeArgument(getLastTypeArgument(signature));
             this.field.setType(processDescription(desc, false).get(0));
         }
 
@@ -517,6 +546,7 @@ public class MetadataAsmFactory extends MetadataFactory {
             this.method.setGenericType(processDescription(desc, true));
             if (desc != null) {
                 this.method.setGenericReturnSignature(desc.substring(desc.indexOf(')') + 1));
+                this.method.setLastTypeArgument(getLastTypeArgument(this.method.getGenericReturnSignature()));
             }
 
             List<String> argumentNames = processDescription(signature, false);
@@ -691,6 +721,51 @@ public class MetadataAsmFactory extends MetadataFactory {
         }
         return arguments;
 
+    }
+
+    /**
+     * Return the class name of the last type argument of the signature of a type, i.e.
+     * "Ljava/util/Map{@literal <}Ljava/lang/String;Lorg/foo/Bar{@literal <*>;>};"={@literal >}org.foo.Bar
+     * It is only needed, and not null, if the signature has a wildcard.
+     */
+    private static String getLastTypeArgument(String signature) {
+        if (signature == null || signature.indexOf('*') < 0 || signature.indexOf('<') < 0 || signature.charAt(0) != 'L' || signature.contains(">.")) {
+            return null;
+        }
+        int start = 0;
+        int index = signature.indexOf('<') + 1;
+        while (signature.charAt(index) != '>') {
+            start = index;
+            index = getTypeEnd(signature, index);
+        }
+        if (signature.charAt(start) == '+' || signature.charAt(start) == '-') {
+            start++;
+        }
+        if (signature.charAt(start) != 'L') {
+            return null;
+        }
+        int end = start;
+        while (signature.charAt(end) != '<' && signature.charAt(end) != ';') {
+            end++;
+        }
+        return toClassName(signature.substring(start + 1, end));
+    }
+
+    /**
+     * Return the index after the type which starts at the given index of a signature.
+     */
+    private static int getTypeEnd(String signature, int start) {
+        int index = start;
+        while ("+-[".indexOf(signature.charAt(index)) >= 0) {
+            index++;
+        }
+        if (signature.charAt(index) == 'L' || signature.charAt(index) == 'T') {
+            int depth = 0;
+            for (char next = signature.charAt(index); next != ';' || depth > 0; next = signature.charAt(++index)) {
+                depth += next == '<' ? 1 : next == '>' ? -1 : 0;
+            }
+        }
+        return index + 1;
     }
 
     /**

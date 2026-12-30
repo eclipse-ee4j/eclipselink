@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -23,8 +24,10 @@ package org.eclipse.persistence.internal.jpa.metadata.columns;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.tables.CheckConstraintMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -163,6 +166,7 @@ public abstract class MetadataColumn extends ORMetadata {
         databaseField.setColumnDefinition(m_columnDefinition == null ? "" : m_columnDefinition);
         databaseField.setComment(m_comment);
         databaseField.setOptionalSuffix(m_options);
+        databaseField.setCheckConstraints(m_checkConstraints.stream().map(CheckConstraintMetadata::buildCheckConstraint).toList());
 
         return databaseField;
     }
@@ -181,6 +185,17 @@ public abstract class MetadataColumn extends ORMetadata {
      */
     public String getOptions() {
         return m_options;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    @Override
+    public void initXMLObject(MetadataAccessibleObject accessibleObject, XMLEntityMappings entityMappings) {
+        super.initXMLObject(accessibleObject, entityMappings);
+
+        // Initialize lists of ORMetadata objects.
+        initXMLObjects(m_checkConstraints, accessibleObject);
     }
 
     /**

@@ -16,6 +16,9 @@
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
 
     Contributors:
+        Doug Clarke - added the native query and Unit of Work chapter,
+        written with assistance from Claude Code (Anthropic), per the
+        Eclipse Foundation generative AI policy.
         Doug Clarke - added the history chapter, written with assistance from
         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
@@ -111,6 +114,9 @@ include::{rootdir}/nonrelational_db.adoc[]
 
 //Using EclipseLink with the Oracle Database
 include::{rootdir}/oracledb.adoc[]
+
+//Using the Native Query and Unit of Work APIs
+include::{rootdir}/nativeapi.adoc[]
 
 //Tracking Changes and Querying History
 include::{rootdir}/history.adoc[]

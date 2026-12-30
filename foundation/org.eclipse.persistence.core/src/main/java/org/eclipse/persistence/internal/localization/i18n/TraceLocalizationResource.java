@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2017, 2024 IBM Corporation. All rights reserved.
  *
@@ -502,6 +503,7 @@ Total number of cacheKeys to describe: {0}\s
         { "weaved_fetchgroups", "Weaved fetch groups (FetchGroupTracker) [{0}]."},
         { "weaved_changetracker", "Weaved change tracking (ChangeTracker) [{0}]."},
         { "weaved_persistenceentity", "Weaved persistence (PersistenceEntity) [{0}]."},
+        { "weaved_nested_access", "Weaved access to managed classes of the same nest [{0}]."},
         { "weaved_rest", "Weaved REST [{0}]."},
         { "cmp_init_invoke_predeploy", "JavaSECMPInitializer - predeploying {0}."},
         { "cmp_init_register_transformer", "JavaSECMPInitializer - registering transformer for {0}."},
@@ -543,6 +545,8 @@ Total number of cacheKeys to describe: {0}\s
 
         { "default_tables_created", "The table ({0}) is created."},
         { "cannot_create_table", "The table ({0}) could not be created due to exception: {1}" },
+        { "check_constraint_name_not_used", "The name [{0}] is declared for several equal check constraints, so each of them gets a generated name."},
+        { "cannot_add_check_constraint_to_table", "The check constraint ({0}) could not be added to the table ({1}) due to exception: {2}" },
         { "cannot_add_field_to_table", "The field ({0}) could not be added to the table ({1}) due to exception: {2}" },
         { "identity_map_does_not_exist",  "Identity Map [{0}] does not exist" },
         { "identity_map_is_empty",  "Identity Map [{0}] is empty" },

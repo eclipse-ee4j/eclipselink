@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -399,18 +400,26 @@ public class CoreAttributeGroup<
         return 31 * result;
     }
 
+    /**
+     * INTERNAL:
+     * Return the group for the given class: its own one, or the one of its closest superclass that has a group.
+     */
     public CoreAttributeGroup findGroup(DESCRIPTOR type){
         if (this.type == null || this.type.equals(type.getJavaClass())){
             return this;
         }
         if (this.hasInheritance()){
-            CoreAttributeGroup result = getSubClassGroups().get(type.getJavaClass());
-            while (result == null && type.getInheritancePolicy().getParentDescriptor() != null){
-                type = (DESCRIPTOR) type.getInheritancePolicy().getParentDescriptor();
-                result = getSubClassGroups().get(type.getJavaClass());
-            }
-            if (result != null){
-                return result;
+            CoreDescriptor current = type;
+            while (current != null && !this.type.equals(current.getJavaClass())){
+                // The groups of all subclasses can be known to a superclass group only.
+                for (CoreAttributeGroup group = this; group != null; group = group.superClassGroup){
+                    CoreAttributeGroup result = (CoreAttributeGroup) group.getSubClassGroups().get(current.getJavaClass());
+                    if (result != null){
+                        return result;
+                    }
+                }
+                // A class of a TABLE_PER_CLASS hierarchy has no inheritance policy, asking for it would create one.
+                current = current.hasInheritance() ? current.getInheritancePolicy().getParentDescriptor() : null;
             }
         }
         return this;
@@ -447,7 +456,7 @@ public class CoreAttributeGroup<
         if (item != null) {
             return item.getGroup();
         }
-        if (hasInheritance()){
+        if (this.superClassGroup != null){
             return this.superClassGroup.getGroup(attributeNameOrPath);
         }
         return null;

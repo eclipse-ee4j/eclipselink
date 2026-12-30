@@ -14,6 +14,7 @@
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #     Doug Clarke - JDK 25 jobs required (issue 3225), developed with assistance from
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+#     Sebastien Tardif - split the JPA testapps MySQL job
 #
 
 # PR check: the maven.yml PR check split into parallel jobs (issue 3181).
@@ -118,19 +119,78 @@ jobs:
           import json, os, re, subprocess
           # Named jobs. Each lists the modules it tests; "amd" adds every module that depends on them.
           # Profiles: maven.yml's (staging, test-lrg, mysql).
+          # MySQL JPA testapps is split into directory families. One -amd verify of the aggregator
+          # was the longest job. The split has to match that -amd set, or a module would be skipped
+          # or tested twice.
+          header = re.compile(r'^\[INFO\] -+< [^:]+:(\S+) >-+$')
+          from_line = re.compile(r'^\[INFO\]\s+from (.+)$')
+          def reactor(log_lines):
+              return [m.group(1) for l in log_lines if (m := header.match(l.rstrip()))]
+          def module_paths(log_lines):
+              current = None
+              found = []
+              for raw in log_lines:
+                  line = raw.rstrip()
+                  m = header.match(line)
+                  if m:
+                      current = m.group(1)
+                      continue
+                  m = from_line.match(line)
+                  if m and current:
+                      found.append((current, m.group(1).strip()))
+                      current = None
+              return found
+          def testapps_family(path):
+              # Directory names, not artifact-id substrings: fieldaccess.advanced is not "advanced".
+              for part in path.replace('\\', '/').split('/'):
+                  if part.startswith('jpa.test.xml'):
+                      return 'xml'
+                  if part.startswith('jpa.test.advanced'):
+                      return 'advanced'
+              return 'other'
+          testapps_out = subprocess.run(['mvn', '-B', '-o', '-Pstaging,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
+                                         '-pl', ':org.eclipse.persistence.jpa.testapps', '-amd'],
+                                        capture_output=True, text=True, check=True).stdout.splitlines()
+          testapps_amd = reactor(testapps_out)
+          if len(testapps_amd) != len(set(testapps_amd)):
+              raise SystemExit('JPA testapps -amd reactor listed a module more than once')
+          located = {}
+          for art, path in module_paths(testapps_out):
+              previous = located.get(art)
+              if previous is not None and previous != path:
+                  raise SystemExit(f'JPA testapps module {art} has two reactor paths')
+              located[art] = path
+          missing_paths = sorted(set(testapps_amd) - set(located))
+          if missing_paths:
+              raise SystemExit(f'JPA testapps -amd modules have no reactor path: {missing_paths}')
+          groups = {'advanced': [], 'xml': [], 'other': []}
+          for art in testapps_amd:
+              groups[testapps_family(located[art])].append(art)
+          for name in groups:
+              groups[name] = sorted(set(groups[name]))
+          if any(not groups[name] for name in ('advanced', 'xml', 'other')):
+              empty = [name for name in ('advanced', 'xml', 'other') if not groups[name]]
+              raise SystemExit(f'JPA testapps MySQL partition has an empty leg: {empty}')
           legs = [
               {'leg': 'Core LRG', 'pl': [':org.eclipse.persistence.core.test']},
               {'leg': 'OXM LRG', 'pl': [':org.eclipse.persistence.oxm.test']},
               {'leg': 'MOXy LRG', 'pl': [':org.eclipse.persistence.moxy']},
               {'leg': 'JPA test', 'pl': [':org.eclipse.persistence.jpa.test']},
-              {'leg': 'JPA testapps', 'pl': [':org.eclipse.persistence.jpa.testapps'], 'amd': True},
+              {'leg': 'JPA testapps advanced', 'pl': [':' + m for m in groups['advanced']]},
+              {'leg': 'JPA testapps xml', 'pl': [':' + m for m in groups['xml']]},
+              {'leg': 'JPA testapps other', 'pl': [':' + m for m in groups['other']]},
               {'leg': 'JPA JSE, Spring, WDF', 'pl': [':org.eclipse.persistence.jpa.jse.test',
                                                      ':org.eclipse.persistence.jpa.spring.test',
                                                      ':org.eclipse.persistence.jpa.wdf.test']},
           ]
-          header = re.compile(r'^\[INFO\] -+< [^:]+:(\S+) >-+$')
-          def reactor(log_lines):
-              return [m.group(1) for l in log_lines if (m := header.match(l.rstrip()))]
+          testapps_planned = [p.lstrip(':') for leg in legs if leg['leg'].startswith('JPA testapps ') for p in leg['pl']]
+          if sorted(testapps_planned) != sorted(testapps_amd) or len(testapps_planned) != len(set(testapps_planned)):
+              raise SystemExit('JPA testapps MySQL partition is not an exact cover of the -amd set')
+          elsewhere = [p.lstrip(':') for leg in legs if not leg['leg'].startswith('JPA testapps ') for p in leg['pl']]
+          overlap = sorted(set(elsewhere) & set(testapps_amd))
+          if overlap:
+              raise SystemExit(f'JPA testapps -amd set overlaps another MySQL job: {overlap}')
+          print('JPA testapps MySQL split:', {name: len(groups[name]) for name in ('advanced', 'xml', 'other')})
           everything = reactor(open('build.log'))
           covered = set()
           for leg in legs:

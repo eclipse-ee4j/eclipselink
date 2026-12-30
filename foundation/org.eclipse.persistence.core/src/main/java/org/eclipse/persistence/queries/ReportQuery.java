@@ -973,7 +973,7 @@ public class ReportQuery extends ReadAllQuery {
         }
         // Create new ConstructorReportItem
         ConstructorReportItem newItem = new ConstructorReportItem(reportItem.getName());
-        newItem.setConstructor(reportItem.getConstructor());
+        newItem.copyConstructor(reportItem);
         newItem.setResultType(reportItem.getResultType());
         newItem.setReportItems(newReportItems);
         newItem.setAttributeExpression(copyAttributeExpression(reportItem, alreadyDone));

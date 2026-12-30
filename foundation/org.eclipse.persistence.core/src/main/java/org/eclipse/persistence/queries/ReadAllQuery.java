@@ -21,6 +21,9 @@
 //       - #3161: Keep hierarchy order and valid SQL when paging a to-many fetch join (developed with AI assistance)
 //     12/14/2026: Doug Clarke
 //       - #3162, #3147: Read a to-many fetch join apart from a hierarchical or paginated query (developed with AI assistance)
+//     12/29/2026 - Doug Clarke
+//       - #3512: document setHierarchicalQueryClause and Direction,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -92,16 +95,23 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
     /**
      * Specifies the direction in which the hierarchy is traversed in a
      * hierarchical query.
+     *
+     * @see ReadAllQuery#setHierarchicalQueryClause(Expression, Expression, List, Direction)
      */
     public enum Direction {
         /**
          * Hierarchy will be traversed from parent to child - PRIOR keyword is
-         * generated on the left side of the equation
+         * generated before the field that the {@code CONNECT BY} mapping's
+         * foreign key refers to, for example
+         * {@code CONNECT BY EMPLOYEE.MANAGER_ID = PRIOR EMPLOYEE.ID}.
+         * This is the default for collection mappings.
          */
         PARENT_TO_CHILD,
         /**
          * Hierarchy will be traversed from child to parent - PRIOR keyword is
-         * generated on the right side of the equation
+         * generated before the {@code CONNECT BY} mapping's foreign key field,
+         * for example {@code CONNECT BY PRIOR EMPLOYEE.MANAGER_ID = EMPLOYEE.ID}.
+         * This is the default for one-to-one (many-to-one) mappings.
          */
         CHILD_TO_PARENT;
 
@@ -1210,20 +1220,56 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
     /**
      * PUBLIC:
-     * Set the Hierarchical Query Clause for the query
-     * <p>Example:
-     * <p>Expression startWith = builder.get("id").equal(Integer.valueOf(100)); //can be any expression which identifies a set of employees
-     * <p>Expression connectBy = builder.get("managedEmployees"); //indicated the relationship that the hierarchy is based on, must be self-referential
-     * <p>Vector orderBy = new Vector();
-     * <p>orderBy.addElement(builder.get("startDate"));
-     * <p>readAllQuery.setHierarchicalQueryClause(startWith, connectBy, orderBy);
-     *
+     * Set the Hierarchical Query Clause for the query.
+     * <p>
+     * A hierarchical query ({@code START WITH ... CONNECT BY}) reads the rows of a
+     * self-referencing table in tree order: each row is followed by its children. It is
+     * supported on Oracle Database only. The hierarchy is defined by a self-referencing
+     * relationship of the reference class: a one-to-many collection (such as
+     * {@code managedEmployees}), a one-to-one or many-to-one relationship (such as
+     * {@code manager}), or an aggregate collection.
+     * <p>
+     * Example, reading employee 1 and everyone who reports to them, directly or indirectly,
+     * with each employee's reports sorted by name:
+     * {@snippet :
+     * ReadAllQuery query = new ReadAllQuery(Employee.class);
+     * ExpressionBuilder employee = query.getExpressionBuilder();
+     * query.setHierarchicalQueryClause(
+     *         employee.get("id").equal(1),          // START WITH, or null
+     *         employee.get("managedEmployees"),     // CONNECT BY
+     *         List.of(employee.get("name")));       // ORDER SIBLINGS BY, or null
+     * }
      * <p>This query would generate SQL like this:
-     * <p>SELECT * FROM EMPLOYEE START WITH ID=100 CONNECT BY PRIOR ID = MANAGER_ID ORDER SIBLINGS BY START_DATE
+     * {@snippet lang="sql" :
+     * SELECT ID, NAME, MANAGER_ID FROM EMPLOYEE
+     *  START WITH (ID = ?) CONNECT BY EMPLOYEE.MANAGER_ID = PRIOR EMPLOYEE.ID ORDER SIBLINGS BY NAME
+     * }
+     * <ul>
+     * <li>{@code START WITH} selects the root rows. Without it, every row is a root.
+     * <li>{@code CONNECT BY} links each row to its parent through the mapping. With a
+     * collection, the query walks down from each root to its children; with a one-to-one
+     * or many-to-one relationship, it walks up from each root to its parent. Use
+     * {@link #setHierarchicalQueryClause(Expression, Expression, List, Direction)} to walk
+     * the other way.
+     * <li>{@code ORDER SIBLINGS BY} sorts the children of each parent and keeps the tree
+     * order. Use {@link Expression#descending()} for a descending order. An ordering set with
+     * {@link #addOrdering(Expression)} sorts the whole result instead, so the rows are no
+     * longer in tree order. To sort that way, pass {@code null} for the
+     * {@code ORDER SIBLINGS BY} expressions: with both, the SQL has {@code ORDER SIBLINGS BY}
+     * and {@code ORDER BY}, which Oracle Database rejects (ORA-00933, or ORA-03048 on 23ai).
+     * </ul>
+     * The {@link #setSelectionCriteria(Expression) selection criteria} are applied after the
+     * hierarchy is built: they remove rows from the result, but the children of a removed row
+     * are still returned. {@link #setFirstResult(int)} and {@link #setMaxRows(int)} page the
+     * rows in tree order.
+     * <p>
+     * In JPQL, the same query is
+     * {@code SELECT e FROM Employee e START WITH e.id = 1 CONNECT BY e.managedEmployees ORDER SIBLINGS BY e.name}.
      *
      * @param startWith Describes the START WITH clause of the query - null if not needed
      * @param connectBy This should be a query key expression which indicates an attribute who's mapping describes the hierarchy
      * @param orderSiblingsExpressions Contains expressions which indicate fields to be included in the ORDER SIBLINGS BY clause - null if not required
+     * @see #setHierarchicalQueryClause(Expression, Expression, List, Direction)
      */
     public void setHierarchicalQueryClause(Expression startWith, Expression connectBy, List<Expression> orderSiblingsExpressions) {
         setHierarchicalQueryClause(startWith, connectBy, orderSiblingsExpressions, null);
@@ -1231,24 +1277,27 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
     /**
      * PUBLIC: Set the Hierarchical Query Clause for the query, specifying the
-     * hierarchy traversal direction
+     * hierarchy traversal direction.
      * <p>
-     * Example:
-     * <p>
-     * Expression startWith = builder.get("id").equal(Integer.valueOf(100)); //can
-     * be any expression which identifies a set of employees <br>
-     * Expression connectBy = builder.get("managedEmployees"); //indicated the
-     * relationship that the hierarchy is based on, must be self-referential <br>
-     * Vector orderBy = new Vector(); <br>
-     * orderBy.addElement(builder.get("startDate")); <br>
-     * readAllQuery.setHierarchicalQueryClause(startWith, connectBy, orderBy,
-     * Direction.CHILD_TO_PARENT);
-     *
+     * This works like {@link #setHierarchicalQueryClause(Expression, Expression, List)}, but
+     * sets the direction instead of deriving it from the {@code CONNECT BY} mapping. For
+     * example, reading employee 6, their manager, that manager's manager, and so on, through
+     * the {@code managedEmployees} collection:
+     * {@snippet :
+     * ReadAllQuery query = new ReadAllQuery(Employee.class);
+     * ExpressionBuilder employee = query.getExpressionBuilder();
+     * query.setHierarchicalQueryClause(
+     *         employee.get("id").equal(6),
+     *         employee.get("managedEmployees"),
+     *         null,
+     *         ReadAllQuery.Direction.CHILD_TO_PARENT);
+     * }
      * <p>
      * This query would generate SQL like this:
-     * <p>
-     * SELECT * FROM EMPLOYEE START WITH ID=100 CONNECT BY ID = PRIOR MANAGER_ID
-     * ORDER SIBLINGS BY START_DATE
+     * {@snippet lang="sql" :
+     * SELECT ID, NAME, MANAGER_ID FROM EMPLOYEE
+     *  START WITH (ID = ?) CONNECT BY PRIOR EMPLOYEE.MANAGER_ID = EMPLOYEE.ID
+     * }
      *
      * @param startWith
      *            Describes the START WITH clause of the query - null if not
@@ -1260,9 +1309,10 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
      *            Contains expressions which indicate fields to be included in
      *            the ORDER SIBLINGS BY clause - null if not required
      * @param direction
-     *            The direction in which the hierarchy is traversed; if not
-     *            specified, CHILD_TO_PARENT is used for OneToOne relationships
+     *            The direction in which the hierarchy is traversed; if
+     *            null, CHILD_TO_PARENT is used for OneToOne relationships
      *            and PARENT_TO_CHILD is used for collections
+     * @see Direction
      */
     public void setHierarchicalQueryClause(Expression startWith, Expression connectBy, List<Expression> orderSiblingsExpressions, Direction direction) {
         this.startWithExpression = startWith;

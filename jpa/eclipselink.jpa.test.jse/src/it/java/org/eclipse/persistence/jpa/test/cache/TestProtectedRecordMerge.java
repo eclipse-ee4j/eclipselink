@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -22,6 +23,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
+import jakarta.persistence.RollbackException;
 import jakarta.persistence.Table;
 
 import org.eclipse.persistence.annotations.Cache;
@@ -133,7 +135,7 @@ public class TestProtectedRecordMerge {
             owner = em.find(Owner.class, 1);
         }
         owner.payload.details().child = newChild("never persisted");
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
         try (EntityManager em = emf.createEntityManager()) {
             Assert.assertEquals("alpha", em.find(Owner.class, 1).payload.details().tag.code());
@@ -144,7 +146,7 @@ public class TestProtectedRecordMerge {
     public void mergingOwnerDoesNotInsertNewManyToOneTarget() {
         Owner owner = detachedOwner(false);
         owner.payload.details().child = newChild("never persisted");
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
         try (EntityManager em = emf.createEntityManager()) {
             Assert.assertNull(em.find(Owner.class, 1).payload.details().child);
@@ -155,15 +157,20 @@ public class TestProtectedRecordMerge {
     public void mergingOwnerDoesNotInsertNewOneToOneTarget() {
         Owner owner = detachedOwner(false);
         owner.payload.details().singleChild = newChild("never persisted");
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
+    }
+
+    /** The flush finds the new child (Jakarta Persistence 4.0, 3.6.6). */
+    private void assertThrows(Owner owner) {
+        Assert.assertThrows(RollbackException.class, () -> emf.runInTransaction(em -> em.merge(owner)));
     }
 
     @Test
     public void mergingOwnerDoesNotInsertDirectRecordTarget() {
         Owner owner = detachedOwner(false);
         owner.payload = new Payload(owner.payload.details(), newChild("direct"));
-        emf.runInTransaction(em -> em.merge(owner));
+        assertThrows(owner);
         assertNoChildren();
     }
 

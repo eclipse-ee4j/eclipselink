@@ -43,6 +43,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.ConstructorResult;
+import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
@@ -343,28 +344,30 @@ public final class ResultSetMappingTranslator {
         public Object getValueFromRecord(DatabaseRecord record, ResultSetMappingQuery query) {
             Object[] values = values(record, query);
             if (constructor == null) {
-                for (Constructor<?> candidate : targetClass.getDeclaredConstructors()) {
+                Class<?>[] declaredTypes = new Class<?>[elements.length];
+                for (int index = 0; index < declaredTypes.length; index++) {
+                    Class<?> declared = elements[index].getJavaType();
+                    declaredTypes[index] = declared == Object.class && values[index] != null ? values[index].getClass() : declared;
+                }
+                List<Constructor<?>> candidates = new ArrayList<>();
+                for (Constructor<?> candidate : targetClass.getConstructors()) {
                     Class<?>[] types = candidate.getParameterTypes();
                     if (types.length != elements.length) {
                         continue;
                     }
                     boolean matches = true;
                     for (int index = 0; index < types.length; index++) {
-                        Class<?> declared = elements[index].getJavaType();
-                        if (declared == Object.class && values[index] != null) {
-                            declared = values[index].getClass();
-                        }
                         if (!ConversionManager.getObjectClass(types[index]).isAssignableFrom(
-                                ConversionManager.getObjectClass(declared))) {
+                                ConversionManager.getObjectClass(declaredTypes[index]))) {
                             matches = false;
                             break;
                         }
                     }
                     if (matches) {
-                        constructor = candidate;
-                        break;
+                        candidates.add(candidate);
                     }
                 }
+                constructor = ConstructorMatcher.mostSpecific(candidates, declaredTypes);
                 if (constructor == null) {
                     throw new IllegalArgumentException("No matching result constructor on " + targetClass.getName());
                 }

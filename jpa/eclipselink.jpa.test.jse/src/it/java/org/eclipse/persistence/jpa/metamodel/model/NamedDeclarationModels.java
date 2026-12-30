@@ -30,6 +30,7 @@ import jakarta.persistence.NamedNativeQuery;
 import jakarta.persistence.NamedNativeStatement;
 import jakarta.persistence.NamedQuery;
 import jakarta.persistence.NamedStatement;
+import jakarta.persistence.NamedStoredProcedureQuery;
 import jakarta.persistence.PessimisticLockScope;
 import jakarta.persistence.QueryFlushMode;
 import jakarta.persistence.QueryHint;
@@ -141,6 +142,14 @@ public final class NamedDeclarationModels {
         public int version;
     }
 
+    /** Is not a managed class, but belongs to the persistence unit. */
+    @NamedQuery(name = "nd.unmanaged", query = "SELECT i FROM NdItem i ORDER BY i.id", resultClass = Item.class)
+    @NamedStatement(name = "nd.unmanagedDelete", statement = "DELETE FROM NdItem i WHERE i.id = 2")
+    @NamedStoredProcedureQuery(name = "nd.unmanagedProcedure", procedureName = "JPA_ND_PROCEDURE")
+    @SqlResultSetMapping(name = "nd.unmanagedName", columns = @ColumnResult(name = "NAME", type = String.class))
+    public interface Queries {
+    }
+
     public record Row(Integer id, String name) {
     }
 
@@ -174,6 +183,14 @@ public final class NamedDeclarationModels {
         public static volatile ResultSetMapping<Item> _nd_fields;
         public static volatile ResultSetMapping<String> _nd_name;
         public static volatile ResultSetMapping<Object[]> _nd_several;
+    }
+
+    @StaticMetamodel(Queries.class)
+    public abstract static class Queries_ {
+        public static final String QUERY_ND_UNMANAGED = "nd.unmanaged";
+        public static volatile TypedQueryReference<Item> _nd_unmanaged_;
+        public static volatile StatementReference _nd_unmanagedDelete_;
+        public static volatile ResultSetMapping<String> _nd_unmanagedName;
     }
 
     @StaticMetamodel(Other.class)

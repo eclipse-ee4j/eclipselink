@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -17,6 +18,7 @@ package org.eclipse.persistence.sequencing;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
 import org.eclipse.persistence.queries.ValueReadQuery;
 
 /**
@@ -163,8 +165,20 @@ public class NativeSequence extends QuerySequence {
         } else if (shouldAcquireValueAfterInsert()) {
             return ((DatabasePlatform)getDatasourcePlatform()).buildSelectQueryForIdentity(getQualified(seqName), size);
         } else {
-            return ((DatasourcePlatform)getDatasourcePlatform()).buildSelectQueryForSequenceObject(getQualified(seqName), size);
+            // The name itself stays, because the login finds the sequence by it.
+            String sequenceName = SQLIdentifiers.withPlatformDelimiters(getDatasourcePlatform(),
+                    hasOwnQualifier(seqName) ? seqName : getQualified(seqName));
+            return ((DatasourcePlatform)getDatasourcePlatform()).buildSelectQueryForSequenceObject(sequenceName, size);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Whether the name of the sequence object contains its schema, which then
+     * replaces the default one of the platform.
+     */
+    public boolean hasOwnQualifier(String seqName) {
+        return !isCustomQualifier() && SQLIdentifiers.split(seqName).size() > 1;
     }
 
     /**

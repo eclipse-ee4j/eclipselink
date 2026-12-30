@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -13,6 +14,7 @@ package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.util.Objects;
 
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -21,6 +23,10 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
  * <b>Purpose</b>: Define a check constraint.
  */
 public class CheckConstraint extends ConstraintObjectDefinition {
+
+    // The value computed before hasSameDeclaration was added.
+    private static final long serialVersionUID = 5736503247243939155L;
+
     protected String constraint;
 
     public CheckConstraint() {
@@ -40,14 +46,15 @@ public class CheckConstraint extends ConstraintObjectDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     public void appendDBString(Writer writer, AbstractSession session) {
         try {
-            writer.write("CONSTRAINT " + getName() + " CHECK (");
-            writer.write(getConstraint());
-            if (getOptions() != null && !getOptions().isEmpty()) {
-                writer.write(" ");
-                writer.write(getOptions());
-                writer.write(" ");
+            boolean hasName = getName() != null && !getName().isEmpty();
+            boolean printNameAfter = session.getPlatform().shouldPrintConstraintNameAfter();
+            if (hasName && !printNameAfter) {
+                writer.write("CONSTRAINT " + getName() + " ");
             }
-            writer.write(")");
+            writer.write("CHECK (" + getConstraint() + ")");
+            if (hasName && printNameAfter) {
+                writer.write(" CONSTRAINT " + getName());
+            }
             super.appendDBString(writer, session);
         } catch (RuntimeException ex) {
             if (ex.getCause() instanceof IOException) {
@@ -57,6 +64,15 @@ public class CheckConstraint extends ConstraintObjectDefinition {
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the other constraint has the same name, expression and options.
+     */
+    public boolean hasSameDeclaration(CheckConstraint other) {
+        return Objects.equals(getName(), other.getName()) && Objects.equals(constraint, other.constraint)
+                && Objects.equals(getOptions(), other.getOptions());
     }
 
     /**

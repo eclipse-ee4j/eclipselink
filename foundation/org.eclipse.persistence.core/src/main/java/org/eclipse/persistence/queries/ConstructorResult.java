@@ -22,6 +22,7 @@ package org.eclipse.persistence.queries;
 
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.helper.ConstructorMatcher;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
@@ -36,6 +37,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.security.AccessController;
 import java.security.PrivilegedActionException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -57,7 +59,9 @@ public class ConstructorResult extends SQLResult {
     /** Entity arguments follow all column arguments in declaration order. */
     protected List<EntityResult> entityResults;
 
-    protected transient Constructor<?> constructor;
+    protected transient volatile Constructor<?> constructor;
+    /** Set if several constructors fit, because the type of an argument is not known exactly. */
+    private transient ConstructorMatcher constructorMatcher;
     protected Class<?>[] constructorArgTypes;
 
     /**
@@ -186,6 +190,13 @@ public class ConstructorResult extends SQLResult {
             constructorArgs[columnResultsSize + i] = getEntityResults().get(i).getValueFromRecord(record, query);
         }
 
+        Constructor<?> constructor = this.constructor;
+        if (constructorMatcher != null) {
+            boolean[] exact = new boolean[constructorArgs.length];
+            Arrays.fill(exact, true);
+            constructor = constructorMatcher.match(constructorArgs, exact);
+        }
+
         try {
             if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()) {
                 try {
@@ -206,7 +217,7 @@ public class ConstructorResult extends SQLResult {
      */
     protected void initialize(DatabaseRecord record, ResultSetMappingQuery query) {
         int columnResultsSize = getColumnResults().size();
-        constructorArgTypes = new Class<?>[columnResultsSize + getEntityResults().size()];
+        Class<?>[] constructorArgTypes = new Class<?>[columnResultsSize + getEntityResults().size()];
 
         for (int i = 0; i < columnResultsSize; i++) {
             ColumnResult result = getColumnResults().get(i);
@@ -230,6 +241,7 @@ public class ConstructorResult extends SQLResult {
         }
 
         try {
+            Constructor<?> constructor;
             if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()) {
                 try {
                     constructor = AccessController.doPrivileged(new PrivilegedGetConstructorFor<>(targetClass, constructorArgTypes, true));
@@ -239,6 +251,10 @@ public class ConstructorResult extends SQLResult {
             } else {
                 constructor = PrivilegedAccessHelper.getConstructorFor(targetClass, constructorArgTypes, true);
             }
+            constructorMatcher = ConstructorMatcher.byValues(constructor, constructorArgTypes);
+            this.constructorArgTypes = constructorArgTypes;
+            // Last, because another thread uses the result as soon as it is set
+            this.constructor = constructor;
         } catch (NoSuchMethodException exception) {
             throw QueryException.exceptionWhileInitializingConstructor(exception, query, targetClass);
         }

@@ -55,7 +55,9 @@ import org.eclipse.persistence.oxm.exceptions.XMLMarshalException;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitProperty;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataHelper;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataProcessor.NamedQueryAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EmbeddableAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
@@ -340,6 +342,26 @@ public class PersistenceUnit {
 
     /**
      * INTERNAL:
+     */
+    public boolean containsClass(TypeElement element) {
+        return containsClass(factory.getMetadataClass(element));
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if the class belongs to this persistence unit and has a metamodel class, although it is not managed.
+     * A converter which a mapping file declares belongs to the unit even if unlisted classes are excluded.
+     */
+    public boolean containsEligibleClass(TypeElement element) {
+        if (!MetadataMirrorFactory.isEligible(element)) {
+            return false;
+        }
+        MetadataClass cls = factory.getMetadataClass(element);
+        return project.hasConverterAccessor(cls) || !excludeUnlistedClasses(cls);
+    }
+
+    /**
+     * INTERNAL:
      * Return true if the metadata class given is not a managed class and
      * exclude-unlisted-classes is set to true for this PU.
      */
@@ -357,9 +379,18 @@ public class PersistenceUnit {
 
     /**
      * INTERNAL:
+     * Return the accessor of a managed class, or one which only knows the queries and result set mappings of another class.
      */
-    public ClassAccessor getClassAccessor(TypeElement element) {
-        return getClassAccessor(factory.getMetadataClass(element));
+    public MetadataAccessor getAccessor(TypeElement element) {
+        MetadataClass metadataClass = factory.getMetadataClass(element);
+        if (containsClass(metadataClass)) {
+            return getClassAccessor(metadataClass);
+        }
+        // The project of the persistence unit may still have the names from the last compilation.
+        NamedQueryAccessor accessor = new NamedQueryAccessor(metadataClass,
+                new MetadataProject(persistenceUnitInfo, project.getSession(), false, false, false, false, false));
+        accessor.processTypeAnnotations();
+        return accessor;
     }
 
     /**

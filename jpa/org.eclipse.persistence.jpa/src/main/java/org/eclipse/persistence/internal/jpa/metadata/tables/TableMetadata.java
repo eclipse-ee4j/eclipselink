@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -60,6 +61,7 @@ public class TableMetadata extends ORMetadata {
     private List<IndexMetadata> m_indexes = new ArrayList<>();
     private List<UniqueConstraintMetadata> m_uniqueConstraints = new ArrayList<>();
     private List<CheckConstraintMetadata> m_checkConstraints = new ArrayList<>();
+    private boolean m_checkConstraintsProcessed;
 
     private String m_name;
     private String m_schema;
@@ -286,6 +288,11 @@ public class TableMetadata extends ORMetadata {
     }
 
     public void processCheckConstraints() {
+        // The join table of an association override is processed twice.
+        if (m_checkConstraintsProcessed) {
+            return;
+        }
+        m_checkConstraintsProcessed = true;
         for (CheckConstraintMetadata checkConstraint : m_checkConstraints) {
             checkConstraint.process(m_databaseTable);
         }
@@ -348,6 +355,16 @@ public class TableMetadata extends ORMetadata {
                 m_databaseTable.addUniqueConstraints(uniqueConstraint.getName(), uniqueConstraint.getColumnNames());
             }
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Attach the schema and the catalog to the name, if specified. They can be
+     * the defaults of the table.
+     */
+    public String buildQualifiedName(String catalog, String schema, String name) {
+        String qualifiedName = schema.isEmpty() ? name : schema + "." + name;
+        return catalog.isEmpty() ? qualifiedName : catalog + "." + qualifiedName;
     }
 
     /**

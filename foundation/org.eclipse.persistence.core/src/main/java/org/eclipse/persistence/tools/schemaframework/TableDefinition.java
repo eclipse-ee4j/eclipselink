@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -47,6 +48,7 @@ import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseAccessor;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.SQLCall;
 
 /**
@@ -55,6 +57,10 @@ import org.eclipse.persistence.queries.SQLCall;
  * </p>
  */
 public class TableDefinition extends DatabaseObjectDefinition {
+
+    // The value computed before the check constraints were added.
+    private static final long serialVersionUID = -8138938812115559759L;
+
     protected List<FieldDefinition> fields; //FieldDefinitions
     protected Map<String, ForeignKeyConstraint> foreignKeyMap; //key is the name of ForeignKeyConstraint
     protected List<UniqueKeyConstraint> uniqueKeys;
@@ -137,6 +143,20 @@ public class TableDefinition extends DatabaseObjectDefinition {
     public void addFieldOnDatabase(final AbstractSession session, FieldDefinition field){
         session.priviledgedExecuteNonSelectingCall(
                 new SQLCall( buildAddFieldWriter(session, field, new StringWriter()).toString() ) );
+    }
+
+    /**
+     * INTERNAL:
+     * Return the SQL alter table that adds a check constraint.
+     */
+    String buildAddCheckConstraint(AbstractSession session, CheckConstraint constraint) {
+        StringWriter writer = new StringWriter();
+        writer.write("ALTER TABLE " + getFullName() + " ADD ");
+        if (session.getPlatform().shouldPrintConstraintNameAfter()) {
+            writer.write("CONSTRAINT ");
+        }
+        constraint.appendDBString(writer, session);
+        return writer.toString();
     }
 
     /**
@@ -492,9 +512,16 @@ public class TableDefinition extends DatabaseObjectDefinition {
                     constraint.appendDBString(writer, session);
                 }
             }
-            for (CheckConstraint constraint : getCheckConstraints()) {
-                writer.write(", ");
-                constraint.appendDBString(writer, session);
+            List<CheckConstraint> allCheckConstraints = new ArrayList<>(getCheckConstraints());
+            getFields().forEach(field -> allCheckConstraints.addAll(field.getCheckConstraints()));
+            if (session.getPlatform().supportsCheckConstraints()) {
+                for (CheckConstraint constraint : allCheckConstraints) {
+                    writer.write(", ");
+                    constraint.appendDBString(writer, session);
+                }
+            } else if (!allCheckConstraints.isEmpty()) {
+                session.log(SessionLog.WARNING, SessionLog.DDL, "check_constraints_not_supported",
+                        getFullName(), session.getPlatform().getClass().getSimpleName());
             }
             writer.write(")");
             //let the platform write out the CreationSuffix and the platform's default tableCreationSuffix
@@ -718,6 +745,9 @@ public class TableDefinition extends DatabaseObjectDefinition {
         }
         if (uniqueKeys != null) {
             clone.setUniqueKeys(new ArrayList<>(this.uniqueKeys));
+        }
+        if (checkConstraints != null) {
+            clone.checkConstraints = new ArrayList<>(checkConstraints);
         }
         return clone;
     }

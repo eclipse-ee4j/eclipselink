@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM and/or its affiliates. All rights reserved.
  *
@@ -29,6 +30,9 @@
 //       - 521954: Eclipselink is not able to parse ORM XML files using the 2.2 schema
 //     02/10/2022-4.0 Oracle
 //       - JPA 3.1 UUID Support
+//     12/29/2026-6.0 Doug Clarke
+//       - #3498: Read and write eclipselink-orm.xml with eclipselink_orm_6_0.xsd,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 package org.eclipse.persistence.internal.jpa.metadata.xml;
 
@@ -85,7 +89,7 @@ public class XMLEntityMappingsReader {
     public static final String ORM_3_2_NAMESPACE = "https://jakarta.ee/xml/ns/persistence/orm";
     public static final String ORM_4_0_XSD = "org/eclipse/persistence/jpa/orm_4_0.xsd";
     public static final String ORM_4_0_NAMESPACE = "https://jakarta.ee/xml/ns/persistence/orm";
-    public static final String ECLIPSELINK_ORM_XSD = "org/eclipse/persistence/jpa/eclipselink_orm_5_0.xsd";
+    public static final String ECLIPSELINK_ORM_XSD = "org/eclipse/persistence/jpa/eclipselink_orm_6_0.xsd";
     public static final String ECLIPSELINK_ORM_NAMESPACE = "http://www.eclipse.org/eclipselink/xsds/persistence/orm";
 
     private static XMLContext m_orm1_0Project;

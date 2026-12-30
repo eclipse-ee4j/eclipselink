@@ -1,0 +1,330 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - native query and Unit of Work API chapter, generated with
+        the assistance of Claude Code (Anthropic), per the Eclipse Foundation
+        generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI004]]
+=== Using the Unit of Work API
+
+A `UnitOfWork` is an object-level transaction. You register objects in
+it and get back working copies (clones). You change the clones, and on
+commit the Unit of Work finds what changed, writes only those changes to
+the database in one transaction, in an order that respects the foreign
+keys, and merges them into the shared cache. Until then, other threads
+and sessions do not see the changes.
+
+In JPA, the persistence context of an `EntityManager` is a Unit of Work,
+and `persist`, `merge`, `remove` and `commit` map to the methods
+described here. You can unwrap it as described in
+link:#NATIVEAPI001C[Using the Native API from JPA].
+
+This section includes the following topics:
+
+* link:#NATIVEAPI004A[Creating and Changing Objects]
+* link:#NATIVEAPI004B[Relating New and Existing Objects]
+* link:#NATIVEAPI004C[Deleting Objects]
+* link:#NATIVEAPI004D[Merging Detached Objects]
+* link:#NATIVEAPI004E[Controlling the Transaction]
+
+[[NATIVEAPI004A]]
+
+==== Creating and Changing Objects
+
+Acquire a Unit of Work from any session. To create objects, register
+them and keep working with the clones that `registerObject` returns. New
+objects that you reach from a registered object, such as the address and
+phone number below, are inserted too.
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee bob = (Employee) uow.registerObject(new Employee("Bob", "Smith", 50000));
+bob.setAddress(new Address("Ottawa", "Canada"));
+bob.addPhoneNumber(new PhoneNumber("work", "613-555-0100"));
+Employee jill = (Employee) uow.registerObject(new Employee("Jill", "May", 72000));
+jill.setAddress(new Address("Toronto", "Canada"));
+bob.setManager(jill);
+uow.commit();
+----
+
+The order in which you register objects does not matter. Sequence
+numbers are assigned on commit, or earlier if you call
+`assignSequenceNumbers()`.
+
+To change an existing object, register the object read from the session,
+or read it through the Unit of Work, which returns a registered clone.
+Change only the clone:
+
+[source,java]
+----
+Employee shared = (Employee) session.readObject(Employee.class,
+        new ExpressionBuilder().get("lastName").equal("Jones"));
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee clone = (Employee) uow.registerObject(shared);
+clone.setSalary(clone.getSalary() + 5000);
+uow.commit();
+----
+
+After the commit, the shared object has the new salary and, because the
+class uses optimistic locking, a new version. If another transaction has
+changed the row since the object was read, the commit fails with
+`OptimisticLockException`. A Unit of Work in which nothing changed
+writes nothing; `hasChanges()` tells you whether there is anything to
+write.
+
+Each object that you read through a Unit of Work is registered and
+checked for changes on commit. To keep commits fast, read large results
+on the session, and register only the objects that you change.
+
+`registerObject` decides whether an object is new with the descriptor's
+existence checking, which by default looks only in the cache. An object
+that is not in the cache, such as a deserialized copy, is treated as new
+and inserted. For such objects, merge them (see
+link:#NATIVEAPI004D[Merging Detached Objects], which also covers objects
+that are no longer in the cache) or use `registerExistingObject`. `registerNewObject` registers an object that
+you know is new; it does not make a clone, but registers and returns the
+object you pass.
+
+[[NATIVEAPI004B]]
+
+==== Relating New and Existing Objects
+
+Within a Unit of Work, relate objects only to other objects of the same
+Unit of Work: its clones, and new objects. Never set a relationship of a
+clone to an object read from the session or from another Unit of Work.
+EclipseLink reports this at commit time with `QueryException` 6004,
+which says that the object is not from this Unit of Work's object
+space. To find such
+references before the commit, call `validateObjectSpace()`.
+
+A new object that you reach from a clone is inserted on commit, so you
+do not have to register it:
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee bob = (Employee) uow.readObject(Employee.class,
+        new ExpressionBuilder().get("lastName").equal("Smith"));
+PhoneNumber cell = new PhoneNumber("cell", "613-555-0199");
+bob.addPhoneNumber(cell);          // new object reached from a registered clone
+uow.commit();
+----
+
+If you register the new object, relate the clone that `registerObject`
+returns, not the original object:
+
+[source,java]
+----
+UnitOfWork uow2 = session.acquireUnitOfWork();
+Employee jill = (Employee) uow2.readObject(Employee.class,
+        new ExpressionBuilder().get("lastName").equal("May"));
+PhoneNumber home = (PhoneNumber) uow2.registerObject(new PhoneNumber("home", "416-555-0123"));
+jill.addPhoneNumber(home);         // relate the registered clone, not the original
+uow2.commit();
+----
+
+To relate two existing objects, read both through the Unit of Work:
+
+[source,java]
+----
+UnitOfWork uow3 = session.acquireUnitOfWork();
+ExpressionBuilder e = new ExpressionBuilder();
+Employee betty = (Employee) uow3.readObject(Employee.class, e.get("lastName").equal("Jones"));
+Employee sarah = (Employee) uow3.readObject(Employee.class, e.get("firstName").equal("Sarah"));
+betty.setManager(sarah);           // both are clones from the same unit of work
+uow3.commit();
+----
+
+For a bidirectional relationship, set both sides, as the
+`addPhoneNumber` method of the example model does. EclipseLink does not
+set the other side for you.
+
+You cannot register aggregate (embedded) objects; they are part of the
+object that owns them.
+
+[[NATIVEAPI004C]]
+
+==== Deleting Objects
+
+Call `deleteObject` on a clone. Its privately owned parts are deleted
+with it. In this and the following examples, `e` is an
+`ExpressionBuilder`:
+
+[source,java]
+----
+UnitOfWork uow2 = session.acquireUnitOfWork();
+Employee john = (Employee) uow2.readObject(Employee.class, e.get("firstName").equal("John"));
+uow2.deleteObject(john);           // also deletes its private-owned address
+uow2.commit();
+----
+
+Removing an object from a privately owned relationship deletes it as
+well, without a call to `deleteObject`:
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee bob = (Employee) uow.readObject(Employee.class, e.get("lastName").equal("Smith"));
+PhoneNumber cell = bob.getPhoneNumbers().stream()
+        .filter(p -> p.getType().equals("cell")).findFirst().orElseThrow();
+bob.removePhoneNumber(cell);       // private owned: the row is deleted at commit
+uow.commit();
+----
+
+Before you delete an object that other objects refer to, clear those
+references in the same Unit of Work, for example by setting the
+`manager` of each employee that reports to it to `null`. Otherwise the
+database rejects the delete, or the other objects keep a reference to a
+deleted object.
+
+By default, the Unit of Work writes inserts and updates before deletes.
+Call `setShouldPerformDeletesFirst(true)` if your constraints need the
+deletes first, for example when you delete a row and insert a new one
+with the same unique key.
+
+[[NATIVEAPI004D]]
+
+==== Merging Detached Objects
+
+An object that was serialized to a client, or kept after its Unit of
+Work ended, is detached. To save the changes made to it, merge it into a
+new Unit of Work. The merge returns the registered clone; keep using
+that and not the detached object. In this example, `detached` is such an
+object:
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee managed = (Employee) uow.deepMergeClone(detached);   // copies the whole object graph
+uow.commit();
+----
+
+There are three variants:
+
+* `shallowMergeClone` copies only the object's own attributes, not the
+changes made to related objects.
+* `mergeClone` also copies the object's privately owned parts, such as
+the address and phone numbers in the example model. JPA's `merge` is
+similar, but follows the relationships marked with cascade merge.
+* `deepMergeClone` copies every object that can be reached from the
+object.
+
+With optimistic locking, the version of the detached object is checked:
+if the row has changed since the object was read, the merge or the
+commit fails with `OptimisticLockException`.
+
+A merge, like `registerObject`, uses the descriptor's existence checking,
+which by default looks only in the cache. If the object's row exists but
+the object is no longer in the cache, for example because the cache was
+cleared or the object was evicted, the merge treats it as new. For a
+class with optimistic locking, the commit then fails with
+`OptimisticLockException` (5010) although the row has not changed. Read
+the object into the Unit of Work before merging:
+
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+uow.readObject(Employee.class, new ExpressionBuilder().get("id").equal(detached.getId()));   // load the row first
+Employee managed = (Employee) uow.deepMergeClone(detached);
+uow.commit();
+----
+
+or make the descriptor check the database:
+
+[source,java]
+----
+session.getDescriptor(Employee.class).getQueryManager().checkDatabaseForDoesExist();
+----
+
+Checking the database adds a query for each object that is not in the
+cache.
+
+[[NATIVEAPI004E]]
+
+==== Controlling the Transaction
+
+A Unit of Work ends with one of these calls:
+
+* `commit()` writes the changes, commits the transaction and ends the
+Unit of Work. If it fails, the database transaction is rolled back.
+Do not use that Unit of Work again; acquire a new one to try again.
+* `release()` ends the Unit of Work without writing anything. Its clones
+must not be used afterwards.
+
+These methods keep the Unit of Work open:
+
+* `commitAndResume()` commits, merges the changes into the cache, and
+keeps the clones registered so that you can go on working with them:
++
+[source,java]
+----
+UnitOfWork uow = session.acquireUnitOfWork();
+Employee sarah = (Employee) uow.readObject(Employee.class, e.get("firstName").equal("Sarah"));
+sarah.setSalary(88000);
+uow.commitAndResume();             // commit, keep the clones registered
+sarah.setSalary(89000);
+uow.commit();
+----
+* `commitAndResumeOnFailure()` commits and keeps the Unit of Work open,
+whether the commit succeeds or fails. On success the clones stay
+registered, as with `commitAndResume()`, so call `release()` when you
+are done, or use `commit()` for the last set of changes. On failure the
+transaction is rolled back, so that you can fix the problem and commit
+again, or release it. Do not retry if the class keeps its optimistic
+locking version in the object: the failed attempt has already
+incremented the version in the clone, so the retry fails with
+`OptimisticLockException`. Acquire a new Unit of Work instead.
+* `revertObject(clone)` undoes the changes to one clone and to its
+privately owned parts, such as its address. `shallowRevertObject(clone)`
+undoes the changes to the clone only, and `revertAndResume()` undoes all
+changes:
++
+[source,java]
+----
+UnitOfWork uow2 = session.acquireUnitOfWork();
+Employee s2 = (Employee) uow2.readObject(Employee.class, e.get("firstName").equal("Sarah"));
+s2.setSalary(1);
+uow2.revertObject(s2);             // back to the values read from the session
+boolean changed = uow2.hasChanges();
+uow2.release();                    // discard the unit of work without writing
+----
+* `writeChanges()` writes the changes to the database in a transaction
+that stays open, so that later queries in the same Unit of Work see
+them in the database. After `writeChanges()`, you can only query, and
+then `commit()` or `release()`. `release()` rolls the transaction back:
++
+[source,java]
+----
+UnitOfWork uow3 = session.acquireUnitOfWork();
+uow3.registerObject(new Employee("Temp", "Worker", 1000));
+uow3.writeChanges();               // SQL sent, transaction still open
+ReadAllQuery q = new ReadAllQuery(Employee.class);
+q.setSelectionCriteria(q.getExpressionBuilder().get("lastName").equal("Worker"));
+List<?> seen = (List<?>) uow3.executeQuery(q);   // the query sees the flushed row
+uow3.release();                    // rolls the transaction back
+----
+* `beginEarlyTransaction()` starts the database transaction now instead
+of at commit, so that the reads that follow run in it, for example to
+hold the locks taken by `refreshAndLockObject`.
+
+You can also nest a Unit of Work. `uow.acquireUnitOfWork()` returns a
+nested Unit of Work whose `commit()` merges its changes into the outer
+Unit of Work only. Nothing is written to the database until the outer
+Unit of Work commits.

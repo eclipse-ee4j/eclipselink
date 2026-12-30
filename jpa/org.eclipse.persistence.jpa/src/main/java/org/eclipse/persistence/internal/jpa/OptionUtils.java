@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -28,9 +29,12 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.queries.DatabaseQuery;
 
 import static org.eclipse.persistence.config.EntityManagerProperties.PERSISTENCE_CONTEXT_FLUSH_MODE;
 
@@ -112,6 +116,36 @@ class OptionUtils {
 
         void setLockModeType(LockModeType lockModeType) {
             this.lockModeType = lockModeType;
+        }
+    }
+
+    /**
+     * The time unit of a timeout that is given without one. As in the preparation of a query, the unit of
+     * the entity has priority over the one of the session, which can come from a property or a customizer.
+     */
+    static TimeUnit defaultQueryTimeoutUnit(AbstractSession session, Class<?> type) {
+        AbstractSession entitySession = session.getSessionForClass(type);
+        ClassDescriptor descriptor = entitySession.getDescriptor(type);
+        if (descriptor != null) {
+            TimeUnit unit = descriptor.getQueryManager().getQueryTimeoutUnit();
+            if (unit != DescriptorQueryManager.DefaultTimeoutUnit) {
+                return unit;
+            }
+        }
+        return entitySession.getQueryTimeoutUnitDefault();
+    }
+
+    /**
+     * A query for a fixed primary key is not prepared, because the prepared read query of the entity answers it.
+     * So set the default unit here, which a timeout hint without a unit needs. Keep a unit that the query has itself.
+     */
+    static void setDefaultQueryTimeoutUnit(DatabaseQuery query, AbstractSession session) {
+        Map<String, Object> hints = QueryHintsHandler.get(query);
+        if (query.isReadObjectQuery() && !query.isPrepared() && query.getReferenceClass() != null
+                && query.getQueryTimeout() == DescriptorQueryManager.DefaultTimeout
+                && query.getQueryTimeoutUnit() == DescriptorQueryManager.DefaultTimeoutUnit
+                && (hints == null || !hints.containsKey(QueryHints.QUERY_TIMEOUT_UNIT))) {
+            query.setQueryTimeoutUnit(defaultQueryTimeoutUnit(session, query.getReferenceClass()));
         }
     }
 

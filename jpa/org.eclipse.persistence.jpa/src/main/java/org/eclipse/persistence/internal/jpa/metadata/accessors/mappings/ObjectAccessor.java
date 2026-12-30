@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -731,6 +732,13 @@ public abstract class ObjectAccessor extends RelationshipAccessor {
 
             // Look up the foreign key field from the name.
             DatabaseField fkField = getReferencedField(primaryKeyJoinColumn.getName(), getDescriptor(), MetadataLogger.FK_COLUMN);
+            // The key of a JOINED subclass is the field of the parent table, but the check is about the column of its own table.
+            DatabaseTable table = getDescriptor().getPrimaryTable();
+            if (fkField.getTable().equals(table)) {
+                fkField.addCheckConstraints(primaryKeyJoinColumn.getDatabaseField().getCheckConstraints());
+            } else {
+                primaryKeyJoinColumn.getDatabaseField().getCheckConstraints().forEach(table::addCheckConstraint);
+            }
 
             // Add a source foreign key to the mapping.
             mapping.addForeignKeyField(fkField, pkField);

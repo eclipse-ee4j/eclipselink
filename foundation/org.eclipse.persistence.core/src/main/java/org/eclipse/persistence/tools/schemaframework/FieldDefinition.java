@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +20,8 @@ package org.eclipse.persistence.tools.schemaframework;
 import java.io.IOException;
 import java.io.Serializable;
 import java.io.Writer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -39,6 +42,10 @@ import org.eclipse.persistence.platform.database.DatabasePlatform;
  * </ul>
  */
 public class FieldDefinition implements Serializable, Cloneable {
+
+    // The value computed before the check constraints were added.
+    private static final long serialVersionUID = -8783396372556837089L;
+
     protected String name;
     /**
      * Java type class for the field.
@@ -71,6 +78,7 @@ public class FieldDefinition implements Serializable, Cloneable {
     protected String constraint;
     protected String foreignKeyFieldName;
     protected String comment;
+    private List<CheckConstraint> checkConstraints;
 
     public FieldDefinition() {
         this("", (Class<?>) null);
@@ -235,7 +243,9 @@ public class FieldDefinition implements Serializable, Cloneable {
     @Override
     public Object clone() {
         try {
-            return super.clone();
+            FieldDefinition clone = (FieldDefinition) super.clone();
+            clone.checkConstraints = checkConstraints == null ? null : new ArrayList<>(checkConstraints);
+            return clone;
         } catch (CloneNotSupportedException impossible) {
             return null;
         }
@@ -246,6 +256,23 @@ public class FieldDefinition implements Serializable, Cloneable {
      */
     public String getAdditional() {
         return additional;
+    }
+
+    /**
+     * Add a check constraint of this field. The table definition writes it next to the constraints of the table.
+     */
+    public void addCheckConstraint(CheckConstraint checkConstraint) {
+        if (checkConstraints == null) {
+            checkConstraints = new ArrayList<>();
+        }
+        checkConstraints.add(checkConstraint);
+    }
+
+    /**
+     * Return the check constraints of this field.
+     */
+    public List<CheckConstraint> getCheckConstraints() {
+        return checkConstraints == null ? List.of() : checkConstraints;
     }
 
     public String getComment() {

@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,11 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - listed the native query and Unit of Work chapter,
+        written with assistance from Claude Code (Anthropic), per the
+        Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -71,3 +77,6 @@ for caching with a shared database in JPA.
 * xref:{relativedir}/nonrelational_db.adoc#NOSQL[Chapter 21, "Using EclipseLink with
 NoSQL Databases"] - How to use EclipseLink to map objects to
 non-relational (that is, no SQL) data sources.
+* xref:{relativedir}/nativeapi.adoc#NATIVEAPI["Using the Native Query and Unit of Work
+APIs"] - How to use native queries, query by example, redirectors,
+in-memory queries, cursors and the Unit of Work API, with or without JPA.

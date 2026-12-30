@@ -1,0 +1,246 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Generated with the assistance of Claude Code (Anthropic)
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVEAPI002]]
+=== Defining Mappings in Java
+
+A native project is a `Project` with one `XMLDescriptor` for each
+mapped class. Each descriptor holds the mappings for the attributes of
+its class, and each mapping names the attribute and the XPath it maps
+to. <<native-ex-classes,Example 11-1>> shows the classes used in the examples of
+this chapter, and <<native-ex-project,Example 11-2>> maps them.
+
+[[native-ex-classes]]
+
+*_Example 11-1 Sample Java Classes_*
+
+[source,oac_no_warn]
+----
+public class Customer {
+    private long id;
+    private String name;
+    private Address address;
+    private List<PhoneNumber> phoneNumbers = new ArrayList<>();
+    private List<String> nicknames = new ArrayList<>();
+    // get and set methods
+}
+
+public class Address {
+    private String street;
+    private String city;
+    // get and set methods
+}
+
+public class PhoneNumber {
+    private String type;
+    private String number;
+    // constructors, get and set methods
+}
+----
+
+[[native-ex-project]]
+
+*_Example 11-2 Defining a Project in Java_*
+
+[source,oac_no_warn]
+----
+import org.eclipse.persistence.oxm.XMLDescriptor;
+import org.eclipse.persistence.oxm.mappings.XMLCompositeCollectionMapping;
+import org.eclipse.persistence.oxm.mappings.XMLCompositeDirectCollectionMapping;
+import org.eclipse.persistence.oxm.mappings.XMLCompositeObjectMapping;
+import org.eclipse.persistence.oxm.mappings.XMLDirectMapping;
+import org.eclipse.persistence.sessions.Project;
+
+public class CustomerProject extends Project {
+
+    public CustomerProject() {
+        addDescriptor(buildCustomerDescriptor());
+        addDescriptor(buildAddressDescriptor());
+        addDescriptor(buildPhoneNumberDescriptor());
+    }
+
+    private XMLDescriptor buildCustomerDescriptor() {
+        XMLDescriptor descriptor = new XMLDescriptor();
+        descriptor.setJavaClass(Customer.class);
+        descriptor.setDefaultRootElement("customer");
+
+        XMLDirectMapping id = new XMLDirectMapping();
+        id.setAttributeName("id");
+        id.setXPath("@id");
+        descriptor.addMapping(id);
+
+        XMLDirectMapping name = new XMLDirectMapping();
+        name.setAttributeName("name");
+        name.setXPath("personal-info/name/text()");
+        descriptor.addMapping(name);
+
+        XMLCompositeObjectMapping address = new XMLCompositeObjectMapping();
+        address.setAttributeName("address");
+        address.setXPath("address");
+        address.setReferenceClass(Address.class);
+        descriptor.addMapping(address);
+
+        XMLCompositeCollectionMapping phoneNumbers = new XMLCompositeCollectionMapping();
+        phoneNumbers.setAttributeName("phoneNumbers");
+        phoneNumbers.setXPath("phone-number");
+        phoneNumbers.setReferenceClass(PhoneNumber.class);
+        descriptor.addMapping(phoneNumbers);
+
+        XMLCompositeDirectCollectionMapping nicknames = new XMLCompositeDirectCollectionMapping();
+        nicknames.setAttributeName("nicknames");
+        nicknames.setXPath("nickname/text()");
+        descriptor.addMapping(nicknames);
+
+        return descriptor;
+    }
+
+    private XMLDescriptor buildAddressDescriptor() {
+        XMLDescriptor descriptor = new XMLDescriptor();
+        descriptor.setJavaClass(Address.class);
+        descriptor.addDirectMapping("street", "street/text()");
+        descriptor.addDirectMapping("city", "city/text()");
+        return descriptor;
+    }
+
+    private XMLDescriptor buildPhoneNumberDescriptor() {
+        XMLDescriptor descriptor = new XMLDescriptor();
+        descriptor.setJavaClass(PhoneNumber.class);
+        descriptor.addDirectMapping("type", "@type");
+        descriptor.addDirectMapping("number", "text()");
+        return descriptor;
+    }
+}
+----
+
+This project produces the following XML for a customer:
+
+[source,oac_no_warn]
+----
+<?xml version="1.0" encoding="UTF-8"?>
+<customer id="123">
+   <personal-info>
+      <name>Jane Doe</name>
+   </personal-info>
+   <address>
+      <street>1 Main Street</street>
+      <city>Ottawa</city>
+   </address>
+   <phone-number type="home">555-1111</phone-number>
+   <phone-number type="work">555-2222</phone-number>
+   <nickname>JD</nickname>
+</customer>
+----
+
+==== Root Elements
+
+`setDefaultRootElement` names the element that a class is written as
+when it is the root of a document, and lets the unmarshaller recognize
+that element. A class without a root element, such as `Address` above,
+can only appear inside another object, or be wrapped in an `XMLRoot`
+(see xref:{relativedir}/native_api004.adoc#native-xmlroot[Marshalling Objects without a Root Element]).
+Call `addRootElement` to accept more elements for a class. When the
+unmarshaller reads one of those other elements, it returns an `XMLRoot`
+that holds the object and the element name, rather than the object
+itself.
+
+==== XPaths
+
+The XPath of a mapping is relative to the element of the object that
+owns it, and decides how the value is written:
+
+* `@id` is an attribute of that element.
+* `name/text()` is the text of a child element.
+* `personal-info/name/text()` nests the value in more than one element.
+MOXy creates `personal-info` when it marshals and reads through it when
+it unmarshals, so the Java class does not need a matching object.
+* `text()` is the text of the element itself, as in `PhoneNumber`.
+* `phone[2]/text()` maps to the second of several elements with the
+same name. When it marshals, MOXy writes an empty `<phone/>` for each
+earlier position that has no mapping.
+* For a composite mapping, such as `address`, the XPath names the
+element that holds the nested object.
+
+==== Namespaces
+
+To map elements and attributes in a namespace, give the descriptor a
+`NamespaceResolver` and use its prefixes in the root element and the
+XPaths. The prefixes are only labels for the mapping: an unmarshalled
+document can use any prefix, or a default namespace, for the same
+namespace URI.
+
+[[native-ex-namespaces]]
+
+*_Example 11-3 Mapping a Namespace_*
+
+[source,oac_no_warn]
+----
+NamespaceResolver resolver = new NamespaceResolver();
+resolver.put("ord", "urn:example:order");
+
+XMLDescriptor descriptor = new XMLDescriptor();
+descriptor.setJavaClass(Order.class);
+descriptor.setNamespaceResolver(resolver);
+descriptor.setDefaultRootElement("ord:order");
+
+XMLDirectMapping quantity = new XMLDirectMapping();
+quantity.setAttributeName("quantity");
+quantity.setXPath("@quantity");
+descriptor.addMapping(quantity);
+
+XMLCompositeDirectCollectionMapping items = new XMLCompositeDirectCollectionMapping();
+items.setAttributeName("items");
+items.setXPath("ord:item/text()");
+descriptor.addMapping(items);
+----
+
+[source,oac_no_warn]
+----
+<?xml version="1.0" encoding="UTF-8"?>
+<ord:order xmlns:ord="urn:example:order" quantity="2">
+   <ord:item>pen</ord:item>
+</ord:order>
+----
+
+==== Accessing Attributes
+
+A mapping reads and writes the field named by `setAttributeName`
+directly, so the classes above need no get or set methods. To go
+through methods instead, also call `setGetMethodName` and
+`setSetMethodName` on the mapping, or use the four-argument
+`addDirectMapping(attributeName, getMethodName, setMethodName, xpath)`.
+If your classes are in a named Java module, open their packages (with
+an `opens` directive) so that EclipseLink can reach private fields.
+
+Each class also needs a constructor without arguments, which MOXy uses
+to build new instances when it unmarshals.
+
+==== Inheritance
+
+An `XMLDescriptor` uses the same inheritance policy as other
+EclipseLink descriptors. To write the subclass as an attribute value,
+set a class indicator field on the root class of the hierarchy, as in
+the following example. Each subclass descriptor then calls
+`getInheritancePolicy().setParentClass(Address.class)`.
+
+[source,oac_no_warn]
+----
+descriptor.getInheritancePolicy().setClassIndicatorField(new XMLField("@type"));
+descriptor.getInheritancePolicy().addClassIndicator(Address.class, "address");
+descriptor.getInheritancePolicy().addClassIndicator(CanadianAddress.class, "canadian-address");
+----

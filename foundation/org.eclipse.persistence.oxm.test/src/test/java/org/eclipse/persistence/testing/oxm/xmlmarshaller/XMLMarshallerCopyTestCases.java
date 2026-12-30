@@ -177,6 +177,39 @@ public class XMLMarshallerCopyTestCases extends OXTestCase {
         assertFalse(copy.isIncludeRoot());
     }
 
+    public void testMarshallerCloneCopiesPropertiesIndependently() {
+        XMLMarshaller original = context.createMarshaller();
+        original.getProperties().put("key", "value");
+
+        XMLMarshaller copy = original.clone();
+
+        assertEquals("value", copy.getProperty("key"));
+        copy.getProperties().put("key", "changed");
+        assertEquals("value", original.getProperty("key"));
+    }
+
+    public void testMarshallerCloneKeepsFragmentWhenSwitchingToXml() {
+        XMLMarshaller original = context.createMarshaller();
+        original.setMediaType(MediaType.APPLICATION_JSON);
+        original.setFragment(true);
+
+        XMLMarshaller copy = original.clone();
+        copy.setMediaType(MediaType.APPLICATION_XML);
+
+        assertTrue(copy.isFragment());
+    }
+
+    public void testMarshallerCloneKeepsIncludeRootWhenSwitchingToJson() {
+        XMLMarshaller original = context.createMarshaller();
+        original.setMediaType(MediaType.APPLICATION_XML);
+        original.setIncludeRoot(false);
+
+        XMLMarshaller copy = original.clone();
+        copy.setMediaType(MediaType.APPLICATION_JSON);
+
+        assertFalse(copy.isIncludeRoot());
+    }
+
     public void testMarshallerCloneOfDefaultsMarshalsTheSame() {
         XMLMarshaller original = context.createMarshaller();
         XMLMarshaller copy = original.clone();

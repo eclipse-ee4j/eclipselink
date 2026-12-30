@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,6 +21,8 @@
 //       - 337323: Multi-tenant with shared schema support (part 1)
 package org.eclipse.persistence.internal.jpa.metadata.sequencing;
 
+import org.eclipse.persistence.internal.helper.SQLIdentifiers;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataHelper;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
@@ -44,6 +47,7 @@ import org.eclipse.persistence.sequencing.NativeSequence;
  */
 public class SequenceGeneratorMetadata extends ORMetadata {
     private boolean m_useIdentityIfPlatformSupports = false;
+    private boolean m_useDelimiters;
 
     private Integer m_allocationSize;
     private Integer m_initialValue;
@@ -249,7 +253,7 @@ public class SequenceGeneratorMetadata extends ORMetadata {
             name = generatedName;
         }
         logger.logConfigMessage(MetadataLogger.SEQUENCE_GENERATOR_SEQUENCE_NAME, name, getAccessibleObject(), getLocation());
-        sequence.setName(name);
+        sequence.setName(m_useDelimiters ? SQLIdentifiers.delimit(name) : name);
 
         // Set the should use identity flag.
         sequence.setShouldUseIdentityIfPlatformSupports(m_useIdentityIfPlatformSupports);
@@ -261,7 +265,7 @@ public class SequenceGeneratorMetadata extends ORMetadata {
         sequence.setInitialValue(m_initialValue == null ? Integer.valueOf(1) :  m_initialValue);
 
         // Process the schema and catalog qualifier
-        sequence.setQualifier(processQualifier());
+        sequence.setQualifier(m_useDelimiters ? SQLIdentifiers.delimit(processQualifier()) : processQualifier());
 
         return sequence;
     }
@@ -347,9 +351,38 @@ public class SequenceGeneratorMetadata extends ORMetadata {
 
     /**
      * INTERNAL:
+     * Apply the default catalog and schema of the persistence unit. The name of
+     * the sequence can contain them, which then replace the defaults, as for
+     * the table of a table generator.
+     */
+    public void applyDefaults(String catalog, String schema, MetadataLogger logger) {
+        String declaredCatalog = m_catalog;
+        String declaredSchema = m_schema;
+        String catalogToUse = MetadataHelper.getName(declaredCatalog, catalog, getCatalogContext(), logger, getLocation());
+        String schemaToUse = MetadataHelper.getName(declaredSchema, schema, getSchemaContext(), logger, getLocation());
+
+        if (m_sequenceName != null && !m_sequenceName.isEmpty()) {
+            setCatalog(TableGeneratorMetadata.catalogInFrontOf(m_sequenceName, declaredCatalog, declaredSchema, catalogToUse, schemaToUse));
+            setSchema(TableGeneratorMetadata.schemaInFrontOf(m_sequenceName, declaredSchema, schemaToUse));
+        } else {
+            setCatalog(catalogToUse);
+            setSchema(schemaToUse);
+        }
+    }
+
+    /**
+     * INTERNAL:
      */
     @Override
     public String toString() {
         return "SequenceGenerator[" + m_name + "]";
+    }
+
+    /**
+     * INTERNAL:
+     * Whether to add delimiters to the names of the sequence.
+     */
+    public void setUseDelimiters(boolean useDelimiters) {
+        m_useDelimiters = useDelimiters;
     }
 }
