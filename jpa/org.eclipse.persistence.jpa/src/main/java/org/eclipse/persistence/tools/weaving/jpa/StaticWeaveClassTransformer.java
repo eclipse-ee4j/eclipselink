@@ -139,6 +139,16 @@ public class StaticWeaveClassTransformer {
     }
 
     /**
+     * @param className the name of the class, with dots
+     * @return whether a persistence unit weaves this class as one of its managed classes
+     */
+    boolean isManaged(String className) {
+        String internalName = className.replace('.', '/');
+        return classTransformers.stream().anyMatch(transformer ->
+                transformer instanceof PersistenceWeaver weaver && weaver.getClassDetailsMap().containsKey(internalName));
+    }
+
+    /**
      * The metadata of a class which can't be read, for example because it was compiled for a newer Java version or is
      * incomplete, is missing without an error, so the class is not woven.
      * @param className the name of the class, with dots

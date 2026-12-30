@@ -295,9 +295,12 @@ public class StaticWeaveProcessor {
                         byte[] wovenBytes = null;
                         try {
                             wovenBytes = classTransformer.weave(className, classBytes);
-                            Throwable metadataFailure = wovenBytes == null ? classTransformer.getMetadataFailure(className, classBytes) : null;
+                            // A class may be woven only because it accesses fields of other managed classes
+                            Throwable metadataFailure = wovenBytes == null || !classTransformer.isManaged(className)
+                                    ? classTransformer.getMetadataFailure(className, classBytes) : null;
                             if (metadataFailure != null) {
                                 failures.put(className, metadataFailure);
+                                wovenBytes = null;
                             }
                         } catch (Throwable e) {
                             failures.put(className, e);
