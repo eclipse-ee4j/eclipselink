@@ -70,6 +70,7 @@ import org.eclipse.persistence.descriptors.DescriptorCustomizer;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.jpa.exceptions.PersistenceUnitLoadingException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider;
 import org.eclipse.persistence.internal.jpa.EntityManagerSetupImpl;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor.Mode;
@@ -743,7 +744,7 @@ public class MetadataProcessor {
         // metadata where necessary. Note: we want the eclipselink orm
         // metadata to merge into standard jpa files and not vice versa.
         // Loading them last will ensure this happens.
-        Boolean excludeEclipseLinkORM = Boolean.valueOf((String) m_project.getPersistenceUnitInfo().getProperties().get(PersistenceUnitProperties.EXCLUDE_ECLIPSELINK_ORM_FILE));
+        Boolean excludeEclipseLinkORM = Boolean.valueOf((String) EntityManagerFactoryProvider.withDefaults(m_project.getPersistenceUnitInfo().getProperties()).get(PersistenceUnitProperties.EXCLUDE_ECLIPSELINK_ORM_FILE));
         if (! excludeEclipseLinkORM) {
             loadStandardMappingFiles(MetadataHelper.ECLIPSELINK_ORM_FILE);
         }
@@ -784,7 +785,7 @@ public class MetadataProcessor {
                     }
 
                     // Read the document through OX and add it to the project.
-                    m_project.addEntityMappings(XMLEntityMappingsReader.read(nextURL, m_loader, m_project.getPersistenceUnitInfo().getProperties()));
+                    m_project.addEntityMappings(XMLEntityMappingsReader.read(nextURL, m_loader, EntityManagerFactoryProvider.withDefaults(m_project.getPersistenceUnitInfo().getProperties())));
                 } else {
                     //look into referenced jar files
                     loadMappingFiles(null, throwExceptionOnFail);
@@ -838,7 +839,7 @@ public class MetadataProcessor {
                             }
 
                             // Read the document through OX and add it to the project., pass persistence unit properties for any orm properties set there
-                            XMLEntityMappings entityMappings = XMLEntityMappingsReader.read(ormURL, m_loader, puInfo.getProperties());
+                            XMLEntityMappings entityMappings = XMLEntityMappingsReader.read(ormURL, m_loader, EntityManagerFactoryProvider.withDefaults(puInfo.getProperties()));
                             entityMappings.setIsEclipseLinkORMFile(MetadataHelper.ECLIPSELINK_ORM_FILE.equals(mappingFileName));
                             m_project.addEntityMappings(entityMappings);
                         } else {

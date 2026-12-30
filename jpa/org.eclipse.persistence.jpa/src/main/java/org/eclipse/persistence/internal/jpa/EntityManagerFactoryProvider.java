@@ -38,6 +38,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
+import java.util.Properties;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
@@ -273,19 +274,42 @@ public class EntityManagerFactoryProvider {
 
     /**
      * Merge the properties from the source object into the target object.  If the property
-     * exists in both objects, use the one from the target
+     * exists in both objects, use the one from the target. The defaults of {@link Properties} count as
+     * their properties.
      * @return the target object
      */
     public static <K, V> Map<K, V> mergeMaps(Map<K, V> target, Map<K, V> source){
         Map<K, V> map = new HashMap<>();
         if (source != null){
-            map.putAll(source);
+            map.putAll(withDefaults(source));
         }
 
         if (target != null){
-            map.putAll(target);
+            map.putAll(withDefaults(target));
         }
         return map;
+    }
+
+    /**
+     * Make the defaults of {@link Properties} visible as entries. The methods of {@link Map}, such as
+     * {@link Map#get(Object)} and {@link Map#entrySet()}, do not see them.
+     * @return a copy with the defaults if there are any that the map does not override, otherwise the map itself
+     */
+    @SuppressWarnings("unchecked")
+    public static <K, V> Map<K, V> withDefaults(Map<K, V> map) {
+        if (!((Object) map instanceof Properties properties)) {
+            return map;
+        }
+        Map<Object, Object> all = new HashMap<>();
+        for (String name : properties.stringPropertyNames()) {
+            all.put(name, properties.getProperty(name));
+        }
+        if (properties.keySet().containsAll(all.keySet())) {
+            return map;
+        }
+        // Last, because values which are not strings are only found here.
+        all.putAll(properties);
+        return (Map<K, V>) all;
     }
 
     /**

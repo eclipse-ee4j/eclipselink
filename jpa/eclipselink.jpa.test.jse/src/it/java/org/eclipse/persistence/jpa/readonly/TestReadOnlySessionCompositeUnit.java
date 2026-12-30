@@ -150,6 +150,21 @@ public class TestReadOnlySessionCompositeUnit {
     }
 
     @Test
+    public void memberPropertiesWithDefaults() {
+        Properties defaults = new Properties();
+        defaults.setProperty(MEMBER_PROPERTY, "default");
+        Map<String, Object> properties = Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
+                Map.of(cities, new Properties(defaults)));
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            assertEquals("default", readOnlySession(em).getSessionForName(cities).getProperty(MEMBER_PROPERTY));
+        }
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            SessionBroker session = (SessionBroker) em.unwrap(JpaEntityManager.class).getUnitOfWork().getParent();
+            assertEquals("default", session.getSessionForName(cities).getProperty(MEMBER_PROPERTY));
+        }
+    }
+
+    @Test
     public void readOnlyQueryWithoutProperties() {
         try (EntityManager em = emf.createEntityManager()) {
             assertReadOnlyQueries(em, "city");

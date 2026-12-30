@@ -476,6 +476,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         if (setupImpl == null){
             throw PersistenceUnitLoadingException.cannotRefreshEntityManagerFactoryCreatedFromSession(delegate.getServerSession().getName());
         }
+        properties = EntityManagerFactoryProvider.withDefaults(properties);
         String sessionName = setupImpl.getSessionName();
         Map<String, Object> existingProperties = delegate.getProperties();
         Map<String, Object> deployProperties = new HashMap<>(existingProperties);
