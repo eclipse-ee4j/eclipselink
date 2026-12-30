@@ -92,10 +92,49 @@ stay as they were. Retry the transaction, as for any optimistic lock
 failure; it then gets a new time. The same applies to join and
 collection table rows that the other transaction inserted. To find
 this, EclipseLink reads, after ending a version, whether a version of
-the row now ends before it starts: one indexed `SELECT` for each version
-it ends. The start and end columns are compared with each other, so a
-column that holds a coarser time than the clock gives does not cause a
-false refusal.
+the row that it just ended now ends before it starts: one indexed
+`SELECT` for each version it ends. The start and end columns are
+compared with each other, so a column that holds a coarser time than
+the clock gives does not cause a false refusal. A version that ended
+more than a second before the transaction's time, for example one
+written with inverted times before an upgrade, is not checked.
+
+A row can also be removed and added again: an entity's key used again,
+or a join table row or a basic value added back to a collection. When
+another transaction removed it after this transaction's time and
+committed first, the version this transaction would start would begin
+before the other version ends. EclipseLink refuses this too, with the
+same error: before starting the version, it reads whether a version of
+the row ends after the transaction's time, one indexed `SELECT` for
+each entity row inserted, each join or collection table row added, and
+each update of a row that has no open version. A row that the same
+transaction removed is not read again, as the new version starts
+exactly where the one it ended stops. With a history column that
+rounds the time up to a coarser step than the clock gives, a removal
+by another transaction less than one step earlier can be refused
+although it came first; the retry succeeds.
+
+On MySQL and MariaDB with `REPEATABLE READ` isolation, the default, a
+transaction reads the data as it was at its first read, so this check,
+like the transaction itself, does not see a removal that another
+transaction committed later, and the versions can overlap. Use
+`READ COMMITTED` isolation for transactions that change data with
+history, for example with
+`DatabaseLogin.setTransactionIsolation(DatabaseLogin.TRANSACTION_READ_COMMITTED)`
+in a session customizer. A check that locks the history rows it reads
+would see the removal, but would take gap locks that can make concurrent
+inserts wait or deadlock.
+
+With bind parameters turned off on SQL Server, a time is written into
+the SQL as a literal. A time with fractions finer than a millisecond,
+such as the database time read with `SYSDATETIME()`, is written as a
+`DATETIME2` value. A time in whole milliseconds, such as a local time,
+is written as an ODBC timestamp, which SQL Server reads as `DATETIME`,
+in steps of 1/300 of a second, so that it still equals the value of a
+`DATETIME` column. Such a time can compare before a `DATETIME2` time up
+to about 2 milliseconds earlier, so two transactions that close together can
+be ordered the wrong way. Use bind parameters, the default, to keep the
+full precision of the history columns.
 
 [[HISTORY003B]]
 
@@ -137,4 +176,12 @@ native `Session.writeObject` of a session without a unit of work;
 EclipseLink logs a warning instead;
 * a join or collection table row is removed with all the other rows of
 its source object, for example when the source object is deleted,
-because the delete does not have the values of each row.
+because the delete does not have the values of each row. This includes
+an ordered collection of basic values (`@OrderColumn`): when one value
+is removed, EclipseLink deletes the collection's rows and inserts the
+remaining ones again, so the removed value's version is missing unless
+the rows were copied into the history table.
+
+Columns that are only written on insert (`updatable = false`) keep the
+value they were inserted with in every version, as they do in the
+current table.

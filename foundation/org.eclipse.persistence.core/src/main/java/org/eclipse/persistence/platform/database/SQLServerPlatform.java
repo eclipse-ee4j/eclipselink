@@ -252,7 +252,11 @@ public class SQLServerPlatform extends DatabasePlatform {
         } else if (timestamp.getNanos() % 1000000 != 0) {
             // {ts '...'} is converted to DATETIME, which keeps milliseconds and rejects more digits,
             // so a finer value, such as the history time read with SYSDATETIME(), is printed as DATETIME2,
-            // which keeps 7 digits
+            // which keeps 7 digits. A value in whole milliseconds stays {ts '...'}, so it still equals a DATETIME
+            // column; DATETIME holds it in steps of 1/300 s, so it can compare before a DATETIME2 value up to
+            // 2 ms earlier. Printing every value one way breaks either DATETIME equality or DATETIME2 reads:
+            // SQL Server compares a DATETIME with a DATETIME2 using the DATETIME's exact value, not the value
+            // a DATETIME2 column stores for it. Bind parameters keep the full precision.
             String printed = Helper.printTimestamp(timestamp);
             int dot = printed.lastIndexOf('.');
             if (dot >= 0 && printed.length() - dot - 1 > 7) {

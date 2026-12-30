@@ -25,6 +25,20 @@ Configuring history takes four tasks:
 * link:#HISTORY002C[Task 3: Choose the Clock]
 * link:#HISTORY002D[Task 4: Copy the Existing Rows]
 
+WARNING: When history is turned on for tables that already hold rows,
+a historical session or an `AS OF` query finds no version of a row that
+no transaction has changed since then, so it returns partial object
+graphs: an employee that changed is read, but its unchanged department
+or project links are missing. EclipseLink fills a row's history only
+when the row changes (see
+xref:{relativedir}/history003.adoc#HISTORY003B[Rows Without a Version]).
+To read whole graphs, copy the existing rows into the history tables,
+as described in link:#HISTORY002D[Task 4: Copy the Existing Rows].
+An option to read such rows from the current tables
+is planned in https://github.com/eclipse-ee4j/eclipselink/issues/3554[issue 3554],
+and copy statements for each platform in
+https://github.com/eclipse-ee4j/eclipselink/issues/3555[issue 3555].
+
 The examples in this chapter use the following entities. `Employee`
 is the root of a joined inheritance hierarchy with `Manager`, and has a
 one-to-one `Address`, a one-to-many `Phone` list, an element collection
@@ -141,9 +155,8 @@ table of one table. Add one for each table of the entity, including
 secondary tables and, for a subclass with joined inheritance, the
 subclass table.
 * `addStartFieldName` and `addEndFieldName` name the start and end
-columns. When the history tables use different column names, qualify
-the name with the history table, for example
-`addEndFieldName("SALARY_HIST.VALID_UNTIL")`.
+columns. Use the same start and end column names in every history
+table of the policy.
 * Set the policy on the entity's descriptor with `setHistoryPolicy`.
 A subclass without a policy of its own uses its parent's. With joined
 inheritance, the subclass table has history only if the parent's policy

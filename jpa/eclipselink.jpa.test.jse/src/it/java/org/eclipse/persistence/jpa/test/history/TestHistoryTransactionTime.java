@@ -823,7 +823,7 @@ public class TestHistoryTransactionTime {
             root = root.getCause();
         }
         assertTrue(String.valueOf(root), (root instanceof org.eclipse.persistence.exceptions.OptimisticLockException eclipselink)
-                && (eclipselink.getErrorCode() == org.eclipse.persistence.exceptions.OptimisticLockException.HISTORY_VERSION_STARTED_LATER));
+                && (eclipselink.getErrorCode() == org.eclipse.persistence.exceptions.OptimisticLockException.HISTORY_VERSION_CHANGED_LATER));
     }
 
     /** A row removed after a change that was never flushed gets a missing version with its stored values. */
@@ -915,6 +915,32 @@ public class TestHistoryTransactionTime {
             assertEquals(custom, toTimestamp(single("SELECT ROW_START FROM HT_EMP_HIST WHERE ID = 10 AND SALARY = 100")));
         } finally {
             policy.setUnknownStart(null);
+        }
+    }
+
+    /**
+     * Writing history leaves the descriptor's primary key expression, which all threads share, as it was: adding
+     * the start or end field to its builder while another thread prints it threw ConcurrentModificationException.
+     */
+    @Test
+    public void testSharedKeyExpressionIsNotChanged() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> em.persist(new HEmployee(10, "Ann", 100)));
+            inTransaction(factory, em -> em.find(HEmployee.class, 10L).setSalary(110));
+            inTransaction(factory, em -> {
+                HEmployee ann = em.find(HEmployee.class, 10L);
+                ann.setSalary(120);
+                em.flush();
+                ann.setName("Annie");
+            });
+            inTransaction(factory, em -> em.remove(em.find(HEmployee.class, 10L)));
+            ClassDescriptor descriptor = session(factory).getDescriptor(HEmployee.class);
+            HistoryPolicy policy = descriptor.getHistoryPolicy();
+            org.eclipse.persistence.internal.expressions.DataExpression builder =
+                    (org.eclipse.persistence.internal.expressions.DataExpression) descriptor.getObjectBuilder().getPrimaryKeyExpression().getBuilder();
+            assertNull(factory + ": end field added to the shared key expression", builder.existingDerivedField(policy.getEndFields().get(0)));
+            assertNull(factory + ": start field added to the shared key expression", builder.existingDerivedField(policy.getStartFields().get(0)));
         }
     }
 
@@ -1189,8 +1215,9 @@ public class TestHistoryTransactionTime {
     }
 
     private static Timestamp earlier(Timestamp time) {
-        // a millisecond earlier, at most
-        return new Timestamp(time.getTime() - 1);
+        // 5 ms earlier: SQL Server reads a literal with milliseconds (bind parameters off) as DATETIME, in steps of
+        // 1/300 s, so a millisecond earlier can round to the time itself. Transactions are 20 ms apart.
+        return new Timestamp(time.getTime() - 5);
     }
 
     /**

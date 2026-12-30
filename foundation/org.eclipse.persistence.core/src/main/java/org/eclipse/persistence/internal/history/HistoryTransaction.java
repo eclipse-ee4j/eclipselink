@@ -45,6 +45,15 @@ public class HistoryTransaction {
     /** Join and collection table rows (history table and the row's values) that this transaction inserted. */
     private Set<MappingRowKey> startedMappingRows;
 
+    /** Rows of history tables whose open version this transaction ended. */
+    private Set<VersionKey> closedVersions;
+
+    /** Rows of join and collection history tables whose open version this transaction ended. */
+    private Set<MappingRowKey> closedMappingRows;
+
+    /** History tables in which this transaction ended open versions of rows it does not name. */
+    private Set<String> closedTables;
+
     public HistoryTransaction() {
     }
 
@@ -130,6 +139,61 @@ public class HistoryTransaction {
      */
     public boolean removeStartedMappingRow(String historyTable, List<Object> values) {
         return (startedMappingRows != null) && startedMappingRows.remove(new MappingRowKey(historyTable, values));
+    }
+
+    /**
+     * Record that this transaction ended, or tried to end, the open version of the row with this primary key
+     * in this history table, for example by deleting the row.
+     */
+    public void addClosedVersion(String historyTable, Object primaryKey) {
+        if (closedVersions == null) {
+            closedVersions = new HashSet<>();
+        }
+        closedVersions.add(new VersionKey(historyTable, primaryKey));
+    }
+
+    /**
+     * Return true if this transaction ended the open version of this row in this history table,
+     * or ended open versions in the whole table.
+     */
+    public boolean isClosedVersion(String historyTable, Object primaryKey) {
+        return isClosedTable(historyTable)
+                || ((closedVersions != null) && closedVersions.contains(new VersionKey(historyTable, primaryKey)));
+    }
+
+    /**
+     * Record that this transaction ended the open version of this row, given by the values that identify it,
+     * in this join or collection history table.
+     */
+    public void addClosedMappingRow(String historyTable, List<Object> values) {
+        if (closedMappingRows == null) {
+            closedMappingRows = new HashSet<>();
+        }
+        closedMappingRows.add(new MappingRowKey(historyTable, values));
+    }
+
+    /**
+     * Return true if this transaction ended the open version of this row in this join or collection
+     * history table, or ended open versions of rows it cannot name in that table.
+     */
+    public boolean isClosedMappingRow(String historyTable, List<Object> values) {
+        return isClosedTable(historyTable)
+                || ((closedMappingRows != null) && closedMappingRows.contains(new MappingRowKey(historyTable, values)));
+    }
+
+    /**
+     * Record that this transaction ended open versions of rows of this history table that it does not
+     * name one by one, for example with a delete of all rows of a source object.
+     */
+    public void addClosedTable(String historyTable) {
+        if (closedTables == null) {
+            closedTables = new HashSet<>();
+        }
+        closedTables.add(historyTable);
+    }
+
+    private boolean isClosedTable(String historyTable) {
+        return (closedTables != null) && closedTables.contains(historyTable);
     }
 
     private record VersionKey(String historyTable, Object primaryKey) {
