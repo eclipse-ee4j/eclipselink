@@ -12,6 +12,7 @@
 package org.eclipse.persistence.internal.weaving;
 
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -66,27 +67,31 @@ public final class WovenClasses {
     }
 
     private static Class<?> findTarget(Class<?> type, String accessor) {
+        boolean isSetter = accessor.startsWith(SETTER_PREFIX);
+        String field = accessor.substring(GETTER_PREFIX.length());
         try {
-            // the method which the JVM selects
-            Class<?> implementation = type;
-            while (implementation != null && !declaresMethod(implementation, accessor)) {
-                implementation = implementation.getSuperclass();
+            // Find the method which the JVM selects. The name is not enough: the accessor of the value holder of an
+            // attribute "owner" has the same name as the accessor of a field "owner_vh".
+            for (Class<?> implementation = type; implementation != null; implementation = implementation.getSuperclass()) {
+                // the field which an accessor in this class uses
+                Class<?> target = implementation;
+                while (target != null && !declaresField(target, field)) {
+                    target = target.getSuperclass();
+                }
+                if (target == null) {
+                    break;
+                }
+                Class<?> fieldType = target.getDeclaredField(field).getType();
+                if (declaresAccessor(implementation, accessor, isSetter, fieldType)) {
+                    // The call is only linked if the class with the field has the method, too.
+                    return hasSupportMethods(implementation, isSetter)
+                            && declaresAccessor(target, accessor, isSetter, fieldType) ? target : void.class;
+                }
             }
-            if (implementation == null || !hasSupportMethods(implementation, accessor.startsWith(SETTER_PREFIX))) {
-                return void.class;
-            }
-            // the field which this method uses
-            String field = accessor.substring(GETTER_PREFIX.length());
-            Class<?> target = implementation;
-            while (target != null && !declaresField(target, field)) {
-                target = target.getSuperclass();
-            }
-            // The call is only linked if the class with the field has the method, too.
-            return target != null && declaresMethod(target, accessor) ? target : void.class;
-        } catch (LinkageError e) {
+        } catch (NoSuchFieldException | LinkageError e) {
             // a type used by the class is missing
-            return void.class;
         }
+        return void.class;
     }
 
     /**
@@ -116,9 +121,11 @@ public final class WovenClasses {
         }
     }
 
-    private static boolean declaresMethod(Class<?> type, String name) {
+    private static boolean declaresAccessor(Class<?> type, String name, boolean isSetter, Class<?> fieldType) {
         for (Method method : type.getDeclaredMethods()) {
-            if (method.getName().equals(name)) {
+            if (method.getName().equals(name)
+                    && method.getReturnType() == (isSetter ? void.class : fieldType)
+                    && Arrays.equals(method.getParameterTypes(), isSetter ? new Class<?>[] {fieldType} : new Class<?>[0])) {
                 return true;
             }
         }

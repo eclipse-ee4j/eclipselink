@@ -42,6 +42,7 @@ import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.weaving.nested.NestedCases;
 import org.eclipse.persistence.internal.jpa.weaving.nested.NestedContainer;
+import org.eclipse.persistence.internal.jpa.weaving.nested.NestedHolderName;
 import org.eclipse.persistence.internal.jpa.weaving.nested.NestedItem;
 import org.eclipse.persistence.internal.jpa.weaving.nested.NestedOwner;
 import org.eclipse.persistence.internal.jpa.weaving.nested.NestedParent;
@@ -125,6 +126,21 @@ class NestedClassWeaverTest {
             parentName.setAccessible(true);
             assertEquals("child", field(child, "name"));
             assertEquals("parent", parentName.get(child));
+        }
+    }
+
+    /** The first unit weaves only the value holder, whose accessors must not be taken for the ones of the field. */
+    @ParameterizedTest(name = "field named like a value holder, static weaving = {0}, tracking = {1}")
+    @CsvSource({"true,false", "false,false", "true,true", "false,true"})
+    void fieldNamedLikeValueHolder(boolean statically, boolean tracking) throws Exception {
+        List<Class<?>> classes = List.of(NestedHolderName.class, NestedOwner.class);
+        writeUnits(unit("first", tracking ? "" : NO_TRACKING, classes), unit("second", "", classes));
+        try (URLClassLoader woven = statically ? weaveStatically(source, "woven") : null) {
+            ClassLoader loader = statically ? woven : new WeavingLoader(weavers());
+            Object entity = newObject(loader, NestedHolderName.class);
+            call(loader, NestedHolderName.Access.class, "setText", entity, "changed");
+            assertEquals("changed", field(entity, "owner_vh"));
+            assertEquals("changed", call(loader, NestedHolderName.Access.class, "getText", entity));
         }
     }
 
