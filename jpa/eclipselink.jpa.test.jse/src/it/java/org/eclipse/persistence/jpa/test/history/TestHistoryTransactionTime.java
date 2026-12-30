@@ -927,13 +927,16 @@ public class TestHistoryTransactionTime {
         for (EntityManagerFactory factory : factories()) {
             createTables();
             inTransaction(factory, em -> em.persist(new HEmployee(10, "Ann", 100)));
+            pause();
             inTransaction(factory, em -> em.find(HEmployee.class, 10L).setSalary(110));
+            pause();
             inTransaction(factory, em -> {
                 HEmployee ann = em.find(HEmployee.class, 10L);
                 ann.setSalary(120);
                 em.flush();
                 ann.setName("Annie");
             });
+            pause();
             inTransaction(factory, em -> em.remove(em.find(HEmployee.class, 10L)));
             ClassDescriptor descriptor = session(factory).getDescriptor(HEmployee.class);
             HistoryPolicy policy = descriptor.getHistoryPolicy();
