@@ -811,6 +811,10 @@ public class MergeManager {
                 // #1, 2, 3, 9, 4, 5, 6
                 // If original does not exist then we must merge the entire object.
                 // This occurs when an object is new, was merged or read into the unit of work and, or referenced objects is not in the shared cache.
+                // Issue #1811: buildOriginal() puts an unregistered clone in the clone mapping, so check before it.
+                // An existing object that was not registered is a detached object referenced by a managed entity,
+                // its state may not match the database.
+                boolean isUnregisteredExistingClone = ((objectChangeSet == null) || !objectChangeSet.isNew()) && !unitOfWork.getCloneMapping().containsKey(clone);
                 original = unitOfWork.buildOriginal(clone);
                 if (objectChangeSet == null) {
                     // #6 - references to uncached objects
@@ -824,7 +828,7 @@ public class MergeManager {
                     }
                     objectBuilder.mergeIntoObject(original, null, true, clone, this, targetSession, false, !descriptor.getCopyPolicy().buildsNewInstance(), true);
 
-                    if (!unitOfWork.isObjectRegistered(clone)){
+                    if (isUnregisteredExistingClone) {
                         // mark the instance in the cache as invalid as we may have just merged a stub if
                         // a detached stub was referenced by a managed entity
                         cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
@@ -845,7 +849,7 @@ public class MergeManager {
                         // #5 read in uow, #9 grid
                         //Bug#465051 : fetchGroupManager needs to be set with fetchGroup so that subsequent access can determine if lazy basics were fetched
                         objectBuilder.mergeIntoObject(original, objectChangeSet, true, clone, this, targetSession, false, !descriptor.getCopyPolicy().buildsNewInstance(), true);
-                        if (!unitOfWork.isObjectRegistered(clone)){
+                        if (isUnregisteredExistingClone) {
                             // mark the instance in the cache as invalid as we may have just merged a stub if
                             // a detached stub was referenced by a managed entity
                             cacheKey.setInvalidationState(CacheKey.CACHE_KEY_INVALID);
