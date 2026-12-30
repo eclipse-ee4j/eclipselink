@@ -1,0 +1,56 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the static metamodel chapter, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[METAMODEL]]
+== Generating the Static Metamodel
+
+This chapter describes how to generate the Jakarta Persistence static
+metamodel classes, such as `Employee_` for an `Employee` entity, with
+the EclipseLink annotation processor.
+
+This chapter includes the following sections:
+
+* xref:{relativedir}/metamodel001.adoc#METAMODEL001[Introduction to the Solution]
+* xref:{relativedir}/metamodel001.adoc#METAMODEL002[Generating the Metamodel with Maven]
+* xref:{relativedir}/metamodel001.adoc#METAMODEL003[Generating the Metamodel with javac]
+* xref:{relativedir}/metamodel001.adoc#METAMODEL004[Processor Options]
+* xref:{relativedir}/metamodel001.adoc#METAMODEL005[Troubleshooting]
+
+*Use Case*
+
+Users want type-safe Criteria queries and attribute names, which need
+static metamodel classes for their entities, embeddables and mapped
+superclasses.
+
+*Solution*
+
+Add the EclipseLink annotation processor to the compiler, so that it
+generates the metamodel classes while the entities are compiled.
+
+*Components*
+
+* EclipseLink 6.0 or later.
+* JDK 21 or later.
+* The `org.eclipse.persistence:org.eclipse.persistence.jpa.modelgen.processor`
+artifact.
+
+//Generating the Static Metamodel
+include::{rootdir}/metamodel001.adoc[]

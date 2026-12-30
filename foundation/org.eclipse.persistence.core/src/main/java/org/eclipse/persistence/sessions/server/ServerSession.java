@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
- * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2023 IBM Corporation and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -650,6 +650,25 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
 
     /**
      * INTERNAL:
+     * Acquire the connections to use for the query execution, and set them in the query.
+     * They must be released with {@link #releaseConnectionAfterCall(DatabaseQuery)}.
+     */
+    public List<Accessor> acquireAccessors(Call call, AbstractRecord translationRow, DatabaseQuery query) {
+        List<Accessor> accessors = getAccessors(call, translationRow, query);
+        query.setAccessors(accessors);
+        if (this.eventManager != null) {
+            for (Accessor accessor : accessors) {
+                //if connection is using external connection pooling then the event will be risen right after it connects.
+                if (!accessor.usesExternalConnectionPooling()) {
+                    this.eventManager.postAcquireConnection(accessor);
+                }
+            }
+        }
+        return accessors;
+    }
+
+    /**
+     * INTERNAL:
      * Execute the call on the correct connection accessor.
      * By default the server session executes calls using is read connection pool.
      * A connection is allocated for the execution of the query, then released back to the pool.
@@ -662,16 +681,7 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
         Object result = null;
         boolean accessorAllocated = false;
         if (query.getAccessors() == null) {
-            List<Accessor> accessors = getAccessors(call, translationRow, query);
-            query.setAccessors(accessors);
-            if (this.eventManager != null) {
-                for (Accessor accessor : accessors) {
-                    //if connection is using external connection pooling then the event will be risen right after it connects.
-                    if (!accessor.usesExternalConnectionPooling()) {
-                        this.eventManager.postAcquireConnection(accessor);
-                    }
-                }
-            }
+            acquireAccessors(call, translationRow, query);
             accessorAllocated = true;
         }
         try {

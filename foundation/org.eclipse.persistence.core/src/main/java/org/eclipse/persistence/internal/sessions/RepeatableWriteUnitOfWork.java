@@ -87,6 +87,12 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     protected boolean discoverUnregisteredNewObjectsWithoutPersist;
 
+    /**
+     * INTERNAL:
+     * When true, JPA new-object discovery does not undelete an explicit delete.
+     */
+    protected boolean keepExplicitDelete;
+
     public RepeatableWriteUnitOfWork() {
     }
 
@@ -96,6 +102,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         this.shouldNewObjectsBeCached = true;
         this.isWithinFlush = false;
         this.discoverUnregisteredNewObjectsWithoutPersist = false;
+        this.keepExplicitDelete = true;
     }
 
     /**
@@ -110,6 +117,24 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     public void setDiscoverUnregisteredNewObjectsWithoutPersist(boolean discoverUnregisteredNewObjectsWithoutPersist) {
         this.discoverUnregisteredNewObjectsWithoutPersist = discoverUnregisteredNewObjectsWithoutPersist;
+    }
+
+    /**
+     * INTERNAL:
+     * When true, JPA new-object discovery does not undelete an explicit delete.
+     */
+    @Override
+    public boolean shouldKeepExplicitDelete() {
+        return keepExplicitDelete;
+    }
+
+    /**
+     * INTERNAL:
+     * EntityManager sets this from commit-without-persist-rules. Default true
+     * on a session-acquired unit of work; false means the spec may undelete.
+     */
+    public void setKeepExplicitDelete(boolean keepExplicitDelete) {
+        this.keepExplicitDelete = keepExplicitDelete;
     }
 
     /**
@@ -303,13 +328,25 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      * INTERNAL:
      * Traverse the object to find references to objects not registered in this unit of work.
      * Any unregistered new objects found will be persisted or an error will be thrown depending on the mapping's cascade persist.
-     * References to deleted objects will also currently cause them to be undeleted.
+     * References to deleted objects currently cause them to be undeleted
+     * when {@link #shouldKeepExplicitDelete()} is false.
      */
     @Override
     public void discoverUnregisteredNewObjects(Map clones, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects) {
         if (this.discoverUnregisteredNewObjectsWithoutPersist){
             super.discoverUnregisteredNewObjects(clones, newObjects, unregisteredExistingObjects, visitedObjects);
         }else{
+            // isObjectDeleted() already covers flushed clones. Mark their backups and
+            // originals in visitedObjects once per walk.
+            if (shouldKeepExplicitDelete() && unregisteredDeletedObjectsCloneToBackupAndOriginal != null) {
+                for (Object value : unregisteredDeletedObjectsCloneToBackupAndOriginal.values()) {
+                    for (Object alias : (Object[]) value) {
+                        if (alias != null) {
+                            visitedObjects.put(alias, alias);
+                        }
+                    }
+                }
+            }
             //Bug#438193 : Replace HashSet with IdentityHashSet below for cascadePersistErrors so that the comparison will be by reference and
             //not by equals() which invokes hashCode()
             Set<Object> cascadePersistErrors = new IdentityHashSet();

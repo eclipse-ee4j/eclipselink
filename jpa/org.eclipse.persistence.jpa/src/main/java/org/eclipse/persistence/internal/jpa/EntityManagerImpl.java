@@ -358,6 +358,7 @@ public class EntityManagerImpl implements JpaEntityManager {
                 em.commitWithoutPersistRules = "true".equalsIgnoreCase(getPropertiesHandlerProperty(name, (String)value));
                 if (em.hasActivePersistenceContext()) {
                     em.extendedPersistenceContext.setDiscoverUnregisteredNewObjectsWithoutPersist(em.commitWithoutPersistRules);
+                    em.extendedPersistenceContext.setKeepExplicitDelete(em.commitWithoutPersistRules);
                 }
             }});
             put(EntityManagerProperties.VALIDATE_EXISTENCE, new PropertyProcessor() {
@@ -2516,6 +2517,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             this.extendedPersistenceContext.setResumeUnitOfWorkOnTransactionCompletion(!this.closeOnCommit);
             this.extendedPersistenceContext.setShouldDiscoverNewObjects(this.persistOnCommit);
             this.extendedPersistenceContext.setDiscoverUnregisteredNewObjectsWithoutPersist(this.commitWithoutPersistRules);
+            this.extendedPersistenceContext.setKeepExplicitDelete(this.commitWithoutPersistRules);
             this.extendedPersistenceContext.setFlushClearCache(this.flushClearCache);
             this.extendedPersistenceContext.setShouldValidateExistence(this.shouldValidateExistence);
             this.extendedPersistenceContext.setCommitOrder(this.commitOrder);

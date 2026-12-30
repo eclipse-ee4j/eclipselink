@@ -3477,6 +3477,15 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
+     * When true, JPA new-object discovery does not undelete an explicit delete.
+     * Default false so a plain UnitOfWork is unchanged.
+     */
+    public boolean shouldKeepExplicitDelete() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
      * Return if the object has been deleted in this unit of work.
      */
     public boolean isObjectDeleted(Object object) {
@@ -4780,6 +4789,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         }
 
         if (cascadePersist && isObjectDeleted(object)) {
+            if (shouldKeepExplicitDelete()) {
+                return;
+            }
             // It is deleted but reference by a cascade persist mapping, spec seems to state it should be undeleted, but seems wrong.
             // TODO: Reconsider this.
             undeleteObject(object);
