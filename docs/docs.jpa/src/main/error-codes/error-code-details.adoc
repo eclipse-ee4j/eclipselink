@@ -66,10 +66,15 @@ With JPA, EclipseLink exceptions usually reach the application as the cause
 of a `jakarta.persistence.PersistenceException`.
 
 This appendix lists the error codes of each exception type, in the order of
-their numbers. Each code shows the message of the exception, where \{0},
-\{1} and so on stand for the values that are filled in when the exception is
-thrown. Where they are known, the cause of the error and the action to take
-follow the message.
+their numbers. The codes and messages come from the exception resource
+bundles, plus a few codes whose message the implementation supplies directly,
+such as 180 and 4002. Each code shows the message of the exception, where
+\{0}, \{1} and so on stand for the values that are filled in when the
+exception is thrown. Where they are known, the cause of the error and the
+action to take follow the message. A few exception types build all of their
+messages in code and have no resource bundle, so they are not listed here; for
+example `org.eclipse.persistence.dynamic.DynamicException` (codes 51000 to
+51008) names the problem in its message.
 
 == DescriptorException
 
@@ -280,7 +285,7 @@ Cause:: EclipseLink cannot find the descriptor callback method on the domain cla
 Action:: Inspect the internal exception, and refer to the Java documentation.
 
 === 56
-Cause:: EclipseLink cannot find the method methodName(Record databaseRow) or methodName(Record databaseRow, Session session). EclipseLink wraps the Java reflection exception that is caused when the method is being created from the method name. This method is set by calling setAttributeMethodName(String aMethodName).
+Cause:: EclipseLink cannot find the method methodName(Record databaseRow) or methodName(Record databaseRow, Session session). EclipseLink wraps the Java reflection exception that is caused when the method is being created from the method name. This method is set by calling `setAttributeTransformation(String methodName)` on the transformation mapping.
 Action:: Inspect the internal exception, and refer to the Java documentation.
 
 === 57
@@ -349,7 +354,7 @@ Action:: Inspect the internal exception, and refer to the Java documentation.
 
 === 73
 Cause:: EclipseLink is unable to find the descriptor for the parent class. The descriptor of a subclass has no parent descriptor.
-Action:: The method setParentClass(Class parentClass) must be called on the subclass descriptor.
+Action:: Set the parent class on the subclass descriptor with `descriptor.getInheritancePolicy().setParentClass(...)`, and make sure the parent class has a descriptor in the session.
 
 === 74
 Cause:: The primary key fields are not set for this descriptor.
@@ -544,11 +549,11 @@ Cause:: The return type of the method used to get the attribute getAttributeName
 Action:: Ensure that the mapping is using indirection, or change the return type from value holder.
 
 === 129
-Cause:: The return type of the method used to set the attribute getAttributeName() of DatabaseMapping is not declared as type ValueHolderInterface, but the mapping is using indirection.
+Cause:: The parameter of the set method of the attribute is not declared as type ValueHolderInterface, but the mapping uses indirection.
 Action:: Ensure that the set method parameter is declared as a valueholder, or change the mapping so it does not use indirection.
 
 === 130
-Cause:: The return type of the method used to set the attribute getAttributeName() of DatabaseMapping is declared as type ValueHolderInterface, but the mapping is not using indirection.
+Cause:: The parameter of the set method of the attribute is declared as type ValueHolderInterface, but the mapping does not use indirection.
 Action:: Ensure that the mapping is changed to use indirection, or that the method parameter is not declared as a value holder.
 
 === 131
@@ -648,8 +653,8 @@ Cause:: The attribute was not specified in the list of interfaces given to use p
 Action:: Verify the attribute.
 
 === 161
-Cause:: The return type for the indirection policy is invalid for the indirection policy.
-Action:: Ensure that the parameter type of the getter method is correct for the indirection policy.
+Cause:: The get method of an attribute that uses proxy indirection returns a type that is not one of the interfaces given to `useProxyIndirection()`.
+Action:: Ensure that the return type of the get method is one of the proxy interfaces, or add it to the interfaces given to `useProxyIndirection()`.
 
 === 162
 Cause:: The parameter for the setter method is incorrect for the indirection type.
@@ -661,7 +666,7 @@ Action:: Ensure that the container policy is correct for the collection type.
 
 === 164
 Cause:: The amendment method that is provided is invalid, not public, or cannot be found.
-Action:: Ensure that the amendment method is public, static, returns void, and has a single argument: Descriptor.
+Action:: Ensure that the amendment method is public, static, returns void, and has a single argument of type `ClassDescriptor`.
 
 === 165
 Cause:: The specified amendment method threw an exception.
@@ -722,6 +727,11 @@ Action:: Map the attribute.
 === 179
 Cause:: The attribute uses bidirectional relationship maintenance, but has ContainerPolicy, which does not support it.
 Action:: The attribute must be mapped with a different collection type.
+
+=== 180
+Message:: Reference descriptor cannot be aggregate.
+Cause:: A relationship mapping, such as a one-to-one or one-to-many mapping, refers to a class whose descriptor is an aggregate (an embeddable). Only an aggregate collection mapping can refer to an aggregate descriptor.
+Action:: Map an embeddable attribute with an aggregate object mapping (`@Embedded`) or an aggregate collection or element collection mapping, or make the target class an entity.
 
 === 181
 Cause:: The AttributeTransformer class cannot be found.
@@ -793,7 +803,7 @@ Action:: The mapping type has to map the descriptor type, e.g. relational mappin
 
 === 198
 Cause:: The object does not implement the ChangeTracker interface.
-Action:: Ensure that the object implements ChangeTrackerInterface in order to use ObjectChangeTrackingPolicy or AttributeChangeTrackingPolicy.
+Action:: Ensure that the object implements `ChangeTracker` in order to use ObjectChangeTrackingPolicy or AttributeChangeTrackingPolicy.
 
 === 199
 Cause:: The domain class does not implement the FetchGroupTracker interface.
@@ -1042,7 +1052,7 @@ Action:: Check the name of the query, and that the query is defined (with JPA, w
 
 === 6027
 Cause:: The unit of work has been released and is now inactive.
-Action:: The unit of work, once released, cannot be reused unless the commitAndResume method is called.
+Action:: A released unit of work can't be used again: acquire a new one. To keep working with the same clones after a commit, call `commitAndResume()` instead of `commit()` while the unit of work is still active.
 
 === 6028
 Cause:: Attempt to read from the cursor streams beyond its limits (beyond the end of the stream).
@@ -1297,12 +1307,12 @@ Cause:: Executing this query could violate the integrity of the global session c
 Action:: To run a query that returns objects as of a past time, either use a historical session (`acquireHistoricalSession`), which caches and reads all objects as of that time, including their relationships, or call `dontMaintainCache()` on the query. An expression may then refer to a past time if none of its fields are in the result (that is, it is used only in the WHERE clause).
 
 === 6102
-Cause:: Invalid database was used: historical queries only work with Oracle 9.2.0.4 or later databases, as it uses the Oracle database Flashback feature.
-Action:: Ensure that historical queries are only used with an Oracle 9.2.0.4 or later database.
+Cause:: A query with an as-of clause was run on a database that is not Oracle, and the project has no generic history support. Without a `HistoryPolicy`, historical queries use Oracle Flashback. The generic history support of `org.eclipse.persistence.history.HistoryPolicy` works with any database. An `AsOfSCNClause` always uses Flashback.
+Action:: Set a `HistoryPolicy` on the descriptors to query, or use an Oracle database with Flashback.
 
 === 6103
-Cause:: Invalid query was executed on a historical session: you may not execute a WriteQuery from inside a read-only HistoricalSession. To restore historical objects, try the following: read the same object as it is now with a UnitOfWork and commit the UnitOfWork.
-Action:: To restore historical objects, read the same object as it is now with a UnitOfWork and commit the UnitOfWork.
+Cause:: A write query was run on a historical session. A historical session, whether it uses Oracle Flashback or a `HistoryPolicy`, is read-only.
+Action:: To restore past values, read the historical object in the historical session, read the current object in a unit of work, copy the past state into the current working copy, and commit the unit of work. Committing the current object unchanged doesn't restore anything.
 
 === 6104
 Cause:: The object does not exist in the cache.
@@ -1715,8 +1725,8 @@ Cause:: Invalid arguments are used in the method.
 Action:: Refer to the public API of the calling method and use valid values for the arguments.
 
 === 7117
-Cause:: Attempt to use more than one cursor in a SQLCall.
-Action:: EclipseLink currently supports only one cursor per call.
+Cause:: A call that returns a cursor output parameter as its result set (`useNamedCursorOutputAsResultSet()` or `useUnnamedCursorOutputAsResultSet()`) has more than one cursor output parameter.
+Action:: Use a single cursor as the result set. For a stored procedure with several cursor output parameters, add each one with `addNamedCursorOutputArgument()` or `addUnnamedCursorOutputArgument()` instead; the cursors are then returned in the output row.
 
 === 7118
 Cause:: The setCustomSQLArgumentType method was invoked on SQLCall, but this method does not use custom SQL.
@@ -1844,15 +1854,15 @@ Action:: Ensure the correctness of the annotation specification.
 
 === 7161
 Cause:: Primary key annotation is not specified for the entity class ClassName.
-Action:: Define either an @Id, @EmbeddedId or an @IdClass annotation.
+Action:: Define an @Id or @EmbeddedId attribute, or an @IdClass annotation with matching @Id attributes.
 
 === 7162
 Cause:: Multiple @EmbeddedId annotations are specified (on attributeName and differentAttributeName) for entity class ClassName.
 Action:: Specify only one @EmbeddedId annotation for this entity.
 
 === 7163
-Cause:: Entity class ClassName has both an @EmbdeddedId (on attribute attributeName) and an @Id (on attribute differentAttributeName).
-Action:: Specify only one ID type on this entity: either @EmbdeddedId or @Id.
+Cause:: Entity class ClassName has both an @EmbeddedId (on attribute attributeName) and an @Id (on attribute differentAttributeName).
+Action:: Specify only one ID type on this entity: either @EmbeddedId or @Id.
 
 === 7164
 Cause:: Attribute attributeName in an entity class ClassName has an invalid type for a @Lob annotation of type BLOB.
@@ -1921,10 +1931,6 @@ Action:: Ensure that the entity class exists and is on the classpath.
 === 7192
 Cause:: Class file transformer TransformerName threw an exception when performing transform() method on class ClassName.
 Action:: Ensure the correctness of the transform() method. Check the internal exception for details on the root cause of this exception
-
-=== 7193
-Cause:: The `persistence.xml` file lists JAR files, which this version of EclipseLink doesn't support.
-Action:: Do not use JAR files.
 
 == BeanValidationException
 
