@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -33,6 +34,7 @@ import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.indirection.IndirectCollectionsFactory;
 import org.eclipse.persistence.indirection.IndirectSet;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.indirection.QueryBasedValueHolder;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
@@ -139,11 +141,28 @@ public class IndirectSetTest {
         temp.addElement("bar");
 
         list.addAll(temp);
-        testList.addAll(temp);
+        assertTrue(testList.addAll(temp));
 
         ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
         assertTrue(testList.containsAll(temp));
         assertAddEvents(2);
+    }
+
+    @Test
+    public void testAddAllNoChange() {
+        assertFalse(testList.addAll(List.of()));
+        assertFalse(testList.addAll(List.of("one", "two")));
+        ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
+        assertNoEvents();
+    }
+
+    @Test
+    public void testAddAllPartialChange() {
+        // the last element is already there, the result must not depend on it
+        assertTrue(testList.addAll(List.of("foo", "one")));
+        list.add("foo");
+        ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
+        assertAddEvents(1);
     }
 
     @Test
@@ -214,6 +233,24 @@ public class IndirectSetTest {
     }
 
     @Test
+    public void testRemoveAllNoChange() {
+        assertFalse(testList.removeAll(List.of()));
+        assertFalse(testList.removeAll(List.of("foo", "bar")));
+        ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
+        assertNoEvents();
+    }
+
+    @Test
+    public void testRemoveAllPartialChange() {
+        // the last element is not there, the result must not depend on it
+        List<String> temp = List.of("one", "foo");
+        assertTrue(list.removeAll(temp));
+        assertTrue(testList.removeAll(temp));
+        ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
+        assertRemoveEvents(1);
+    }
+
+    @Test
     public void testRetainAll() {
         int originalSize = testList.size();
         Vector<String> temp = new Vector<>();
@@ -228,6 +265,24 @@ public class IndirectSetTest {
 
         assertEquals(temp.size(), testList.size());
         assertRemoveEvents(originalSize - temp.size());
+    }
+
+    @Test
+    public void testRetainAllNoChange() {
+        assertFalse(testList.retainAll(new ArrayList<>(list)));
+        ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
+        assertNoEvents();
+    }
+
+    @Test
+    public void testRetainAllOnEmpty() {
+        testList.clear();
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+        assertFalse(testList.retainAll(List.of("one")));
+        assertTrue(testList.isEmpty());
+        assertNoEvents();
     }
 
     @Test
@@ -312,6 +367,38 @@ public class IndirectSetTest {
         ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
         ZTestCase.assertUnorderedElementsEqual(v1, v2);
         assertNoEvents();
+    }
+
+    /**
+     * The bulk methods must not read the collection from the database only to calculate the result.
+     */
+    @Test
+    public void testBulkMethodsWithoutInstantiation() {
+        List<CollectionChangeEvent> events = new ArrayList<>();
+        testList._persistence_setPropertyChangeListener(new AttributeChangeListener(null, null, null) {
+            @Override
+            public void propertyChange(PropertyChangeEvent evt) {
+                events.add((CollectionChangeEvent) evt);
+            }
+        });
+        testList.setUseLazyInstantiation(true);
+
+        assertFalse(testList.addAll(List.of()));
+        assertFalse(testList.removeAll(List.of()));
+        assertEquals(0, events.size());
+
+        assertTrue(testList.addAll(List.of("foo")));
+        assertEquals(1, events.size());
+        // not known without reading the collection, so the removal is recorded and reported as a change
+        assertTrue(testList.removeAll(List.of("bar")));
+        assertEquals(2, events.size());
+        // already recorded
+        assertFalse(testList.removeAll(List.of("bar")));
+        assertEquals(2, events.size());
+        assertFalse(testList.isInstantiated());
+
+        list.add("foo");
+        ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
     }
 
     private void assertNoEvents() {
