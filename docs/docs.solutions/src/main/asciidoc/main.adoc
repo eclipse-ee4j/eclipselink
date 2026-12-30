@@ -88,9 +88,6 @@ include::{rootdir}/metadatasource.adoc[]
 //Tenant Isolation Using EclipseLink
 include::{rootdir}/multitenancy.adoc[]
 
-//Tracking Changes and Querying History
-include::{rootdir}/history.adoc[]
-
 //Mapping JPA to XML
 include::{rootdir}/jpatoxml.adoc[]
 
@@ -114,5 +111,8 @@ include::{rootdir}/nonrelational_db.adoc[]
 
 //Using EclipseLink with the Oracle Database
 include::{rootdir}/oracledb.adoc[]
+
+//Tracking Changes and Querying History
+include::{rootdir}/history.adoc[]
 
 include::copyright.adoc[]
