@@ -30,15 +30,14 @@ package org.eclipse.persistence.internal.jpa.modelgen;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.lang.annotation.Repeatable;
 import java.lang.constant.ClassDesc;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,30 +46,39 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import javax.annotation.processing.AbstractProcessor;
+import javax.annotation.processing.FilerException;
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.annotation.processing.RoundEnvironment;
 import javax.lang.model.SourceVersion;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.Modifier;
+import javax.lang.model.element.ModuleElement;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.ArrayType;
+import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.PrimitiveType;
 import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
+import javax.lang.model.util.Elements;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Entity;
 import jakarta.persistence.MappedSuperclass;
+import jakarta.persistence.metamodel.StaticMetamodel;
 import javax.tools.Diagnostic;
 import javax.tools.JavaFileObject;
 
 import org.eclipse.persistence.Version;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataConstants;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataProject;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.MappedKeyMapAccessor;
@@ -109,21 +117,17 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     private boolean generateComments;
     private boolean generateTimestamp;
     private boolean generateGenerated;
+    private boolean isActive;
+    private boolean isPersistenceUsed;
 
+    // These are names, because the Persistence API may be missing.
+    private static final String DISCOVERABLE = "jakarta.persistence.spi.Discoverable";
+    private static final String STATIC_METAMODEL = "jakarta.persistence.metamodel.StaticMetamodel";
     private static final String TYPE_TEMPLATE = "    public static volatile %s<%s> class_;%n";
     private static final String ATTRIBUTE_NAME_TEMPLATE = "    public static final String %s = \"%s\";%n";
     private static final String FIELD_TEMPLATE = "    public static volatile %s %s;%n";
     // The package and the imports at the beginning of a source file. Group 1 is there for an import only.
     private static final Pattern IMPORT = Pattern.compile("\\G(?:[\\s;]++|//.*|/\\*(?s:.*?)\\*/)*+(?:package|(import)(?:\\s+static)?)\\s+([^;]+);");
-
-    private static final Set<String> SUPPORTED_ANNOTATIONS = Collections.unmodifiableSet(new HashSet<>() {{
-        if (SourceVersion.latest().compareTo(SourceVersion.RELEASE_8) > 0) {
-            add("java.persistence/jakarta.persistence.*");
-            add("jakarta.persistence/jakarta.persistence.*");
-        }
-        add("jakarta.persistence.*");
-        add("org.eclipse.persistence.annotations.*");
-    }});
 
     //shortcut to enable FINER logging
     private static final Set<String> SUPPORTED_OPTIONS = Set.of(CanonicalModelProperties.CANONICAL_MODEL_PREFIX, CanonicalModelProperties.CANONICAL_MODEL_SUFFIX, CanonicalModelProperties.CANONICAL_MODEL_SUB_PACKAGE, CanonicalModelProperties.CANONICAL_MODEL_LOAD_XML, CanonicalModelProperties.CANONICAL_MODEL_USE_STATIC_FACTORY, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_GENERATED, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_TIMESTAMP, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_COMMENTS, CanonicalModelProperties.CANONICAL_MODEL_PROCESSOR_LOG_LEVEL, CanonicalModelProperties.CANONICAL_MODEL_GLOBAL_LOG_LEVEL, PersistenceUnitProperties.ECLIPSELINK_PERSISTENCE_XML, "verbose");
@@ -136,7 +140,8 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     @Override
     public Set<String> getSupportedAnnotationTypes() {
-        return SUPPORTED_ANNOTATIONS;
+        // Any annotation can be discoverable. The ones which are not relevant are ignored.
+        return Set.of("*");
     }
 
     @Override
@@ -188,6 +193,15 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     @Override
     public boolean process(Set<? extends TypeElement> annotations, RoundEnvironment roundEnv) {
+        // Once there was something to do, the classes of the following rounds are needed too.
+        isPersistenceUsed |= annotations.stream().anyMatch(CanonicalModelProcessor::isPersistence);
+        isActive |= isPersistenceUsed || annotations.stream().anyMatch(CanonicalModelProcessor::isDiscoverable)
+                // The metamodel class of a Jakarta Data repository needs the Persistence API, the repository itself does not.
+                && roundEnv.getRootElements().stream().anyMatch(element -> isVisible(STATIC_METAMODEL, element));
+        if (!isActive) {
+            // No class which needs the Persistence API may be loaded before, a project without it can have the processor on its path.
+            return false;
+        }
         if (! roundEnv.processingOver() && ! roundEnv.errorRaised()) {
             MetadataMirrorFactory factory = null;
             try {
@@ -237,7 +251,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 // created and override existing ones (causing them to be un-
                 // pre-processed. We can never tell what changes in XML so we
                 // have to do this.
-                final PersistenceUnitReader puReader = new PersistenceUnitReader(logger, processingEnv);
+                final PersistenceUnitReader puReader = new PersistenceUnitReader(logger, processingEnv, isPersistenceUsed);
                 puReader.initPersistenceUnits(factory);
 
                 // Step 3 - iterate over all the persistence units and pre-process
@@ -282,6 +296,48 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return false; // Don't claim any annotations
     }
 
+    private static boolean isPersistence(TypeElement annotation) {
+        String name = annotation.getQualifiedName().toString();
+        return name.startsWith(MetadataConstants.JPA_PERSISTENCE_PACKAGE_PREFIX + ".") || name.startsWith("org.eclipse.persistence.annotations.");
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if the annotation makes a class of the persistence unit discoverable.
+     */
+    static boolean isDiscoverable(TypeElement annotation) {
+        // Repeated annotations are in their container, which is not always discoverable itself.
+        return annotation.getQualifiedName().contentEquals(MetadataConstants.DATA_REPOSITORY) || hasDiscoverable(annotation)
+                || ElementFilter.methodsIn(annotation.getEnclosedElements()).stream().filter(method -> method.getSimpleName().contentEquals("value"))
+                        .anyMatch(method -> method.getReturnType() instanceof ArrayType array && array.getComponentType() instanceof DeclaredType type
+                                && hasDiscoverable(type.asElement()) && isContainer(annotation, type.asElement()));
+    }
+
+    private static boolean hasDiscoverable(Element annotation) {
+        return getAnnotationTypes(annotation).anyMatch(type -> type.getQualifiedName().contentEquals(DISCOVERABLE));
+    }
+
+    private static boolean isContainer(TypeElement annotation, Element repeated) {
+        // The class of the container is available as an element only.
+        return repeated.getAnnotationMirrors().stream().filter(mirror -> ((TypeElement) mirror.getAnnotationType().asElement()).getQualifiedName().contentEquals(Repeatable.class.getName()))
+                .flatMap(mirror -> mirror.getElementValues().values().stream())
+                .anyMatch(value -> value.getValue() instanceof DeclaredType container && container.asElement().equals(annotation));
+    }
+
+    static Stream<TypeElement> getAnnotationTypes(Element element) {
+        return element.getAnnotationMirrors().stream().map(annotation -> (TypeElement) annotation.getAnnotationType().asElement());
+    }
+
+    /**
+     * Return true if the class with the given name can be used in the module of the element.
+     */
+    private boolean isVisible(String className, Element element) {
+        Elements elements = processingEnv.getElementUtils();
+        ModuleElement module = elements.getModuleOf(element);
+        // There are no modules in Java 8.
+        return (module == null ? elements.getTypeElement(className) : elements.getTypeElement(module, className)) != null;
+    }
+
     /**
      * INTERNAL:
      * Generate the metamodel class of a top level class. It contains the ones of the nested classes in the same
@@ -292,7 +348,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
      */
     protected void generateCanonicalModelClass(TypeElement element, Map<TypeElement, PersistenceUnit> units,
             Map<TypeElement, PersistenceUnit> allUnits) throws IOException {
-        // The outer class may not be managed.
+        // The outer class may not have a metamodel class itself.
         PersistenceUnit persistenceUnit = getNestedUnit(element, units);
         String qualifiedCanonicalName = getQualifiedCanonicalName(element, persistenceUnit);
         String canonicalpackage = getPackage(qualifiedCanonicalName);
@@ -302,16 +358,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         // All the classes of the file share the imports. The simple names of these classes are always used.
         Map<String, String> imports = new HashMap<>(Map.of("Object", "java.lang.Object", "String", "java.lang.String",
                 "SuppressWarnings", "java.lang.SuppressWarnings"));
-        if (generateGenerated) {
-            if (isNewJava) {
-                imports.put("Generated", "javax.annotation.processing.Generated");
-            } else {
-                imports.put("Generated", "jakarta.annotation.Generated");
-            }
-        }
-
+        String generated = isNewJava ? "javax.annotation.processing.Generated" : "jakarta.annotation.Generated";
+        // A module does not have to read the one of the annotation.
+        boolean isGenerated = generateGenerated && isVisible(generated, element);
         StringBuilder body = new StringBuilder();
-        if (generateGenerated) {
+        if (isGenerated) {
+            imports.put("Generated", generated);
             // Write out the generation annotations.
             String elVersion = "EclipseLink-" + Version.getVersion() + ".v" + Version.getBuildDate() + "-r" + Version.getBuildRevision();
             body.append("@Generated(value=\"");
@@ -336,7 +388,10 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         }
         writeClass(body, element, units, allUnits, imports, canonicalpackage);
 
-        JavaFileObject file = processingEnv.getFiler().createSourceFile(qualifiedCanonicalName, element);
+        JavaFileObject file = createSourceFile(qualifiedCanonicalName, element, units);
+        if (file == null) {
+            return;
+        }
         try (Writer writer = file.openWriter()) {
 
             // Print the package if we have one.
@@ -365,8 +420,29 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     /**
+     * Create the file of the metamodel class. Return null if there is another class with its name and no class in the
+     * file is managed.
+     */
+    private JavaFileObject createSourceFile(String qualifiedCanonicalName, TypeElement element, Map<TypeElement, PersistenceUnit> units)
+            throws IOException {
+        try {
+            return processingEnv.getFiler().createSourceFile(qualifiedCanonicalName, element);
+        } catch (FilerException e) {
+            if (units.entrySet().stream().anyMatch(unit -> unit.getValue().containsClass(unit.getKey()))) {
+                throw e;
+            }
+            // The application or another processor can have its own metamodel class for a repository, for example.
+            TypeElement existing = processingEnv.getElementUtils().getTypeElement(qualifiedCanonicalName);
+            // The one which another processor generates in this round is not known yet.
+            log(existing == null || existing.getAnnotation(StaticMetamodel.class) != null ? SessionLog.FINE : SessionLog.WARNING,
+                    "The class [{0}] has no generated metamodel class, because there is another class [{1}].", element, qualifiedCanonicalName);
+            return null;
+        }
+    }
+
+    /**
      * Write the metamodel class of the given class and of the classes nested in it. The metamodel class is only
-     * a container for the nested ones if the given class is not managed, or if its metamodel class is in another file.
+     * a container for the nested ones if the given class has none itself, or if its metamodel class is in another file.
      */
     private void writeClass(StringBuilder body, TypeElement element, Map<TypeElement, PersistenceUnit> units,
             Map<TypeElement, PersistenceUnit> allUnits, Map<String, String> imports, String canonicalpackage) {
@@ -378,29 +454,38 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         List<String> attributes = new ArrayList<>();
 
         if (persistenceUnit != null) {
-            ClassAccessor accessor = persistenceUnit.getClassAccessor(element);
+            MetadataAccessor accessor = persistenceUnit.getAccessor(element);
             modifier = accessor.getAccessibleObject().getModifiers();
             canonicalName = getName(getQualifiedCanonicalName(element, persistenceUnit));
 
             // The model class must be imported if it is nested or the canonical class is generated elsewhere.
             String className = importType(accessor.getAccessibleObjectName(), imports);
-            parent = getParent(accessor, isNested, allUnits, imports, canonicalpackage, persistenceUnit);
 
             // process accessor to find all necessary imports
             MetadataProject project = accessor.getProject();
             Map<String, String> constants = new HashMap<>();
             Map<String, String> fields = new HashMap<>();
-            for (Collection<String> processedAttributes : List.of(
-                    processAccessorType(accessor, className, imports),
-                    processNamedQueries(project, accessor, constants, fields, element, imports, canonicalpackage),
-                    processNamedGraphs(project, accessor, className, constants, fields, element, imports),
-                    processNamedSqlResultSets(project, accessor, constants, fields, element, imports, canonicalpackage),
-                    processMappings(accessor, className, constants, fields, element, imports, canonicalpackage))) {
+            List<Collection<String>> members = new ArrayList<>();
+            // Only a managed class has a type, entity graphs and attributes.
+            ClassAccessor managed = accessor instanceof ClassAccessor classAccessor ? classAccessor : null;
+            if (managed != null) {
+                parent = getParent(managed, isNested, allUnits, imports, canonicalpackage, persistenceUnit);
+                members.add(processAccessorType(managed, className, imports));
+            }
+            members.add(processNamedQueries(project, accessor, constants, fields, element, imports, canonicalpackage));
+            if (managed != null) {
+                members.add(processNamedGraphs(project, managed, className, constants, fields, element, imports));
+            }
+            members.add(processNamedSqlResultSets(project, accessor, constants, fields, element, imports, canonicalpackage));
+            if (managed != null) {
+                members.add(processMappings(managed, className, constants, fields, element, imports, canonicalpackage));
+            }
+            for (Collection<String> processedAttributes : members) {
                 if (attributes.addAll(processedAttributes)) {
                     attributes.add(System.lineSeparator());
                 }
             }
-            body.append("@").append(importType("jakarta.persistence.metamodel.StaticMetamodel", imports))
+            body.append("@").append(importType(STATIC_METAMODEL, imports))
                     .append("(").append(className).append(".class)").append(System.lineSeparator());
         } else {
             modifier = 0;
@@ -439,7 +524,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     }
 
     /**
-     * Return the persistence unit of the class, or of the first managed class nested in it, or null.
+     * Return the persistence unit of the class, or of the first class nested in it which has one, or null.
      */
     private static PersistenceUnit getNestedUnit(TypeElement element, Map<TypeElement, PersistenceUnit> units) {
         PersistenceUnit persistenceUnit = units.get(element);
@@ -507,20 +592,22 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             TypeElement roundElement = (TypeElement) entry.getKey();
             MetadataClass roundClass = entry.getValue();
 
-            for (PersistenceUnit persistenceUnit : factory.getPersistenceUnits()) {
-                if (persistenceUnit.containsClass(roundClass)) {
-                    String file = getQualifiedCanonicalName(getTopLevelClass(roundElement), persistenceUnit);
-                    String canonicalpackage = getPackage(file);
-                    if (isAccessible(roundElement, canonicalpackage)) {
-                        allUnits.put(roundElement, persistenceUnit);
-                        files.computeIfAbsent(file, name -> new HashMap<>()).put(roundElement, persistenceUnit);
-                    } else if (isAccessible(roundElement, getPackageName(roundElement))) {
-                        processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, ("The class [%s] has no metamodel class,"
-                                + " because it is not accessible from the package [%s] of the metamodel classes.").formatted(roundElement, canonicalpackage), roundElement);
-                    } else {
-                        log(SessionLog.FINE, "No metamodel class for the private class: {0}", roundClass.getName());
-                    }
-                    break;
+            // The class may be managed in another persistence unit than the first one which contains it.
+            // A type which is not managed may be in a module which cannot read the Persistence API.
+            PersistenceUnit persistenceUnit = Stream.<Predicate<PersistenceUnit>>of(unit -> unit.containsClass(roundClass),
+                    unit -> unit.containsEligibleClass(roundElement) && isVisible(STATIC_METAMODEL, roundElement))
+                    .flatMap(condition -> factory.getPersistenceUnits().stream().filter(condition)).findFirst().orElse(null);
+            if (persistenceUnit != null) {
+                String file = getQualifiedCanonicalName(getTopLevelClass(roundElement), persistenceUnit);
+                String canonicalpackage = getPackage(file);
+                if (isAccessible(roundElement, canonicalpackage)) {
+                    allUnits.put(roundElement, persistenceUnit);
+                    files.computeIfAbsent(file, name -> new HashMap<>()).put(roundElement, persistenceUnit);
+                } else if (isAccessible(roundElement, getPackageName(roundElement))) {
+                    processingEnv.getMessager().printMessage(Diagnostic.Kind.WARNING, ("The class [%s] has no metamodel class,"
+                            + " because it is not accessible from the package [%s] of the metamodel classes.").formatted(roundElement, canonicalpackage), roundElement);
+                } else {
+                    log(SessionLog.FINE, "No metamodel class for the private class: {0}", roundClass.getName());
                 }
             }
         }
@@ -951,7 +1038,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return attributes;
     }
 
-    private Collection<String> processNamedQueries(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,
+    private Collection<String> processNamedQueries(MetadataProject project, MetadataAccessor accessor, Map<String, String> constants,
             Map<String, String> fields, Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
         for (NamedQueryMetadata query : sort(project.getNamedQueries(accessor), NamedQueryMetadata::getName)) {
@@ -970,7 +1057,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return attributes;
     }
 
-    private Collection<String> processNamedSqlResultSets(MetadataProject project, ClassAccessor accessor, Map<String, String> constants,
+    private Collection<String> processNamedSqlResultSets(MetadataProject project, MetadataAccessor accessor, Map<String, String> constants,
             Map<String, String> fields, Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
         for (SQLResultSetMappingMetadata mapping : sort(project.getNamedSQLResultSetMappings(accessor), SQLResultSetMappingMetadata::getName)) {

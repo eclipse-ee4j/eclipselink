@@ -59,13 +59,24 @@ public class PersistenceUnitReader {
     protected final MetadataLogger logger;
     /** Annotation model processing environment. */
     protected final ProcessingEnvironment processingEnv;
+    /** Whether to warn if there is no persistence.xml. */
+    private final boolean isPersistenceXMLExpected;
 
     /**
      * INTERNAL:
      */
     public PersistenceUnitReader(final MetadataLogger logger, final ProcessingEnvironment processingEnv) {
+        this(logger, processingEnv, true);
+    }
+
+    /**
+     * INTERNAL:
+     * A repository or another discoverable class does not need a persistence.xml.
+     */
+    public PersistenceUnitReader(final MetadataLogger logger, final ProcessingEnvironment processingEnv, final boolean isPersistenceXMLExpected) {
         this.logger = logger;
         this.processingEnv = processingEnv;
+        this.isPersistenceXMLExpected = isPersistenceXMLExpected;
     }
 
     /**
@@ -107,7 +118,7 @@ public class PersistenceUnitReader {
             } catch (IOException e) {
                 if (loadingPersistenceXML) {
                     // If loading the persistence.xml, log a BIG warning message.
-                    logger.getSession().getSessionLog().log(SessionLog.WARNING, SessionLog.PROCESSOR,
+                    logger.getSession().getSessionLog().log(isPersistenceXMLExpected ? SessionLog.WARNING : SessionLog.FINE, SessionLog.PROCESSOR,
                             "The persistence xml file [{0}] was not found. NO GENERATION will occur!!"
                             + " Please ensure a persistence xml file is available either from the CLASS_OUTPUT directory"
                             + " [META-INF/persistence.xml] or using the eclipselink.persistencexml property"
@@ -163,6 +174,10 @@ public class PersistenceUnitReader {
 
             try {
                 in = getInputStream(filename, true);
+                if (in == null && !isPersistenceXMLExpected) {
+                    // The static factory still has the units of the last compilation, which may be of another project.
+                    factory.getPersistenceUnits().clear();
+                }
 
                 // If the persistence.xml was not found, then there is nothing to do.
                 if (in != null) {
