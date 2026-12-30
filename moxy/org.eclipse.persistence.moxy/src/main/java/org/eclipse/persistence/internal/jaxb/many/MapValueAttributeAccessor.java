@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,9 +15,13 @@
 //     Denise Smith - Initial implementation June 12, 2009
 package org.eclipse.persistence.internal.jaxb.many;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 
 import org.eclipse.persistence.core.mappings.CoreAttributeAccessor;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -107,6 +112,15 @@ public class MapValueAttributeAccessor extends AttributeAccessor {
             mapClass =PrivilegedAccessHelper.getClassForName(mapClassName, true, classLoader);
         }catch (ClassNotFoundException e){
             throw XMLMarshalException.unmarshalException(e);
+        }
+        if (mapClass.isInterface()) {
+            // other interfaces, for example NavigableMap or SequencedMap
+            for (Class<?> implementation : List.of(LinkedHashMap.class, TreeMap.class, ConcurrentSkipListMap.class)) {
+                if (mapClass.isAssignableFrom(implementation)) {
+                    mapClass = implementation;
+                    break;
+                }
+            }
         }
     }
 

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -32,6 +33,7 @@ import javax.xml.namespace.QName;
 import org.eclipse.persistence.internal.oxm.XMLConversionManager;
 import org.eclipse.persistence.jaxb.compiler.facets.Facet;
 import org.eclipse.persistence.internal.jaxb.GenericsClassHelper;
+import org.eclipse.persistence.internal.jaxb.ManyValueConverter;
 import org.eclipse.persistence.internal.oxm.XPathFragment;
 import org.eclipse.persistence.internal.oxm.mappings.Field;
 import org.eclipse.persistence.jaxb.javamodel.*;
@@ -133,6 +135,9 @@ public class Property implements Cloneable {
     private JavaClass keyType;
     private JavaClass valueType;
     private JavaClass valueGenericType;
+    private Property adaptedKey;
+    private Property adaptedValue;
+    private ManyValueConverter manyValueConverter;
     public static final String DEFAULT_KEY_NAME =  "key";
     public static final String DEFAULT_VALUE_NAME =  "value";
     private boolean isMap = false;
@@ -152,6 +157,7 @@ public class Property implements Cloneable {
     private XmlJoinNodes xmlJoinNodes;
     private List<XmlJoinNodes> xmlJoinNodesList;
     private boolean isSuperClassProperty;
+    private boolean hasMethodLevelAdapter = false;
 
     private boolean isTransientType;
     private static final String MARSHAL_METHOD_NAME = "marshal";
@@ -999,6 +1005,42 @@ public class Property implements Cloneable {
         this.valueType = valueType;
     }
 
+    /**
+     * Return the property which describes the keys of this map, or null if the
+     * type of the keys has no class or package level adapter.
+     */
+    Property getAdaptedKey() {
+        return adaptedKey;
+    }
+
+    void setAdaptedKey(Property adaptedKey) {
+        this.adaptedKey = adaptedKey;
+    }
+
+    /**
+     * Return the property which describes the values of this map, or null if the
+     * type of the values, or of their items, has no class or package level adapter.
+     */
+    Property getAdaptedValue() {
+        return adaptedValue;
+    }
+
+    void setAdaptedValue(Property adaptedValue) {
+        this.adaptedValue = adaptedValue;
+    }
+
+    /**
+     * Return the converter for the result of the adapter, if the adapter converts a
+     * key or value of a map to an array, collection or map.
+     */
+    ManyValueConverter getManyValueConverter() {
+        return manyValueConverter;
+    }
+
+    void setManyValueConverter(ManyValueConverter manyValueConverter) {
+        this.manyValueConverter = manyValueConverter;
+    }
+
     public JavaClass getValueGenericType() {
         return valueGenericType;
     }
@@ -1457,6 +1499,18 @@ public class Property implements Cloneable {
      */
     void postInitialize() {
         this.element = null;
+    }
+
+    /**
+     * Return true if the getter or setter of this property has its own
+     * XmlJavaTypeAdapter annotation.
+     */
+    boolean hasMethodLevelAdapter() {
+        return this.hasMethodLevelAdapter;
+    }
+
+    void setHasMethodLevelAdapter(boolean b) {
+        this.hasMethodLevelAdapter = b;
     }
 
     public boolean isSuperClassProperty() {

@@ -1,0 +1,13 @@
+{"payment":{
+  "booked":1,
+  "created":2,
+  "changes":[3,4],
+  "currency":"EUR",
+  "due-date":5,
+  "settled":6,
+  "event-time":[7,8],
+  "event-name":["name"],
+  "updates":{"entry":[{"key":"USD","value":9}]},
+  "reminders":{"entry":[{"key":"late","value":[10,11]}]}
+}
+}

@@ -1,0 +1,13 @@
+{
+    "group": {
+        "code": "A",
+        "teachers": {
+            "teacher": [
+                {"name": "Alice"},
+                {"name": "Bob"}
+            ]
+        },
+        "town": "Prague",
+        "room": "R1"
+    }
+}

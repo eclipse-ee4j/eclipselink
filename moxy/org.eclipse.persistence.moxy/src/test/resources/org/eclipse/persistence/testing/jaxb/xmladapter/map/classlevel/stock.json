@@ -1,0 +1,7 @@
+{"stock":{
+  "prices":{"entry":[{"key":"sku-1","value":{"currency":"EUR","amount":10}}]},
+  "cheapest":{"entry":[{"key":{"currency":"USD","amount":20},"value":"sku-2"}]},
+  "groups":{"entry":[{"key":"new","value":["sku-3","sku-4"]}]},
+  "history":{"entry":[{"key":"old","value":[{"currency":"CZK","amount":30},{"currency":"CZK","amount":40}]}]}
+}
+}

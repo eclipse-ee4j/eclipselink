@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -350,7 +351,7 @@ public class XMLChoiceCollectionMappingMarshalNodeValue extends MappingNodeValue
                 if (null != fieldNodes) {
 
                     //match also field
-                    if (null != associatedField && fieldNodes.size() > 1) {
+                    if (null != associatedField) {
                         for (FieldNodeValue fieldNode : fieldNodes) {
                             if (fieldNode.getField().equals(associatedField)) {
                                 nodeValue = fieldNode.getNodeValue();
@@ -358,7 +359,7 @@ public class XMLChoiceCollectionMappingMarshalNodeValue extends MappingNodeValue
                         }
                     }
 
-                    if (null == nodeValue && !fieldNodes.isEmpty()) {
+                    if (null == nodeValue && !fieldNodes.isEmpty() && !fieldToNodeValues.containsKey(associatedField)) {
                         nodeValue = fieldNodes.get(0).getNodeValue();
                     }
                 }

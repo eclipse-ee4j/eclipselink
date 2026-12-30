@@ -1,0 +1,9 @@
+{"tour":{
+  "tags":{"entry":[{"key":{"item":["sea","sun"]},"value":"summer"}]},
+  "sizes":{"entry":[{"key":"map","value":{"item":[20,30]}}]},
+  "routes":{"entry":[{"key":"short","value":{"item":["Brno","Praha"]}}]},
+  "titles":{"entry":[{"key":"main","value":{"entry":[{"key":"en","value":"Castles"}]}}]},
+  "alternatives":{"entry":[{"key":"rain","value":[{"item":["Tabor"]},{"item":["Plzen","Cheb"]}]}]},
+  "photos":{"entry":[{"key":"large","value":[{"item":[1,2]},{"item":[3,4]}]}]}
+}
+}

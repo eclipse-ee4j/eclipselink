@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,6 +21,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
@@ -531,6 +533,73 @@ public class CompilerHelper {
         }
 
         return superClass;
+    }
+
+    /**
+     * Return true if the property overrides a property of a mapped superclass
+     * with an adapter of its own.
+     */
+    static boolean overridesInheritedProperty(Property property, JavaClass cls, Map<String, TypeInfo> typeInfo, Helper helper) {
+        if (!property.hasMethodLevelAdapter() || property.isTransient() || property.isSuperClassProperty()) {
+            return false;
+        }
+        JavaClass superClass = getNextMappedSuperClass(cls, typeInfo, helper);
+        while (superClass != null) {
+            for (Property inherited : typeInfo.get(superClass.getQualifiedName()).getPropertyList()) {
+                if (isOverriddenBy(inherited, property)) {
+                    return true;
+                }
+            }
+            superClass = getNextMappedSuperClass(superClass, typeInfo, helper);
+        }
+        return false;
+    }
+
+    private static boolean isOverriddenBy(Property inherited, Property property) {
+        return !inherited.isTransient() && inherited.isMethodProperty() && inherited.getGetMethodName() != null
+                && inherited.getGetMethodName().equals(property.getGetMethodName());
+    }
+
+    /**
+     * Return true if the class overrides at least one property of a mapped
+     * superclass with an adapter of its own.
+     */
+    static boolean overridesInheritedProperties(JavaClass cls, Map<String, TypeInfo> typeInfo, Helper helper) {
+        TypeInfo info = typeInfo.get(cls.getQualifiedName());
+        if (info != null) {
+            for (Property property : info.getPropertyList()) {
+                if (overridesInheritedProperty(property, cls, typeInfo, helper)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return the non-transient properties of the class and its mapped
+     * superclasses, the inherited ones first. An overriding property takes the
+     * place of the property it overrides.
+     */
+    static List<Property> getPropertiesWithInherited(JavaClass cls, Map<String, TypeInfo> typeInfo, Helper helper) {
+        JavaClass superClass = getNextMappedSuperClass(cls, typeInfo, helper);
+        List<Property> properties = superClass == null ? new ArrayList<>() : getPropertiesWithInherited(superClass, typeInfo, helper);
+        for (Property property : typeInfo.get(cls.getQualifiedName()).getNonTransientPropertiesInPropOrder()) {
+            int index = -1;
+            if (overridesInheritedProperty(property, cls, typeInfo, helper)) {
+                for (int i = 0; i < properties.size() && index == -1; i++) {
+                    if (isOverriddenBy(properties.get(i), property)) {
+                        index = i;
+                    }
+                }
+            }
+            if (index == -1) {
+                properties.add(property);
+            } else {
+                properties.set(index, property);
+            }
+        }
+        return properties;
     }
 
     public static void addClassToClassLoader(JavaClass cls, ClassLoader loader) {

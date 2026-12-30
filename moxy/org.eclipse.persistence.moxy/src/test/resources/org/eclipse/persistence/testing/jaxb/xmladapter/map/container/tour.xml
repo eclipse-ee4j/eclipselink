@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+
+-->
+
+<tour>
+    <tags>
+        <entry>
+            <key>
+                <item>sea</item>
+                <item>sun</item>
+            </key>
+            <value>summer</value>
+        </entry>
+    </tags>
+    <sizes>
+        <entry>
+            <key>map</key>
+            <value>
+                <item>20</item>
+                <item>30</item>
+            </value>
+        </entry>
+    </sizes>
+    <routes>
+        <entry>
+            <key>short</key>
+            <value>
+                <item>Brno</item>
+                <item>Praha</item>
+            </value>
+        </entry>
+    </routes>
+    <titles>
+        <entry>
+            <key>main</key>
+            <value>
+                <entry>
+                    <key>en</key>
+                    <value>Castles</value>
+                </entry>
+            </value>
+        </entry>
+    </titles>
+    <alternatives>
+        <entry>
+            <key>rain</key>
+            <value>
+                <item>Tabor</item>
+            </value>
+            <value>
+                <item>Plzen</item>
+                <item>Cheb</item>
+            </value>
+        </entry>
+    </alternatives>
+    <photos>
+        <entry>
+            <key>large</key>
+            <value>
+                <item>1</item>
+                <item>2</item>
+            </value>
+            <value>
+                <item>3</item>
+                <item>4</item>
+            </value>
+        </entry>
+    </photos>
+</tour>

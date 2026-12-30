@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+
+-->
+
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+   <xsd:complexType name="payment">
+      <xsd:sequence>
+         <xsd:element name="created" type="xsd:long" minOccurs="0"/>
+         <xsd:element name="changes" type="xsd:long" nillable="true" minOccurs="0" maxOccurs="unbounded"/>
+         <xsd:element name="currency" type="xsd:string" minOccurs="0"/>
+         <xsd:element name="due-date" type="xsd:long" minOccurs="0"/>
+         <xsd:choice>
+            <xsd:element name="settled" type="xsd:long" minOccurs="0"/>
+            <xsd:element name="reason" type="xsd:string" minOccurs="0"/>
+         </xsd:choice>
+         <xsd:choice maxOccurs="unbounded">
+            <xsd:element name="event-time" type="xsd:long" minOccurs="0"/>
+            <xsd:element name="event-name" type="xsd:string" minOccurs="0"/>
+         </xsd:choice>
+         <xsd:element name="updates" minOccurs="0">
+            <xsd:complexType>
+               <xsd:sequence>
+                  <xsd:element name="entry" minOccurs="0" maxOccurs="unbounded">
+                     <xsd:complexType>
+                        <xsd:sequence>
+                           <xsd:element name="key" type="xsd:string" minOccurs="0"/>
+                           <xsd:element name="value" type="xsd:long" minOccurs="0"/>
+                        </xsd:sequence>
+                     </xsd:complexType>
+                  </xsd:element>
+               </xsd:sequence>
+            </xsd:complexType>
+         </xsd:element>
+         <xsd:element name="reminders" minOccurs="0">
+            <xsd:complexType>
+               <xsd:sequence>
+                  <xsd:element name="entry" minOccurs="0" maxOccurs="unbounded">
+                     <xsd:complexType>
+                        <xsd:sequence>
+                           <xsd:element name="key" type="xsd:string" minOccurs="0"/>
+                           <xsd:element name="value" type="xsd:long" minOccurs="0" maxOccurs="unbounded"/>
+                        </xsd:sequence>
+                     </xsd:complexType>
+                  </xsd:element>
+               </xsd:sequence>
+            </xsd:complexType>
+         </xsd:element>
+      </xsd:sequence>
+      <xsd:attribute name="booked" type="xsd:long"/>
+   </xsd:complexType>
+   <xsd:element name="payment" type="payment"/>
+</xsd:schema>

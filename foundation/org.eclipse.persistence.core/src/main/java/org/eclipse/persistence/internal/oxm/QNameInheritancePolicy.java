@@ -25,6 +25,7 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.oxm.NamespaceResolver;
 import org.eclipse.persistence.oxm.XMLDescriptor;
 import org.eclipse.persistence.oxm.XMLField;
@@ -37,9 +38,11 @@ import org.w3c.dom.Node;
 import javax.xml.namespace.QName;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * INTERNAL:
@@ -57,6 +60,12 @@ public class QNameInheritancePolicy extends InheritancePolicy {
     private NamespaceResolver namespaceResolver;
 
     private boolean usesXsiType = false;
+
+    //the value computed before overriddenAttributes was added, to read existing serialized projects
+    private static final long serialVersionUID = 886440531629542171L;
+
+    //attributes whose mapping replaces the one of the parent
+    private Set<String> overriddenAttributes;
 
     public QNameInheritancePolicy() {
         super();
@@ -95,6 +104,39 @@ public class QNameInheritancePolicy extends InheritancePolicy {
         } else {
             getDescriptor().setInternalDefaultTable(uniqueTables.get(uniqueTables.indexOf(childTables.get(0))));
         }
+    }
+
+    /**
+     * INTERNAL:
+     * The mapping of this attribute replaces the mapping inherited from the parent.
+     */
+    public void addOverriddenAttribute(String attributeName) {
+        if (overriddenAttributes == null) {
+            overriddenAttributes = new HashSet<>();
+        }
+        overriddenAttributes.add(attributeName);
+    }
+
+    /**
+     * Put the mappings of overridden attributes in the place of the inherited ones.
+     */
+    private void replaceOverriddenMappings() {
+        // the inherited mappings are first
+        List<DatabaseMapping> mappings = new ArrayList<>(getDescriptor().getMappings());
+        int inherited = getParentDescriptor().getMappings().size();
+        for (int i = mappings.size() - 1; i >= inherited; i--) {
+            DatabaseMapping mapping = mappings.get(i);
+            if (overriddenAttributes.contains(mapping.getAttributeName())) {
+                for (int j = 0; j < inherited; j++) {
+                    if (mapping.getAttributeName().equals(mappings.get(j).getAttributeName())) {
+                        mappings.set(j, mapping);
+                        mappings.remove(i);
+                        break;
+                    }
+                }
+            }
+        }
+        getDescriptor().setMappings(mappings);
     }
 
     /**
@@ -170,6 +212,9 @@ public class QNameInheritancePolicy extends InheritancePolicy {
     @Override
     public void initialize(AbstractSession session) {
         super.initialize(session);
+        if (overriddenAttributes != null && isChildDescriptor()) {
+            replaceOverriddenMappings();
+        }
 
         // If we have a namespace resolver, check any of the class-indicator values
         // for prefixed type names and resolve the namespaces.

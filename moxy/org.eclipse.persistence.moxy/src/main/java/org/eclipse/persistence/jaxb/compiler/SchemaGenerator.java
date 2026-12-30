@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -374,7 +375,8 @@ public class SchemaGenerator {
         }
 
         Extension extension = null;
-        if (superClass != null) {
+        // an extension cannot redefine the inherited elements, so a type with an overridden property contains them all
+        if (superClass != null && !CompilerHelper.overridesInheritedProperties(myClass, typeInfo, helper)) {
             TypeInfo parentTypeInfo = this.typeInfo.get(superClass.getQualifiedName());
             if (parentTypeInfo != null) {
                 extension = new Extension();
@@ -585,7 +587,7 @@ public class SchemaGenerator {
         for (TypeInfo info : typeInfo.values()) {
             if (info.isComplexType()) {
                 if (info.getSchema() != null) {
-                    List<Property> props = info.getNonTransientPropertiesInPropOrder();
+                    List<Property> props = getSchemaProperties(info.getJavaClass(), info);
                     // handle class indicator field name
                     if (info.isSetXmlDiscriminatorNode()) {
                         String xpath = info.getXmlDiscriminatorNode();
@@ -608,6 +610,13 @@ public class SchemaGenerator {
                 }
             }
         }
+    }
+
+    private List<Property> getSchemaProperties(JavaClass javaClass, TypeInfo info) {
+        if (CompilerHelper.overridesInheritedProperties(javaClass, typeInfo, helper)) {
+            return CompilerHelper.getPropertiesWithInherited(javaClass, typeInfo, helper);
+        }
+        return info.getNonTransientPropertiesInPropOrder();
     }
 
     public String getSchemaTypeNameForClassName(String className) {
@@ -857,7 +866,7 @@ public class SchemaGenerator {
                                     } else {
                                         particle = cType.getTypeDefParticle();
                                     }
-                                    addToSchemaType(type, type.getPropertyList(), particle, cType, schema);
+                                    addToSchemaType(type, CompilerHelper.overridesInheritedProperties(javaClass, typeInfo, helper) ? getSchemaProperties(javaClass, type) : type.getPropertyList(), particle, cType, schema);
                                     targetSchema = schema;
                                     element.setComplexType(cType);
                                 } else {
@@ -1908,8 +1917,11 @@ public class SchemaGenerator {
         keyElement.setName(Property.DEFAULT_KEY_NAME);
         keyElement.setMinOccurs(Occurs.ZERO);
 
-        JavaClass keyType = property.getKeyType();
-        JavaClass valueType = property.getActualValueType();
+        Property adaptedKey = property.getAdaptedKey();
+        Property adaptedValue = property.getAdaptedValue();
+        JavaClass keyType = adaptedKey != null ? adaptedKey.getActualType() : property.getKeyType();
+        JavaClass valueType = adaptedValue != null ? adaptedValue.getActualType() : property.getActualValueType();
+        JavaClass valueGenericType = adaptedValue != null ? adaptedValue.getGenericType() : property.getValueGenericType();
 
         if (keyType == null) {
             keyType = helper.getJavaClass(Object.class);
@@ -1966,7 +1978,7 @@ public class SchemaGenerator {
             } else {
                 typeName = valueSchemaType.getLocalPart();
             }
-            if (property.getValueGenericType() != null) {
+            if (valueGenericType != null) {
                 valueElement.setMaxOccurs(Occurs.UNBOUNDED);
             }
             valueElement.setType(typeName);
