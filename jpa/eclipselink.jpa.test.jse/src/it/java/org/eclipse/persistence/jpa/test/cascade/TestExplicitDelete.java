@@ -170,8 +170,17 @@ public class TestExplicitDelete {
     @Test
     public void repeatableWriteInsertsUncascadedNewObject() {
         storeBasket(9);
-        insertLoose(true, 9, 91);
-        assertPresent(Loose.class, 91);
+        boolean rejected = false;
+        try {
+            insertLoose(true, 9, 91);
+        } catch (RuntimeException ex) {
+            rejected = causedByIllegalState(ex);
+            if (!rejected) {
+                throw ex;
+            }
+        }
+        assertTrue(rejected);
+        assertAbsent(Loose.class, 91);
     }
 
     @Test
@@ -370,6 +379,7 @@ public class TestExplicitDelete {
         storeBin(22);
         ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
         UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        boolean rejected = false;
         try {
             Bin bin = (Bin) read(uow, Bin.class, 22);
             Piece piece = new Piece();
@@ -377,10 +387,16 @@ public class TestExplicitDelete {
             piece.label = "added";
             bin.pieces.put(piece.label, piece);
             uow.commit();
+        } catch (RuntimeException ex) {
+            rejected = causedByIllegalState(ex);
+            if (!rejected) {
+                throw ex;
+            }
         } finally {
             client.release();
         }
-        assertPresent(Piece.class, 221);
+        assertTrue(rejected);
+        assertAbsent(Piece.class, 221);
     }
 
     @Test
@@ -723,6 +739,13 @@ public class TestExplicitDelete {
     @Entity(name = "ExplicitListChild")
     @jakarta.persistence.Table(name = "EXPLICIT_LIST_CHILD")
     public static class ListChild {
+        public String marker;
+
+        @jakarta.persistence.PrePersist
+        void initializeMarker() {
+            marker = "created";
+        }
+
         @Id
         public int id;
     }
@@ -891,5 +914,185 @@ public class TestExplicitDelete {
         @Id
         public int id;
         public String label;
+    }
+
+    @Test
+    public void mergeNewDoesNotAliasCache() {
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        MapChild input = mapChild(1131, "persisted");
+        try {
+            uow.mergeClone(input);
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        input.label = "modified";
+        try (EntityManager em = emf.createEntityManager()) {
+            String cached = em.find(MapChild.class, 1131).label;
+            String stored = (String) em.createNativeQuery("SELECT LABEL FROM EXPLICIT_MAP_CHILD WHERE ID = 1131").getSingleResult();
+            assertEquals("persisted", stored);
+            assertEquals("A change to the merge argument after commit reached another persistence context", stored, cached);
+        }
+    }
+
+    @Test
+    public void cascadePersistStillInitializesNewChild() {
+        storeList(110);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            ListParent parent = (ListParent) read(uow, ListParent.class, 110);
+            ListChild child = new ListChild();
+            child.id = 1101;
+            parent.children.add(child);
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("created", em.find(ListChild.class, 1101).marker);
+        }
+    }
+
+    @Test
+    public void doNotInsertThroughDeletedOwner() {
+        storeBasket(104);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            Basket basket = (Basket) read(uow, Basket.class, 104);
+            Loose loose = new Loose();
+            loose.id = 1041;
+            basket.items.add(loose);
+            uow.deleteObject(basket);
+            uow.assignSequenceNumbers();
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        assertAbsent(Basket.class, 104);
+        assertAbsent(Loose.class, 1041);
+    }
+
+    @Test
+    public void cancelledNewChildIsNotInserted() {
+        storeBasket(103);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            Basket basket = (Basket) read(uow, Basket.class, 103);
+            Loose loose = new Loose();
+            loose.id = 1031;
+            uow.registerNewObject(loose);
+            basket.items.add(loose);
+            uow.deleteObject(loose);
+            uow.commit();
+        } catch (RuntimeException ex) {
+            if (!causedByIllegalState(ex)) {
+                throw ex;
+            }
+        } finally {
+            client.release();
+        }
+        assertAbsent(Loose.class, 1031);
+    }
+
+    @Test
+    public void existingNonCascadedReferenceCold() {
+        existingReference(107, 1071, true);
+    }
+
+    private void existingReference(int basketId, int childId, boolean evict) {
+        storeBasket(basketId);
+        Loose loose = new Loose();
+        loose.id = childId;
+        emf.runInTransaction(em -> em.persist(loose));
+        if (evict) {
+            emf.getCache().evictAll();
+        }
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            Basket basket = (Basket) read(uow, Basket.class, basketId);
+            basket.items.add(loose);
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(1, em.find(Basket.class, basketId).items.size());
+        }
+    }
+
+    @Test
+    public void registeredExistingNonCascadedReference() {
+        storeBasket(111);
+        Loose loose = new Loose();
+        loose.id = 1111;
+        emf.runInTransaction(em -> em.persist(loose));
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            Basket basket = (Basket) read(uow, Basket.class, 111);
+            basket.items.add((Loose) uow.registerExistingObject(loose));
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(1, em.find(Basket.class, 111).items.size());
+        }
+    }
+
+    @Test
+    public void removeAfterInsertFlush() {
+        storeList(112);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            ListParent parent = (ListParent) read(uow, ListParent.class, 112);
+            ListChild child = new ListChild();
+            child.id = 1121;
+            parent.children.add(child);
+            uow.writeChanges();
+            uow.deleteObject(child);
+            uow.writeChanges();
+            parent.name = "again";
+            uow.assignSequenceNumbers();
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        assertAbsent(ListChild.class, 1121);
+    }
+
+    @Test
+    public void deleteAndInsertOtherChildrenAcrossFlushes() {
+        storeList(109, 1091, 1092);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        UnitOfWork uow = open(client, true, ReferenceMode.HARD);
+        try {
+            ListParent parent = (ListParent) read(uow, ListParent.class, 109);
+            uow.deleteObject(listChild(parent.children, 1091));
+            uow.writeChanges();
+            ListChild child = new ListChild();
+            child.id = 1093;
+            parent.children.add(child);
+            uow.assignSequenceNumbers();
+            uow.writeChanges();
+            uow.deleteObject(listChild(parent.children, 1092));
+            uow.writeChanges();
+            parent.name = "last";
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        assertAbsent(ListChild.class, 1091);
+        assertAbsent(ListChild.class, 1092);
+        assertPresent(ListChild.class, 1093);
     }
 }

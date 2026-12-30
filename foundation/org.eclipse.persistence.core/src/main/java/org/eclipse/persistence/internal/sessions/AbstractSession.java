@@ -613,8 +613,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      * An explicit {@code deleteObject} stays deleted when another registered
      * object still references it, including through cascade persist.
      * {@code assignSequenceNumbers()} does not restore that object.
-     * An {@code EntityManager} still follows the Jakarta Persistence rule and
-     * can make the removed instance managed again.
+     * An {@code EntityManager} still follows Jakarta Persistence and can make
+     * the removed instance managed again.
      *
      * @see RepeatableWriteUnitOfWork
      */
