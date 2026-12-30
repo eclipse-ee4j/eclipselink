@@ -336,8 +336,8 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         if (this.discoverUnregisteredNewObjectsWithoutPersist){
             super.discoverUnregisteredNewObjects(clones, newObjects, unregisteredExistingObjects, visitedObjects);
         }else{
-            // isObjectDeleted() handles flushed clones. Skip their backups and originals
-            // by identity once per walk, instead of scanning every delete for each object.
+            // isObjectDeleted() already covers flushed clones. Mark their backups and
+            // originals in visitedObjects once per walk.
             if (shouldKeepExplicitDelete() && unregisteredDeletedObjectsCloneToBackupAndOriginal != null) {
                 for (Object value : unregisteredDeletedObjectsCloneToBackupAndOriginal.values()) {
                     for (Object alias : (Object[]) value) {
