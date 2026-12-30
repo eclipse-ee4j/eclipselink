@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2013, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -61,6 +62,9 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
     boolean isMapKeyHolder;
 
     Expression outerJoinedMappingCriteria;
+
+    /** The additional criteria of the target, part of the ON clause. */
+    Expression targetCriteria;
 
     // table join expressions keyed by the tables
     Map<DatabaseTable, Expression> outerJoinedAdditionalJoinCriteria;

@@ -32,12 +32,15 @@ import org.eclipse.persistence.queries.SQLCall;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.Serial;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * This is used to support subselects.
@@ -45,6 +48,10 @@ import java.util.Map;
  * Subselects can be used for, in (single column), exists (empty or non-empty), comparisons (single value).
  */
 public class SubSelectExpression extends BaseExpression {
+    /** The value computed for this class before it declared one, so that already serialized queries can be read. */
+    @Serial
+    private static final long serialVersionUID = 4962819075642543785L;
+
     protected boolean hasBeenNormalized;
 
     protected ReportQuery subQuery;
@@ -52,6 +59,9 @@ public class SubSelectExpression extends BaseExpression {
     protected String attribute;
     protected Class<?> returnType;
     protected Expression criteriaBase;
+
+    /** The class whose additional criteria this expression is a part of. Clones keep it. */
+    private transient Class<?> additionalCriteriaClass;
 
     public SubSelectExpression() {
         super();
@@ -227,6 +237,21 @@ public class SubSelectExpression extends BaseExpression {
 
     /**
      * INTERNAL:
+     * Remember that the sub-selects in the expression are a part of the additional criteria of the class.
+     */
+    public static void markAdditionalCriteria(Expression criteria, Class<?> criteriaClass) {
+        new ExpressionIterator<Void>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each instanceof SubSelectExpression subSelect) {
+                    subSelect.additionalCriteriaClass = criteriaClass;
+                }
+            }
+        }.iterateOn(criteria);
+    }
+
+    /**
+     * INTERNAL:
      * Normalize this expression now that the parent statement has been normalized.
      * For CR#4223
      */
@@ -263,6 +288,14 @@ public class SubSelectExpression extends BaseExpression {
 
         //has no effect but validateNode is here for consistency
         validateNode();
+        Set<Class<?>> enclosingCriteria = normalizer.getStatement().getEnclosingCriteria();
+        if (this.additionalCriteriaClass != null) {
+            enclosingCriteria = new HashSet<>(enclosingCriteria);
+            enclosingCriteria.add(this.additionalCriteriaClass);
+        }
+        if (getSubQuery().getQueryMechanism() instanceof ExpressionQueryMechanism mechanism) {
+            mechanism.setEnclosingCriteria(enclosingCriteria);
+        }
         getSubQuery().prepareSubSelect(normalizer.getSession(), null, clonedExpressions);
         if (!getSubQuery().isCallQuery()) {
             SQLSelectStatement statement = (SQLSelectStatement)((StatementQueryMechanism)getSubQuery().getQueryMechanism()).getSQLStatement();
@@ -270,6 +303,7 @@ public class SubSelectExpression extends BaseExpression {
             // setRequiresAliases was already set for parent statement.
             statement.setRequiresAliases(true);
             statement.setParentStatement(normalizer.getStatement());
+            statement.setEnclosingCriteria(enclosingCriteria);
             statement.normalize(normalizer.getSession(), getSubQuery().getDescriptor(), clonedExpressions);
             // Let the enclosing statements know a set operation is nested in them (issue 3060).
             if (statement.hasUnionExpressions() && statement.getParentStatement() != null) {

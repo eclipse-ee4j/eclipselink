@@ -129,6 +129,9 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
     @Serial
     private static final long serialVersionUID = -5567657753086799892L;
 
+    /** The classes whose additional criteria this subquery is a part of. */
+    private transient Set<Class<?>> enclosingCriteria;
+
     protected Expression selectionCriteria;
 
     /** Set on a copy that must not use temporary tables where the platform only prefers them. */
@@ -233,6 +236,22 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
         return buildBaseSelectionCriteria(isSubSelect, clonedExpressions, true);
     }
     /**
+     * INTERNAL:
+     * Set the classes whose additional criteria this subquery is a part of.
+     */
+    public void setEnclosingCriteria(Set<Class<?>> enclosingCriteria) {
+        this.enclosingCriteria = enclosingCriteria;
+    }
+
+    /**
+     * Is this a subquery in the additional criteria of the descriptor?
+     */
+    private boolean isWithinAdditionalCriteria(ClassDescriptor descriptor) {
+        return enclosingCriteria != null && descriptor.getQueryManager().hasAdditionalCriteria()
+                && enclosingCriteria.contains(descriptor.getJavaClass());
+    }
+
+    /**
      * Create the appropriate where clause.
      * Since this is where the selection criteria gets cloned for the first time
      * (long after the owning query has been) many interesting things happen here.
@@ -269,6 +288,14 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             Expression additionalJoin;
             if (shouldUseAdditionalJoinExpression) {
                 additionalJoin = queryManager.getAdditionalJoinExpression();
+                if (isWithinAdditionalCriteria(getDescriptor())) {
+                    // The criteria are not applied again in their own subqueries, there would be no end.
+                    additionalJoin = queryManager.getJoinExpressionWithoutCriteria();
+                    if (additionalJoin == null) {
+                        ((ObjectLevelReadQuery)getQuery()).getExpressionBuilder().setWasAdditionJoinCriteriaUsed(true);
+                        return expression;
+                    }
+                }
             } else {
                 additionalJoin = queryManager.getMultipleTableJoinExpression();
                 if (additionalJoin == null) {
@@ -276,6 +303,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                 }
             }
 
+            if (queryManager.hasAdditionalCriteria()) {
+                // The criteria may have subqueries. Rebuilding does not copy their builders, so without a clone the
+                // statement would normalize and alias the shared expression of the descriptor.
+                additionalJoin = additionalJoin.clone();
+            }
             // If there's an expression, then we know we'll have to rebuild anyway, so don't clone.
             if (expression == null) {
                 // Should never happen...
@@ -1156,6 +1188,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
             if (attributeExpression.isExpressionBuilder()
                     && (item.getDescriptor().getQueryManager().getAdditionalJoinExpression() != null)
+                    && !isWithinAdditionalCriteria(item.getDescriptor())
                     && !(clonedBuilder.wasAdditionJoinCriteriaUsed())) {
 
                 //Clone the standard join expression set on the descriptor's QueryManager

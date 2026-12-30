@@ -65,6 +65,7 @@ import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -97,6 +98,10 @@ import java.util.concurrent.TimeUnit;
  * @see ClassDescriptor
  */
 public class DescriptorQueryManager implements Cloneable, Serializable {
+    /** The value computed for this class before it declared one, so that already serialized descriptors can be read. */
+    @Serial
+    private static final long serialVersionUID = -5419436247114129346L;
+
     protected InsertObjectQuery insertQuery;
     protected UpdateObjectQuery updateQuery;
     protected ReadObjectQuery readObjectQuery;
@@ -107,6 +112,10 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
     protected boolean hasCustomMultipleTableJoinExpression;
     protected String additionalCriteria;
     protected transient Expression additionalJoinExpression;
+    /** The additional criteria alone, without the other conditions of the additional join expression. */
+    private transient Expression additionalCriteriaExpression;
+    /** The additional join expression without the additional criteria. */
+    private transient Expression joinExpressionWithoutCriteria;
     protected transient Expression multipleTableJoinExpression;
     protected Map<String, List<DatabaseQuery>> queries;
     protected transient Map<DatabaseTable, Expression> tablesJoinExpressions;
@@ -353,6 +362,24 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
      */
     public Expression getAdditionalJoinExpression() {
         return additionalJoinExpression;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the expression built from the additional criteria, or null if there are none.
+     * It is a part of the additional join expression, which also joins the tables of the descriptor.
+     */
+    public Expression getAdditionalCriteriaExpression() {
+        return additionalCriteriaExpression;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the additional join expression without the additional criteria, or null if there is none.
+     * It is only set if there are additional criteria.
+     */
+    public Expression getJoinExpressionWithoutCriteria() {
+        return joinExpressionWithoutCriteria;
     }
 
     /**
@@ -966,6 +993,11 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
             );
 
             updatePropertyParameterExpression(selectionCriteria);
+            SubSelectExpression.markAdditionalCriteria(selectionCriteria, getDescriptor().getJavaClass());
+            additionalCriteriaExpression = selectionCriteria.clone().rebuildOn(new ExpressionBuilder());
+            if (additionalJoinExpression != null) {
+                joinExpressionWithoutCriteria = additionalJoinExpression.rebuildOn(new ExpressionBuilder());
+            }
             additionalJoinExpression = selectionCriteria.and(additionalJoinExpression);
         }
 

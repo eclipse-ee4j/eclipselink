@@ -304,9 +304,22 @@ public class ExpressionBuilder extends ObjectExpression {
                 throw QueryException.noExpressionBuilderFound(this);
             }
             if (!this.wasAdditionJoinCriteriaUsed) {
-                criteria = getDescriptor().getQueryManager().getAdditionalJoinExpression();
+                boolean hasCriteria = getDescriptor().getQueryManager().hasAdditionalCriteria();
+                if (hasCriteria && normalizer.getStatement().getEnclosingCriteria().contains(getDescriptor().getJavaClass())) {
+                    // The criteria are not applied again in their own subqueries, there would be no end.
+                    hasCriteria = false;
+                    criteria = getDescriptor().getQueryManager().getJoinExpressionWithoutCriteria();
+                } else {
+                    criteria = getDescriptor().getQueryManager().getAdditionalJoinExpression();
+                }
                 if (criteria != null) {
-                    criteria = twist(criteria, this);
+                    if (hasCriteria) {
+                        // The criteria may have subqueries, whose builders are not copied by twisting,
+                        // and may navigate to other entities, which must be joined.
+                        criteria = twist(criteria.clone(), this).normalize(normalizer);
+                    } else {
+                        criteria = twist(criteria, this);
+                    }
                 }
             }
 

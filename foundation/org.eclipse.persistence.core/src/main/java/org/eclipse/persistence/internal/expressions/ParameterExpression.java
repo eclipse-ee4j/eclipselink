@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022,2026 IBM Corporation. All rights reserved.
  *
@@ -25,6 +26,7 @@ import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.ClobBindCallCustomParameter;
+import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
@@ -32,11 +34,13 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.OneToOneMapping;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.queries.DatabaseQuery;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -393,7 +397,7 @@ public class ParameterExpression extends BaseExpression {
                         throw QueryException.missingContextPropertyForPropertyParameterExpression(query, this.field.getName());
                     }
 
-                    return value;
+                    return convertPropertyValue(value, session);
                 }
                 // Also check the same field, but a different table for table per class inheritance.
                 // TODO: JPA also allows for field to be renamed in subclasses, this needs to account for that (never has...).
@@ -420,6 +424,23 @@ public class ParameterExpression extends BaseExpression {
         }
 
         return value;
+    }
+
+    /**
+     * Convert the value of a session property like the attribute it is compared with, if the mapping has a converter.
+     * A value of another type is used as it is, because it can be the database value already.
+     */
+    private Object convertPropertyValue(Object value, AbstractSession session) {
+        if (!(this.localBase instanceof QueryKeyExpression attribute)
+                || !(attribute.getMapping() instanceof AbstractDirectMapping mapping) || !mapping.hasConverter()) {
+            return value;
+        }
+        Class<?> type = ConversionManager.getObjectClass(mapping.getAttributeClassification());
+        Collection<?> values = value instanceof Collection<?> collection ? collection : Collections.singletonList(value);
+        if (type == null || !values.stream().allMatch(type::isInstance)) {
+            return value;
+        }
+        return attribute.getFieldValue(value, session);
     }
 
     /** Preserve relational or explicit type information when a parameter is null. */
@@ -635,7 +656,12 @@ public class ParameterExpression extends BaseExpression {
     @Override
     public Expression twistedForBaseAndContext(Expression newBase, Expression context, Expression oldBase) {
         if (isProperty()) {
-            return context.getProperty(getField());
+            Expression property = context.getProperty(getField());
+            if (this.localBase != null) {
+                // The value is converted with the mapping of the local base.
+                property.setLocalBase(this.localBase.twistedForBaseAndContext(newBase, context, oldBase));
+            }
+            return property;
         } else if (newBase == oldBase) {
             return this;
         } else {

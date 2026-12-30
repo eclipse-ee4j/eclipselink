@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2022 IBM Corporation. All rights reserved.
  *
@@ -37,17 +38,27 @@ package org.eclipse.persistence.testing.tests.jpa.advanced.additionalcriteria;
 import jakarta.persistence.EntityManager;
 import junit.framework.Test;
 import junit.framework.TestSuite;
+import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Bolt;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Eater;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Manual;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Nut;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Rabbit;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.RabbitFoot;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Sandwich;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.School;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Student;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Pouch;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Toolbox;
 
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 
 /**
@@ -88,6 +99,22 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
         suite.addTest(new AdvancedJPAJunitTest("testComplexAdditionalCriteria"));
         suite.addTest(new AdvancedJPAJunitTest("testAdditionalCriteriaBetweenEntities"));
         suite.addTest(new AdvancedJPAJunitTest("testAdditionalCriteriaWithSubQuery"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinFetch"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinFetchQueryHint"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoin"));
+        suite.addTest(new AdvancedJPAJunitTest("testInnerJoinInFromClause"));
+        suite.addTest(new AdvancedJPAJunitTest("testMappedOuterJoinFetchOfCriteriaWithRelationship"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinFetchWithRelationTable"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinFetchOfMapWithEntityKey"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinFetchOfCriteriaWithSubQuery"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinFetchOfCriteriaOnSecondTable"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinOfCriteriaWithLiterals"));
+        suite.addTest(new AdvancedJPAJunitTest("testInnerJoinInFromClauseOfTwoTables"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaToEntityWithLiterals"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithConvertedParameter"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaThatLeadToTheSameEntity"));
+        suite.addTest(new AdvancedJPAJunitTest("testInnerJoinOfCriteriaWithSubquery"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithSubqueryOnTheSameEntity"));
 
         return suite;
     }
@@ -420,6 +447,418 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
             throw e;
         } finally {
             closeEntityManager(em);
+        }
+    }
+
+    /**
+     * An outer fetch join must apply the additional criteria of the joined entity, and must keep
+     * the source without matching targets. See issue 1563.
+     */
+    public void testOuterJoinFetch() {
+        EntityManager em = createEntityManager();
+        try {
+            em.setProperty("NAME", "OttawaJR%");
+            assertOttawaJuniorsOnly(em.createQuery("SELECT DISTINCT s FROM School s LEFT JOIN FETCH s.students", School.class).getResultList());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The same as testOuterJoinFetch, with the query hint.
+     */
+    public void testOuterJoinFetchQueryHint() {
+        EntityManager em = createEntityManager();
+        try {
+            em.setProperty("NAME", "OttawaJR%");
+            assertOttawaJuniorsOnly(em.createQuery("SELECT s FROM School s", School.class)
+                    .setHint(QueryHints.LEFT_FETCH, "s.students").getResultList());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    private void assertOttawaJuniorsOnly(List<School> schools) {
+        assertEquals("Incorrect number of schools", 2, schools.size());
+        for (School school : schools) {
+            assertEquals("Incorrect number of students of " + school.getName(),
+                    school.getName().equals("Ottawa Junior High") ? 3 : 0, school.getStudents().size());
+        }
+    }
+
+    /**
+     * An outer join without fetch, with and without an own ON clause.
+     */
+    public void testOuterJoin() {
+        EntityManager em = createEntityManager();
+        try {
+            em.setProperty("NAME", "OttawaJR%");
+            // Three students of the junior school, and a row without a student for the other school.
+            List<Object[]> rows = em.createQuery("SELECT s.name, st.name FROM School s LEFT JOIN s.students st", Object[].class).getResultList();
+            assertEquals("Incorrect number of rows", 4, rows.size());
+            assertEquals("Incorrect number of rows without a student", 1, rows.stream().filter(row -> row[1] == null).count());
+
+            rows = em.createQuery("SELECT s.name, st.name FROM School s LEFT JOIN s.students st ON st.name LIKE '%1'", Object[].class).getResultList();
+            assertEquals("Incorrect number of rows with an ON clause", 2, rows.size());
+            assertEquals("Incorrect number of rows without a student with an ON clause", 1, rows.stream().filter(row -> row[1] == null).count());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * An inner join printed in the FROM clause must apply the additional criteria too.
+     */
+    public void testInnerJoinInFromClause() {
+        EntityManager em = createEntityManager();
+        try {
+            em.setProperty("NAME", "OttawaJR%");
+            for (String inWhereClause : new String[] {"true", "false"}) {
+                List<String> names = em.createQuery("SELECT st.name FROM School s JOIN s.students st", String.class)
+                        .setHint(QueryHints.INNER_JOIN_IN_WHERE_CLAUSE, inWhereClause).getResultList();
+                assertEquals("Incorrect number of students, inner join in WHERE clause: " + inWhereClause, 3, names.size());
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Bolt navigates to Nut.
+     */
+    public void testMappedOuterJoinFetchOfCriteriaWithRelationship() {
+        Integer id = createToolbox();
+        EntityManager em = createEntityManager();
+        try {
+            em.setProperty("NUT_SIZE", 8);
+            em.setProperty("NUT_COLOR", "Grey");
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t WHERE t.id = :id");
+            assertEquals("Incorrect number of bolts", 1, toolbox.bolts.size());
+            assertEquals("Incorrect bolt", "Grey", toolbox.bolts.get(0).getNut().getColor());
+        } finally {
+            closeEntityManager(em);
+        }
+
+        clearCache();
+        em = createEntityManager();
+        try {
+            em.setProperty("NUT_SIZE", 8);
+            em.setProperty("NUT_COLOR", "Pink");
+            assertTrue("No bolt must be read", findToolbox(em, id, "SELECT t FROM Toolbox t WHERE t.id = :id").bolts.isEmpty());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    public void testOuterJoinFetchWithRelationTable() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.users WHERE t.id = :id");
+            assertEquals("Incorrect number of users", 1, toolbox.users.size());
+            assertEquals("Incorrect user", "ToolStud1", toolbox.users.get(0).getName());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    public void testOuterJoinFetchOfMapWithEntityKey() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.borrowers WHERE t.id = :id");
+            assertEquals("Incorrect number of borrowers", 1, toolbox.borrowers.size());
+            Map.Entry<Nut, Student> borrower = toolbox.borrowers.entrySet().iterator().next();
+            assertEquals("Incorrect key", "Grey", borrower.getKey().getColor());
+            assertEquals("Incorrect borrower", "ToolStud1", borrower.getValue().getName());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Rabbit has a subquery.
+     */
+    public void testOuterJoinFetchOfCriteriaWithSubQuery() {
+        Integer id = createToolbox();
+        String jpql = "SELECT t FROM Toolbox t LEFT JOIN FETCH t.mascot WHERE t.id = :id";
+        EntityManager em = createToolboxReader();
+        try {
+            assertNull("A rabbit without a foot must not be read", findToolbox(em, id, jpql).mascot);
+
+            beginTransaction(em);
+            RabbitFoot foot = new RabbitFoot();
+            foot.setCaption("Foot of the mascot");
+            foot.setRabbitId((Integer) em.createNativeQuery("SELECT MASCOT_ID FROM JPA_AC_TOOLBOX WHERE ID = " + id, Integer.class).getSingleResult());
+            em.persist(foot);
+            commitTransaction(em);
+        } finally {
+            closeEntityManagerAndTransaction(em);
+        }
+
+        clearCache();
+        em = createToolboxReader();
+        try {
+            Toolbox toolbox = findToolbox(em, id, jpql);
+            assertNotNull("The rabbit with a foot must be read", toolbox.mascot);
+            assertEquals("Roger", toolbox.mascot.getName());
+            // The criteria are also applied if the rabbit is read in a subquery.
+            assertEquals("The subquery must find the rabbit", 1,
+                    em.createQuery("SELECT t.id FROM Toolbox t WHERE t.id = :id AND EXISTS (SELECT r FROM Rabbit r WHERE r = t.mascot)", Integer.class)
+                            .setParameter("id", id).getResultList().size());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Sandwich uses a field of the table of the subclass.
+     */
+    public void testOuterJoinFetchOfCriteriaOnSecondTable() {
+        Integer id = createToolbox();
+        String jpql = "SELECT t FROM Toolbox t LEFT JOIN FETCH t.lunch WHERE t.id = :id";
+        EntityManager em = createToolboxReader();
+        try {
+            em.setProperty("SANDWICH_DESCRIPTION", "%hot%");
+            assertNull("The cold sandwich must not be read", findToolbox(em, id, jpql).lunch);
+        } finally {
+            closeEntityManager(em);
+        }
+
+        clearCache();
+        em = createToolboxReader();
+        try {
+            em.setProperty("SANDWICH_DESCRIPTION", "%cold%");
+            Toolbox toolbox = findToolbox(em, id, jpql);
+            assertNotNull("The cold sandwich must be read", toolbox.lunch);
+            assertEquals("Tuna", toolbox.lunch.getName());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Lid compare an enum and an attribute of an embeddable with a literal.
+     */
+    public void testOuterJoinOfCriteriaWithLiterals() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.lids WHERE t.id = :id");
+            assertEquals("Incorrect number of lids", 1, toolbox.lids.size());
+            assertEquals("Incorrect state", Lid.State.GOOD, toolbox.lids.get(0).state);
+            assertEquals("Incorrect color", "Red", toolbox.lids.get(0).paint.color);
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * An inner join printed in the FROM clause must join the second table of Sandwich too.
+     */
+    public void testInnerJoinInFromClauseOfTwoTables() {
+        Integer id = createToolbox();
+        // The sandwiches of the other toolboxes must not add rows.
+        createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            for (String description : new String[] {"%cold%", "%hot%"}) {
+                em.setProperty("SANDWICH_DESCRIPTION", description);
+                List<String> names = em.createQuery("SELECT l.name FROM Toolbox t JOIN t.lunch l WHERE t.id = :id", String.class)
+                        .setParameter("id", id).setHint(QueryHints.INNER_JOIN_IN_WHERE_CLAUSE, "false").getResultList();
+                assertEquals("Incorrect number of sandwiches: " + description, description.equals("%cold%") ? 1 : 0, names.size());
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Hinge navigate to Lid, whose own criteria have literals.
+     */
+    public void testCriteriaToEntityWithLiterals() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            assertEquals("Incorrect number of hinges", 1, countInToolbox(em, id, "SELECT COUNT(h) FROM Hinge h, Toolbox t WHERE t.id = :id AND h MEMBER OF t.hinges"));
+            assertEquals("Incorrect number of joined hinges", 1, countInToolbox(em, id, "SELECT COUNT(h) FROM Toolbox t JOIN t.hinges h WHERE t.id = :id"));
+            assertEquals("Incorrect number of joined lids", 1, countInToolbox(em, id, "SELECT COUNT(l) FROM Toolbox t JOIN t.lids l WHERE t.id = :id"));
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.hinges WHERE t.id = :id");
+            assertEquals("Incorrect number of fetched hinges", 1, toolbox.hinges.size());
+            assertEquals("Incorrect color", "Red", toolbox.hinges.get(0).lid.paint.color);
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The parameter in the criteria of Latch is compared with an attribute with a converter.
+     */
+    public void testCriteriaWithConvertedParameter() {
+        Integer id = createToolbox();
+        // The value of the attribute, and the database value.
+        for (Object locked : new Object[] {true, "Yes"}) {
+            clearCache();
+            EntityManager em = createToolboxReader();
+            try {
+                em.setProperty("LATCH_LOCKED", locked);
+                assertEquals("Incorrect number of latches: " + locked, 1, countInToolbox(em, id, "SELECT COUNT(l) FROM Latch l, Toolbox t WHERE t.id = :id AND l MEMBER OF t.latches"));
+                assertEquals("Incorrect number of joined latches: " + locked, 1, countInToolbox(em, id, "SELECT COUNT(l) FROM Toolbox t JOIN t.latches l WHERE t.id = :id"));
+                Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.latches WHERE t.id = :id");
+                assertEquals("Incorrect number of fetched latches: " + locked, 1, toolbox.latches.size());
+                assertTrue("The locked latch must be read", toolbox.latches.get(0).locked);
+            } finally {
+                closeEntityManager(em);
+            }
+        }
+    }
+
+    /**
+     * The criteria of Helper navigate to another Helper. They are applied to the helper that is read, not to the boss.
+     */
+    public void testCriteriaThatLeadToTheSameEntity() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            for (String innerJoinInWhereClause : new String[] {"true", "false"}) {
+                assertEquals("Incorrect number of helpers", 2L, em.createQuery("SELECT COUNT(h) FROM Toolbox t JOIN t.helpers h WHERE t.id = :id", Long.class)
+                        .setHint(QueryHints.INNER_JOIN_IN_WHERE_CLAUSE, innerJoinInWhereClause)
+                        .setParameter("id", id).getSingleResult().longValue());
+            }
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.helpers WHERE t.id = :id");
+            assertEquals("Incorrect number of fetched helpers", 2, toolbox.helpers.size());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Pouch are a subquery on its contents.
+     */
+    public void testInnerJoinOfCriteriaWithSubquery() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            for (String innerJoinInWhereClause : new String[] {"true", "false"}) {
+                for (String pouch : new String[] {"emptyPouch", "fullPouch"}) {
+                    assertEquals("Incorrect result for " + pouch, pouch.equals("emptyPouch") ? 1L : 0L,
+                            em.createQuery("SELECT COUNT(p) FROM Toolbox t JOIN t." + pouch + " p WHERE t.id = :id", Long.class)
+                                    .setHint(QueryHints.INNER_JOIN_IN_WHERE_CLAUSE, innerJoinInWhereClause)
+                                    .setParameter("id", id).getSingleResult().longValue());
+                }
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Manual have a subquery on Manual, in which they are not applied again.
+     */
+    public void testCriteriaWithSubqueryOnTheSameEntity() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            assertEquals("Incorrect number of manuals", 1, countInToolbox(em, id, "SELECT COUNT(m) FROM Manual m, Toolbox t WHERE t.id = :id AND m MEMBER OF t.manuals"));
+            assertEquals("Incorrect number of joined manuals", 1, countInToolbox(em, id, "SELECT COUNT(m) FROM Toolbox t JOIN t.manuals m WHERE t.id = :id"));
+            assertEquals("Incorrect number of outer joined manuals", 1, countInToolbox(em, id, "SELECT COUNT(m) FROM Toolbox t LEFT JOIN t.manuals m WHERE t.id = :id"));
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.manuals WHERE t.id = :id");
+            assertEquals("Incorrect number of fetched manuals", 1, toolbox.manuals.size());
+            assertEquals("Incorrect edition", 2, toolbox.manuals.get(0).edition);
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    private int countInToolbox(EntityManager em, Integer id, String jpql) {
+        return em.createQuery(jpql, Long.class).setParameter("id", id).getSingleResult().intValue();
+    }
+
+    private EntityManager createToolboxReader() {
+        EntityManager em = createEntityManager();
+        em.setProperty("NAME", "ToolStud1");
+        em.setProperty("NUT_SIZE", 8);
+        em.setProperty("NUT_COLOR", "Grey");
+        return em;
+    }
+
+    private Toolbox findToolbox(EntityManager em, Integer id, String jpql) {
+        List<Toolbox> toolboxes = em.createQuery(jpql, Toolbox.class).setParameter("id", id).getResultList();
+        assertEquals("The outer join must keep the toolbox", 1, toolboxes.size());
+        return toolboxes.get(0);
+    }
+
+    /**
+     * Persist a toolbox with a grey and a black bolt, two users, two borrowers, a rabbit without
+     * a foot, a cold sandwich, three lids with a hinge each, two latches,
+     * four helpers, an empty pouch and a full one,
+     * and two editions of a manual.
+     */
+    private Integer createToolbox() {
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            Toolbox toolbox = new Toolbox();
+            for (String color : new String[] {"Grey", "Black"}) {
+                Nut nut = new Nut();
+                nut.setColor(color);
+                nut.setSize(8);
+                Bolt bolt = new Bolt();
+                bolt.setNut(nut);
+                em.persist(bolt);
+                toolbox.bolts.add(bolt);
+                Student student = new Student(color.equals("Grey") ? "ToolStud1" : "ToolStud2");
+                em.persist(student);
+                toolbox.users.add(student);
+                toolbox.borrowers.put(nut, student);
+            }
+            toolbox.mascot = new Rabbit();
+            toolbox.mascot.setName("Roger");
+            em.persist(toolbox.mascot);
+            toolbox.lunch = new Sandwich();
+            toolbox.lunch.setName("Tuna");
+            toolbox.lunch.setDescription("A cold one");
+            em.persist(toolbox.lunch);
+            toolbox.lids.add(new Lid(Lid.State.GOOD, "Red"));
+            toolbox.lids.add(new Lid(Lid.State.GOOD, "Blue"));
+            toolbox.lids.add(new Lid(Lid.State.BROKEN, "Red"));
+            toolbox.lids.forEach(em::persist);
+            for (Lid lid : toolbox.lids) {
+                Hinge hinge = new Hinge();
+                hinge.lid = lid;
+                em.persist(hinge);
+                toolbox.hinges.add(hinge);
+            }
+            for (boolean locked : new boolean[] {true, false}) {
+                Latch latch = new Latch(locked);
+                em.persist(latch);
+                toolbox.latches.add(latch);
+            }
+            // The boss of the last helper is not active, and the first one has no boss.
+            Helper boss = null;
+            for (boolean active : new boolean[] {true, true, false, true}) {
+                boss = new Helper(active, boss);
+                em.persist(boss);
+                toolbox.helpers.add(boss);
+            }
+            toolbox.emptyPouch = new Pouch();
+            em.persist(toolbox.emptyPouch);
+            toolbox.fullPouch = new Pouch();
+            toolbox.fullPouch.contents.add(toolbox.bolts.get(0).getNut());
+            em.persist(toolbox.fullPouch);
+            // The title must be unique, the criteria compare all manuals with the same title.
+            String title = UUID.randomUUID().toString();
+            for (int edition = 1; edition <= 2; edition++) {
+                Manual manual = new Manual(title, edition);
+                em.persist(manual);
+                toolbox.manuals.add(manual);
+            }
+            em.persist(toolbox);
+            commitTransaction(em);
+            return toolbox.id;
+        } finally {
+            closeEntityManagerAndTransaction(em);
+            clearCache();
         }
     }
 }
