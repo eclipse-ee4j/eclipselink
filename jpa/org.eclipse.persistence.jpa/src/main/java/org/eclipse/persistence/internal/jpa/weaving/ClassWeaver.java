@@ -1541,11 +1541,11 @@ public class ClassWeaver extends ClassVisitor {
                     addFetchGroupMethods(this.classDetails);
                 }
             }
-        }
-        if (classDetails.shouldWeaveREST() && classDetails.getSuperClassDetails() == null) {
-            weavedRest = true;
-            addPersistenceRestVariables();
-            addPersistenceRestMethods(classDetails);
+            if (classDetails.shouldWeaveREST() && classDetails.getSuperClassDetails() == null) {
+                weavedRest = true;
+                addPersistenceRestVariables();
+                addPersistenceRestMethods(classDetails);
+            }
         }
         if (cw != null) {
             cw.visitEnd();

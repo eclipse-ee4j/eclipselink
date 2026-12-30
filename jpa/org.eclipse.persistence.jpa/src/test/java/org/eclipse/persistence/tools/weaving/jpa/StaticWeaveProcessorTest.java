@@ -421,6 +421,29 @@ public class StaticWeaveProcessorTest {
         assertArrayEquals(first, Files.readAllBytes(source.resolve("m/Item.class")));
     }
 
+    /** The second unit, or the second run, gets a class which is already woven. */
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void restEntityIsWovenOnce(int units) throws Exception {
+        Path source = unit("src", "m.Owner", "m.Item");
+        Path xml = source.resolve("META-INF/persistence.xml");
+        String content = Files.readString(xml).replace("</persistence-unit>",
+                "<properties><property name=\"eclipselink.weaving.rest\" value=\"true\"/></properties></persistence-unit>");
+        if (units == 2) {
+            String unit = content.substring(content.indexOf("<persistence-unit "), content.indexOf("</persistence>"));
+            content = content.replace("</persistence>", unit.replace("\"static-weaving\"", "\"other\"") + "</persistence>");
+        }
+        Files.writeString(xml, content);
+        compile(source, null, OWNER, ITEM);
+
+        new StaticWeaveProcessor(source.toFile(), source.toFile()).performWeaving();
+        assertContains(source, "m/Item.class", "_persistence_getRelationships");
+        byte[] first = Files.readAllBytes(source.resolve("m/Item.class"));
+
+        new StaticWeaveProcessor(source.toFile(), source.toFile()).performWeaving();
+        assertArrayEquals(first, Files.readAllBytes(source.resolve("m/Item.class")));
+    }
+
     @Test
     void managedClassesOutsideOfTheSourceAreNoFailure() throws Exception {
         Path library = temp.resolve("library");
