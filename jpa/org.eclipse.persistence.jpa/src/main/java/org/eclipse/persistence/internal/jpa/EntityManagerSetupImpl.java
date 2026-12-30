@@ -4648,6 +4648,17 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
     }
 
+    /**
+     * INTERNAL:
+     * Return the metadata processors of a predeployed, not yet deployed unit: of its members for a composite unit.
+     */
+    public List<MetadataProcessor> getMetadataProcessors() {
+        if (compositeMemberEmSetupImpls != null) {
+            return compositeMemberEmSetupImpls.stream().flatMap(member -> member.getMetadataProcessors().stream()).toList();
+        }
+        return processor == null ? List.of() : List.of(processor);
+    }
+
     public void setCompositeEmSetupImpl(EntityManagerSetupImpl compositeEmSetupImpl) {
         this.compositeEmSetupImpl = compositeEmSetupImpl;
     }

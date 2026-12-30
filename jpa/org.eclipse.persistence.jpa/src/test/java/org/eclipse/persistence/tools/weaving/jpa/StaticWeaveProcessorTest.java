@@ -11,11 +11,14 @@
  */
 package org.eclipse.persistence.tools.weaving.jpa;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
@@ -34,6 +37,7 @@ import java.util.stream.Stream;
 import jakarta.persistence.Entity;
 
 import org.eclipse.persistence.config.SystemProperties;
+import org.eclipse.persistence.internal.jpa.weaving.StaticWeaveDirectoryOutputHandler;
 import org.eclipse.persistence.logging.AbstractSessionLog;
 import org.eclipse.persistence.logging.SessionLog;
 import org.junit.jupiter.api.AfterEach;
@@ -508,6 +512,112 @@ public class StaticWeaveProcessorTest {
     }
 
     @Test
+    void helperWithFieldOfAnnotationTypeIsNoFailure() throws Exception {
+        Path source = unit("src", "m.Owner");
+        discoverClasses(source);
+        compile(source, null, OWNER, "package m; public class Helper { jakarta.persistence.Entity entity; }");
+        makeUnreadable(source.resolve("m/Helper.class"));
+        Path target = temp.resolve("out");
+
+        new StaticWeaveProcessor(source.toFile(), target.toFile()).performWeaving();
+
+        assertSame(source, target, "m/Helper.class");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void classExcludedByCompleteXmlMetadataIsNoFailure(boolean listed) throws Exception {
+        Path source = listed ? unit("src", "m.Owner", "m.Item") : unit("src");
+        if (!listed) {
+            discoverClasses(source);
+        }
+        compile(source, null, OWNER, ITEM);
+        Files.writeString(source.resolve("META-INF/orm.xml"), """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.0">
+                <persistence-unit-metadata><xml-mapping-metadata-complete/></persistence-unit-metadata>
+                <entity class="m.Owner" access="FIELD"><attributes><id name="id"/></attributes></entity>
+                </entity-mappings>""");
+        makeUnreadable(source.resolve("m/Item.class"));
+
+        new StaticWeaveProcessor(source.toFile(), temp.resolve("out").toFile()).performWeaving();
+
+        assertWoven(temp.resolve("out"), "m/Owner.class");
+    }
+
+    @Test
+    void unlistedClassExcludedByCompositeMemberIsNoFailure() throws Exception {
+        Path source = compositeMember(OWNER, ITEM);
+        makeUnreadable(source.resolve("m/Item.class"));
+
+        weaveComposite(source);
+    }
+
+    @Test
+    void failsIfClassOfCompositeMemberIsTruncated() throws Exception {
+        Path source = compositeMember(OWNER, ITEM);
+        Path owner = source.resolve("m/Owner.class");
+        Files.write(owner, Arrays.copyOf(Files.readAllBytes(owner), 100));
+
+        StaticWeaveException e = assertThrows(StaticWeaveException.class, () -> weaveComposite(source));
+
+        assertTrue(e.getMessage().contains("m.Owner"), e.getMessage());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failsIfFieldDescriptorIsMalformed(boolean listed) throws Exception {
+        Path source = listed ? unit("src", "m.Owner") : unit("src");
+        if (!listed) {
+            discoverClasses(source);
+        }
+        compile(source, null, OWNER);
+        Path owner = source.resolve("m/Owner.class");
+        byte[] bytes = Files.readAllBytes(owner);
+        // The descriptor "J" of the id becomes an incomplete object descriptor of the same length
+        int offset = new String(bytes, StandardCharsets.ISO_8859_1).indexOf("\001\000\001J");
+        assertTrue(offset >= 0);
+        bytes[offset + 3] = 'L';
+        Files.write(owner, bytes);
+
+        StaticWeaveException e = assertThrows(StaticWeaveException.class,
+                () -> new StaticWeaveProcessor(source.toFile(), temp.resolve("out").toFile()).performWeaving());
+
+        assertTrue(e.getMessage().contains("m.Owner"), e.getMessage());
+    }
+
+    @Test
+    void resourcesAreStreamed() throws Exception {
+        Path source = unit("src", "m.Owner");
+        Path target = temp.resolve("out");
+        Files.createDirectories(target);
+        InputStream stream = new ByteArrayInputStream(new byte[] {1, 2, 3}) {
+            @Override
+            public byte[] readAllBytes() {
+                throw new AssertionError("The resource is read into memory");
+            }
+        };
+
+        new StaticWeaveDirectoryOutputHandler(source.toUri().toURL(), target.toUri().toURL())
+                .addEntry(stream, new JarEntry("resource.bin"));
+
+        assertArrayEquals(new byte[] {1, 2, 3}, Files.readAllBytes(target.resolve("resource.bin")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"out", "out.jar"})
+    void corruptSourceJarIsReported(String name) throws Exception {
+        Path source = Files.writeString(temp.resolve("source.jar"), "not a jar");
+        Path target = temp.resolve(name);
+
+        StaticWeaveException e = assertThrows(StaticWeaveException.class,
+                () -> new StaticWeaveProcessor(source.toFile(), target.toFile()).performWeaving());
+
+        assertEquals(StaticWeaveException.EXCEPTION_OPENNING_ARCHIVE, e.getErrorCode());
+        assertEquals(source.toUri().toURL().toString(), e.getResourceName());
+        assertFalse(Files.isRegularFile(target), "The target jar is created");
+    }
+
+    @Test
     void targetUrlWithoutTrailingSlash() throws Exception {
         Path source = unit("src", "m.Owner");
         compile(source, null, OWNER);
@@ -603,6 +713,34 @@ public class StaticWeaveProcessorTest {
         xml.append("<exclude-unlisted-classes>true</exclude-unlisted-classes></persistence-unit></persistence>");
         Files.writeString(root.resolve("META-INF/persistence.xml"), xml);
         return root;
+    }
+
+    /** A source which is the root of a member of a composite unit, packed to source.jar next to the composite. */
+    private Path compositeMember(String... sources) throws IOException {
+        Path source = unit("member", "m.Owner");
+        Path xml = source.resolve("META-INF/persistence.xml");
+        Files.writeString(xml, Files.readString(xml).replace("name=\"static-weaving\">", "name=\"member\">")
+                .replace("</persistence-unit>",
+                        "<properties><property name=\"eclipselink.composite-unit.member\" value=\"true\"/></properties></persistence-unit>"));
+        compile(source, null, sources);
+        return source;
+    }
+
+    private void weaveComposite(Path member) throws IOException, URISyntaxException {
+        Path jar = temp.resolve("source.jar");
+        jar(member, jar);
+        Path composite = unit("composite");
+        Path xml = composite.resolve("META-INF/persistence.xml");
+        Files.writeString(xml, Files.readString(xml)
+                .replace("</provider>", "</provider><jar-file>../source.jar</jar-file>")
+                .replace("</persistence-unit>",
+                        "<properties><property name=\"eclipselink.composite-unit\" value=\"true\"/></properties></persistence-unit>"));
+
+        StaticWeaveProcessor processor = new StaticWeaveProcessor(jar.toFile(), temp.resolve("out").toFile());
+        processor.setPersistenceInfo(composite.toFile());
+        processor.performWeaving();
+
+        assertTrue(Files.exists(temp.resolve("out/m/Owner.class")));
     }
 
     private static void discoverClasses(Path unit) throws IOException {

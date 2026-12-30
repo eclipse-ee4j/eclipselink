@@ -21,6 +21,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.nio.file.Files;
 import java.util.jar.JarEntry;
 
 import org.eclipse.persistence.internal.helper.Helper;
@@ -32,6 +33,7 @@ import org.eclipse.persistence.logging.AbstractSessionLog;
  * the class handle directory output.
  */
 public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutputHandler{
+    private URL source=null;
     private URL target=null;
 
 
@@ -39,6 +41,7 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
      * Construct an instance of StaticWeaveDirectoryOutputHandler.
      */
     public StaticWeaveDirectoryOutputHandler(URL source,URL target){
+        this.source=source;
         this.target=target;
     }
     /**
@@ -70,8 +73,21 @@ public class StaticWeaveDirectoryOutputHandler extends AbstractStaticWeaveOutput
      */
     @Override
     public void addEntry(InputStream jis,JarEntry entry) throws IOException,URISyntaxException {
-        // Source and target can be the same file, so read everything before the target is opened.
-        addEntry(entry, jis.readAllBytes());
+        File file = getTargetFile(entry.getName());
+        if (isSourceEntry(file, entry.getName())) {
+            // Read everything before the file is opened for writing
+            addEntry(entry, jis.readAllBytes());
+        } else {
+            try (FileOutputStream fos = new FileOutputStream(file)) {
+                jis.transferTo(fos);
+            }
+        }
+    }
+
+    // Whether the file to write is the one which is read, as it is when a directory is woven in place
+    private boolean isSourceEntry(File file, String name) throws IOException, URISyntaxException {
+        File sourceEntry = new File(new File(Helper.toURI(this.source)), name);
+        return file.exists() && sourceEntry.exists() && Files.isSameFile(file.toPath(), sourceEntry.toPath());
     }
 
     private File getTargetFile(String name) throws IOException {

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -112,6 +113,14 @@ public abstract class MetadataFactory {
      */
     protected boolean metadataClassExists(String className) {
         return m_metadataClasses.containsKey(className);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the classes which could not be read, with the reason.
+     */
+    public Map<String, Throwable> getReadFailures() {
+        return Map.of();
     }
 
     /**

@@ -30,6 +30,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.zip.ZipException;
 
 import org.eclipse.persistence.config.SystemProperties;
 import org.eclipse.persistence.internal.helper.Helper;
@@ -242,6 +243,14 @@ public class StaticWeaveProcessor {
      * The method performs weaving function
      */
     private void process() throws IOException,URISyntaxException{
+        // Open the source first, so that nothing is written if it is not a jar file
+        Archive sourceArchive;
+        try {
+            sourceArchive = (new ArchiveFactoryImpl()).createArchive(source, null, null);
+        } catch (ZipException e) {
+            throw StaticWeaveException.exceptionOpeningArchive(source, e);
+        }
+
         // Instantiate output handler.
         AbstractStaticWeaveOutputHandler swoh;
         if (isDirectory(this.target)) {
@@ -252,7 +261,6 @@ public class StaticWeaveProcessor {
 
         Map<String, Throwable> failures = new LinkedHashMap<>();
 
-        Archive sourceArchive =(new ArchiveFactoryImpl()).createArchive(source, null, null);
         if (sourceArchive != null) {
             try {
                 // Instantiate classloader.
@@ -287,6 +295,10 @@ public class StaticWeaveProcessor {
                         byte[] wovenBytes = null;
                         try {
                             wovenBytes = classTransformer.weave(className, classBytes);
+                            Throwable metadataFailure = wovenBytes == null ? classTransformer.getMetadataFailure(className, classBytes) : null;
+                            if (metadataFailure != null) {
+                                failures.put(className, metadataFailure);
+                            }
                         } catch (Throwable e) {
                             failures.put(className, e);
                         }
