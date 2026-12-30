@@ -21,6 +21,9 @@
 //       - 354678: Temp classloader is still being used during metadata processing
 //     06/16/2015-2.7 Tomas Kraus
 //       - 254437: Added getSystemProperty methods and fixed line separator property.
+//     12/29/2026 - Doug Clarke
+//       - #3512: use SystemProperties.SECURITY_USE_DO_PRIVILEGED,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.internal.security;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
@@ -51,7 +54,8 @@ import java.util.Set;
  * Java operations such as reflection.  Generally a security manager is not enabled in a JVM, so this is not an issue.
  * If a security manager is enabled, then either the application can be configured to have access to operations such as
  * reflection, or only EclipseLink can be given access.  If only EclipseLink is desired to be given access then
- * do privileged must be enabled through the System property "eclipselink.security.usedoprivileged"=true.
+ * do privileged must be enabled through the System property
+ * {@link SystemProperties#SECURITY_USE_DO_PRIVILEGED "eclipselink.security.usedoprivileged"}=true.
  * <p>
  * Note the usage of do privileged has major impacts on performance, so should normally be avoided.
  */
@@ -302,8 +306,9 @@ public class PrivilegedAccessHelper {
 
     /**
      * INTERNAL
-     * It will be used to set default value of property "eclipselink.security.usedoprivileged"
-     * if not passed as system property. This is used by GlassfishPlatform.
+     * It will be used to set default value of property
+     * {@link SystemProperties#SECURITY_USE_DO_PRIVILEGED "eclipselink.security.usedoprivileged"}
+     * if not passed as system property. This is used by GlassfishPlatform and WebSphere_7_Platform.
      */
     public static void setDefaultUseDoPrivilegedValue(boolean def) {
         defaultUseDoPrivilegedValue = def;
@@ -735,7 +740,8 @@ public class PrivilegedAccessHelper {
     /**
      * This method checks to see if calls should be made to doPrivileged.
      * It will only return true if a security manager is enabled,
-     * and the "eclipselink.security.usedoprivileged" property is set.
+     * and the {@link SystemProperties#SECURITY_USE_DO_PRIVILEGED "eclipselink.security.usedoprivileged"}
+     * property is set to "true" (or is not set and the server platform changed the default to true).
      * <p>
      * Note: it is not possible to run EclipseLink using doPrivileged blocks when there is no SecurityManager
      * enabled.
@@ -745,7 +751,7 @@ public class PrivilegedAccessHelper {
         // after explicit call to #setDefaultUseDoPrivilegedValue().
         if (shouldCheckPrivilegedAccess) {
             if (System.getSecurityManager() != null) {
-                String usePrivileged = AccessController.doPrivileged(new PrivilegedGetSystemProperty("eclipselink.security.usedoprivileged"));
+                String usePrivileged = AccessController.doPrivileged(new PrivilegedGetSystemProperty(SystemProperties.SECURITY_USE_DO_PRIVILEGED));
                 if (usePrivileged == null) {
                     shouldUsePrivilegedAccess = defaultUseDoPrivilegedValue;
                 } else {

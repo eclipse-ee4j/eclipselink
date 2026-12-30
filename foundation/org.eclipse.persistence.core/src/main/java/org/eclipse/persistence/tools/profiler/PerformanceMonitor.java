@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,6 +13,9 @@
 
 // Contributors:
 //     James Sutherland (Oracle) - initial API and implementation
+//     12/29/2026 - Doug Clarke
+//       - #3512: document enabling, statistics, output and profile weight,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.tools.profiler;
 
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
@@ -31,7 +35,81 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * <p><b>Purpose</b>: A tool used to provide performance monitoring information in a server environment.
+ * <p>
+ * The monitor keeps cumulative statistics for the whole session, from all threads, with low
+ * overhead. Use it to monitor a server, many threads or a long-running process. To look at
+ * the time of each single query, use {@link PerformanceProfiler} instead.
  *
+ * <p><b>Enabling the monitor</b>
+ * <p>
+ * In JPA, set the {@link org.eclipse.persistence.config.PersistenceUnitProperties#PROFILER
+ * eclipselink.profiler} property to
+ * {@link org.eclipse.persistence.config.ProfilerType#PerformanceMonitor PerformanceMonitor}:
+ * {@snippet lang="xml" :
+ * <property name="eclipselink.profiler" value="PerformanceMonitor"/>
+ * }
+ * With the native API, or in a session customizer, set it on the session with
+ * {@code session.setProfiler(new PerformanceMonitor())}. At run time, get it with
+ * {@code (PerformanceMonitor) session.getProfiler()}.
+ *
+ * <p><b>Statistics</b>
+ * <p>
+ * Each statistic has a name made of its kind and the operation, with the names of the
+ * {@link org.eclipse.persistence.sessions.SessionProfiler} constants:
+ * <ul>
+ * <li>{@code Info:} - informational values, such as {@code Info:SessionName} and
+ * {@code Info:LoginTime}.
+ * <li>{@code Counter:} - the number of times an operation happened, such as
+ * {@code Counter:CacheHits}, {@code Counter:UnitOfWorkCommits} or {@code Counter:ReadAllQuery}.
+ * <li>{@code Timer:} - the total time of an operation, in nanoseconds, such as
+ * {@code Timer:StatementExecute} or {@code Timer:ReadAllQuery}.
+ * </ul>
+ * Counters and timers are kept in total, by query class, and by query. A query is named by
+ * its class, the name of its entity class and its query name, for example
+ * {@code Timer:ReadAllQuery:example.Employee:Employee.findAll:StatementExecute} for the
+ * named query {@code Employee.findAll}. Dividing a timer by the counter of the same
+ * operation gives the average time, for example {@code Timer:ReadAllQuery} divided by
+ * {@code Counter:ReadAllQuery}.
+ * <p>
+ * Read a statistic in Java with {@link #getOperationTime(String)}, or all of them with
+ * {@link #getOperationTimings()}:
+ * {@snippet :
+ * PerformanceMonitor monitor = (PerformanceMonitor) session.getProfiler();
+ * Long time = (Long) monitor.getOperationTime("Timer:ReadAllQuery");
+ * Long count = (Long) monitor.getOperationTime("Counter:ReadAllQuery");
+ * long averageNanos = (time == null || count == null) ? 0 : time / count;
+ * }
+ * A statistic that was never recorded, for example because of the profile weight, is
+ * {@code null}.
+ *
+ * <p><b>Output</b>
+ * <p>
+ * The monitor writes all the statistics, sorted by name, to the log writer of the session
+ * ({@link org.eclipse.persistence.sessions.Session#getLog()}) whatever the log level is.
+ * With the profile weight {@code HEAVY} or {@code ALL}, it checks after each query whether
+ * {@link #getDumpTime() the dump time} (60000 ms by default) has passed since the last dump,
+ * so the dump appears with the first query after that time. With {@code NORMAL} there is no
+ * automatic dump. Call {@link #dumpResults()} to write it at any time, or
+ * {@link #setDumpTime(long)} with {@link Long#MAX_VALUE} to stop the periodic dump.
+ *
+ * <p><b>Profile weight</b>
+ * <p>
+ * {@link #setProfileWeight(int)} sets what is recorded, with the
+ * {@link org.eclipse.persistence.sessions.SessionProfiler} weights:
+ * <ul>
+ * <li>{@code NONE} records nothing.
+ * <li>{@code NORMAL} records the {@code Info} and {@code Counter} statistics, but no timers
+ * and no query execution counts.
+ * <li>{@code HEAVY} adds the query counts and times, such as {@code Counter:ReadAllQuery} and
+ * {@code Timer:ReadAllQuery}, and the timers of operations such as {@code Caching} and
+ * {@code ConnectionManagement}.
+ * <li>{@code ALL} (the default) also records the statement-level timers:
+ * {@code SqlGeneration}, {@code SqlPrepare}, {@code StatementExecute}, {@code RowFetch},
+ * {@code ObjectBuilding}, {@code QueryPreparation} and the remote session timers.
+ * </ul>
+ *
+ * @see PerformanceProfiler
+ * @see QueryMonitor
  * @since EclipseLink 2.2
  * @author James Sutherland
  */
@@ -92,7 +170,7 @@ public class PerformanceMonitor implements Serializable, Cloneable, SessionProfi
     }
 
     /**
-     * Log the results to the session's log (System.out).
+     * Log the results to the session's log (by default {@code System.out}) and flush it.
      */
     public void dumpResults() {
         this.lastDumpTime = System.currentTimeMillis();
