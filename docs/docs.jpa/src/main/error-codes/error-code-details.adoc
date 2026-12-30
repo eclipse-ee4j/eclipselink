@@ -1,0 +1,2416 @@
+////
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - cause and action text carried over from the EclipseLink
+                      User's Guide error reference and brought up to date
+    Generated with the assistance of Claude Code (Anthropic)
+////
+////
+    The introduction, cause and action text of the exception error-code reference
+    (the "Exception Error Codes" appendix of the JPA Extensions book).
+
+    ErrorCodeReference.java merges this file with the messages of the exception
+    resource bundles (<package>.i18n.<Name>ExceptionResource) when the book is
+    built, so the messages are never copied here. The build fails if:
+    - an exception resource bundle has no "== <Name>Exception" section here,
+    - a section has no bundle, or no introduction,
+    - an entry names an error code that its bundle doesn't have, and has no
+      Message:: of its own (codes whose message comes from somewhere else,
+      such as 4002, which wraps a driver exception).
+    Error codes without an entry are listed with their message only.
+
+    Format:
+    - Everything before the first section is the start of the appendix.
+    - "== <Name>Exception" starts a section; the text after it introduces the
+      exception type.
+    - "=== <code>" starts an entry, with any of "Message::", "Cause::" and
+      "Action::". A field runs until the next field, entry or section, and may
+      have several paragraphs.
+    - The text is AsciiDoc. Write a literal {0} as \{0}.
+
+    Sections are listed in the book in the order of their lowest error code.
+////
+[appendix]
+[[error-codes]]
+== Exception Error Codes
+
+Every EclipseLink exception has an error code. The exception's `toString()`
+and the log show it in a header that names the exception class, followed by
+the message, as in this example:
+
+[source,text]
+----
+Exception [EclipseLink-44] (Eclipse Persistence Services - 6.0.0.v20261229-59911b09e8): org.eclipse.persistence.exceptions.DescriptorException
+Exception Description: Missing class indicator field from database row [ROW].
+Descriptor: RelationalDescriptor(com.example.Employee --> [DatabaseTable(EMPLOYEE)])
+----
+
+Depending on the exception, more lines follow the description, such as
+`Internal Exception:` for the exception that caused it, `Error Code:` for the
+error code of the JDBC driver, `Mapping:` and `Descriptor:`, or `Call:` and
+`Query:`. The code is also returned by `EclipseLinkException.getErrorCode()`.
+With JPA, EclipseLink exceptions usually reach the application as the cause
+of a `jakarta.persistence.PersistenceException`.
+
+This appendix lists the error codes of each exception type, in the order of
+their numbers. The codes and messages come from the exception resource
+bundles, plus a few codes whose message the implementation supplies directly,
+such as 180 and 4002. Each code shows the message of the exception, where
+\{0}, \{1} and so on stand for the values that are filled in when the
+exception is thrown. Where they are known, the cause of the error and the
+action to take follow the message. A few exception types build all of their
+messages in code and have no resource bundle, so they are not listed here; for
+example `org.eclipse.persistence.dynamic.DynamicException` (codes 51000 to
+51008) names the problem in its message.
+
+== DescriptorException
+
+A descriptor or one of its mappings is configured incorrectly, or EclipseLink can't use it to get or set an attribute. Most of these exceptions are thrown while the session logs in and initializes its descriptors, whether the mappings come from JPA annotations, XML mapping files or Java code. The message names the descriptor and, where one is involved, the mapping. With JPA, the exception usually reaches the application wrapped in a `PersistenceException` from `Persistence.createEntityManagerFactory` or from the first `EntityManagerFactory.createEntityManager` call.
+
+=== 1
+Cause:: attributeName is not declared as type ValueHolderInterface, but the mapping uses indirection. The mapping is set to use indirection, but the related attribute is not defined as type ValueHolderInterface. It is raised on foreign reference mappings.
+Action:: If you want to use indirection on the mapping, change the attribute to type ValueHolderInterface. Otherwise, change the mapping associated with the attribute so that it does not use indirection.
+
+=== 2
+Cause:: attributeName is declared as type ValueHolderInterface, but EclipseLink is unable to use indirection. The attribute is defined to be of type ValueHolderInterface, but the mapping is not set to use indirection. It is raised on foreign reference mappings.
+Action:: If you do not want to use indirection on the mapping, change the attribute so it is not of type ValueHolderInterface. Otherwise, change the mapping associated with the attribute to use indirection.
+
+=== 6
+Cause:: The attribute name is missing or not specified in the mapping definition.
+Action:: Specify the attribute name in the mapping by calling the method setAttributeName(String attributeName).
+
+=== 7
+Cause:: The attribute of a collection mapping (one-to-many, many-to-many, direct collection or aggregate collection) is not declared as a type that implements the collection or map type that the container policy of the mapping needs, \{1}. It is raised when the mapping does not use indirection.
+Action:: Declare the attribute as a `Collection`, `List`, `Set` or `Map` that matches the mapping, or change the container type of the mapping.
+
+=== 8
+Cause:: The descriptor uses inheritance, but neither a class indicator field nor a class extraction method is set. EclipseLink needs one of them to know which subclass to build from a database row.
+Action:: Set either a class indicator field or class extraction method.
+
+=== 9
+Cause:: The direct field name from the target table is not set in the direct collection mapping.
+Action:: Specify the direct field name by calling the method setDirectFieldName(String fieldName).
+
+=== 10
+Cause:: The field name is not set in the mapping. It is raised from direct to field mapping, array mapping, and structure mapping.
+Action:: Specify the field name by calling the method setFieldName(String fieldName).
+
+=== 11
+Cause:: One-to-one mapping foreign key is defined incorrectly. Multiple foreign key fields were set for one-to-one mapping by calling the method setForeignKeyFieldName(String fieldName).
+Action:: Use the method addForeignKeyFieldName(String sourceForeignKeyName, String targetPrimaryKeyFieldName) to add multiple foreign key fields.
+
+=== 12
+Cause:: The descriptor has been set not to use identity map, but the existence checking is set to be performed on identity map: the descriptor must use an identity map to use the Check cache does exist option.
+Action:: Either use identity map, or set the existence checking to some other option.
+
+=== 13
+Cause:: EclipseLink is unable to access the attributeName instance variable in object objectName. The instance variable in the domain object is not accessible. This exception is raised when EclipseLink tries to access the instance variable using the java.lang.reflect Java package. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 14
+Cause:: EclipseLink is unable to clone the object domainObject because the clone method methodName is not accessible. The method name specified using useCloneCopyPolicy(String cloneMethodName) or the clone() method to create the clone on the domain object, is not accessible by EclipseLink using Java reflection. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 15
+Cause:: The domain class does not define a public default constructor, which EclipseLink needs to create new instances of the domain class.
+Action:: Define a public default constructor or use a different instantiation policy.
+
+=== 16
+Cause:: The descriptor callback method eventMethodName with DescriptorEvent as an argument is not accessible. This exception is raised when EclipseLink tries to access the event method using Java reflection. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 17
+Cause:: Attempt to invoke inaccessible methodName on the object objectName. The underlying getter method to access an attribute in the domain object is not accessible. This exception is raised when EclipseLink tries to access an attribute through a method using the java.lang.reflect Java package. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 18
+Cause:: The method used by the transformation mapping using a value holder is invalid. This exception is raised when EclipseLink tries to access the method using Java reflection. The problem occurs when the method base valueholder is instantiated.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 19
+Cause:: On transformation mapping, the underlying attribute method that is used to retrieve values from the database row while reading the transformation mapped attribute is not accessible.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 20
+Cause:: On transformation mapping, the method methodName that is used to retrieve value from the object while writing the transformation mapped attribute is not accessible. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 21
+Cause:: EclipseLink is unable to extract data row, because EclipseLink cannot access the row specified in the databaseRow argument of the method. The method to extract class from row on the domain object is not accessible. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 22
+Cause:: EclipseLink is unable to create a new instance, because the method methodName that creates instances on the domain class is not accessible. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 23
+Cause:: The descriptor callback method eventMethodName with Session as an argument is inaccessible. This exception is raised when EclipseLink tries to access the event method using Java reflection. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 24
+Cause:: The attributeName instance variable in the object objectName is not accessible through Java reflection. The error is raised by Java, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 25
+Cause:: EclipseLink is unable to invoke a method setMethodName on the object with parameter parameter. The attribute’s set accessor method is not accessible through Java reflection. The error is raised by Java and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 26
+Cause:: EclipseLink is unable to get a value for an instance variable attributeName of type typeName from the object. The specified object is not an instance of the class or interface declaring the underlying field. An object is accessed to get the value of an instance variable that does not exist.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 27
+Cause:: EclipseLink is unable to invoke method methodName on the object objectName. The get accessor method declaration on the domain object differs from the one that is defined. The number of actual and formal parameters differ, or an unwrapping conversion has failed.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 28
+Cause:: The method that the method-based proxy uses in a transformation mapping is receiving invalid arguments when the valueholder is being instantiated. This exception is raised when EclipseLink tries to access the method using the java.lang.reflect Java package.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 29
+Cause:: The number of actual and formal parameters differs, or an unwrapping conversion has failed. On transformation mapping, the method used to retrieve values from the database row while reading the transformation mapped attribute is getting an invalid argument.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 30
+Cause:: The number of actual and formal parameters differs for method methodName, or an unwrapping conversion has failed. On transformation mapping, the method used to retrieve value from the object while writing the transformation mapped attribute is getting an invalid argument. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 31
+Cause:: The number of actual and formal parameters for the descriptor callback method eventMethodName differs, or an unwrapping conversion has failed. The callback event method is invoked with an invalid argument. This exception is raised when EclipseLink tries to invoke the event method using Java reflection. The error is a purely Java exception, and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 32
+Cause:: An invalid value is being assigned to the attribute instance variable. EclipseLink is unable to set a value for an instance variable attributeName of type typeName in the object. The specified object is not an instance of the class or interface that is declaring the underlying field, or an unwrapping conversion has failed. EclipseLink assigns value by using Java reflection. Java raises the error and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 33
+Cause:: An illegal argument is being passed to the attribute’s set accessor method. EclipseLink is unable to invoke method setMethodName on the object. The number of actual and formal parameters differs, or an unwrapping conversion has failed. Java raises the error and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 34
+Cause:: EclipseLink could not create a new instance of the class with its default constructor, because the class is abstract, an interface, an array class, a primitive type or `void`, or because the constructor threw an exception. Java raises the error and EclipseLink wraps only the reflection exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 35
+Cause:: Applications should never encounter this exception. This exception usually occurs at the time of developing EclipseLink, although in cases, where you write new mapping, it is possible to get this exception. In direct collection mapping and many-to-many mapping, the target table and relational table are populated at the end of the commit process, and if a data modification event is sent to any other mapping, then this exception is raised.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 36
+Cause:: An application should never encounter this exception. This exception usually occurs at the time of developing EclipseLink, although in cases, where you write new mappings, it is possible to get this exception. In direct collection mapping and many-to-many mapping, the target table and relational table are populated at the end of the commit process, and if a data modification event is sent to these two mappings with wrong event code, then this exception is raised.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 37
+Cause:: An application should never encounter this exception. This exception usually occurs at the time of developing EclipseLink. The exception means that the descriptor event manager does not support the event code passed in the event.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 38
+Cause:: The identity map constructor failed because an invalid identity map was specified. The identity map class given in the descriptor cannot be instantiated. The exception is a Java exception that is raised by a Java reflection when EclipseLink instantiates the identity map class. EclipseLink wraps only the Java exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 39
+Cause:: The descriptor does not define a Java class. The Java class is not specified in the descriptor.
+Action:: Specify the Java class.
+
+=== 40
+Cause:: A descriptor for the referenced interface is not added to the session.
+Action:: Add that descriptor to the session.
+
+=== 41
+Cause:: A non-read-only mapping is not defined for the sequence number field. A mapping is required so that EclipseLink can put and extract values for the primary key.
+Action:: Define a mapping.
+
+=== 43
+Cause:: EclipseLink is missing the class for indicator field value classFieldValue of type type. There was no class entry found in the inheritance policy for the indicator field value that was read from the database. It is likely that the method addClassIndicator(Class class, Object typeValue) was not called for the field value. The class and typeValue are stored in a hash table, and later the class is extracted from the hash table by passing typeValue as a key. Because Integer(1) is not equivalent to Float(1), this exception occurs when the type of typeValue is incorrectly specified.
+Action:: Verify the descriptor.
+
+=== 44
+Cause:: The class indicator field is missing from the database row that was read from the database. This is performed in the inheritance model where after reading rows from the database, child domain objects are to be constructed depending upon the type indicator values.
+Action:: Verify the printed row for correct spelling.
+
+=== 45
+Cause:: EclipseLink is missing a mapping for field; a mapping for the field is not specified.
+Action:: Define a mapping for the field.
+
+=== 46
+Cause:: A mapping for the primary key is not specified. There should be one non-read-only mapping defined for the primary key field.
+Action:: Define a mapping for the primary key.
+
+=== 47
+Cause:: The multiple table primary key mapping is not specified when a custom multiple table join is used. If multiple tables are specified in the descriptor and the join expression is customized, then the primary keys for all the tables must be specified. If the primary keys are not specified, then the exception occurs.
+Action:: Call `addForeignKeyFieldNameForMultipleTable(String sourceForeignKeyFieldName, String targetPrimaryKeyFieldName)` on the descriptor for each table. With JPA, set the `pkJoinColumns` of the `@SecondaryTable`.
+
+=== 48
+Cause:: Multiple writable mappings for the field fieldName are defined in the descriptor. Exactly one must be defined as writable; the others must be specified as read-only. When multiple write mappings are defined for the field, EclipseLink is unable to choose the appropriate mapping for writing the value of the field in the database row. Therefore, the exception is raised during the validation process of descriptors. The most common cause of this problem is when the field has direct-to-field mapping, as well as one-to-one mapping. In this case, the one-to-one mapping must either be read-only or a target foreign key reference.
+Action:: Make one of those mappings read-only.
+
+=== 49
+Cause:: The attribute transformation method name in the transformation mapping is not specified. This method is invoked internally by EclipseLink to retrieve value to store in the domain object.
+Action:: Define a method and set the method name on the mapping by calling the method setAttributeTransformation(String methodName).
+
+=== 50
+Cause:: No field name is specified in direct-to-field mapping.
+Action:: Set the field by calling setFieldName(String fieldName).
+
+=== 51
+Cause:: Neither the selection criteria nor the foreign keys were specified on one-to-one mapping. If the selection criterion is not specified, then EclipseLink tries to build one from the foreign keys specified in the mapping.
+Action:: Specify the fields.
+
+=== 52
+Cause:: No reference key from the reference table is specified in the direct collection mapping.
+Action:: Specify the fields by calling the method setReferenceKeyFieldName(String fieldName).
+
+=== 53
+Cause:: The relation table name is not set in this many-to-many mapping.
+Action:: Set the relation table name by calling the method setRelationTableName(String tableName).
+
+=== 54
+Cause:: There are no source relation keys specified in this many-to-many mapping.
+Action:: Add source relation keys to the mapping.
+
+=== 55
+Cause:: EclipseLink cannot find the descriptor callback method on the domain class. It must take a Session or a DescriptorEvent as its argument. EclipseLink tries to invoke the method using Java reflection. It is a Java exception and EclipseLink is wrapping only the main exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 56
+Cause:: EclipseLink cannot find the method methodName(Record databaseRow) or methodName(Record databaseRow, Session session). EclipseLink wraps the Java reflection exception that is caused when the method is being created from the method name. This method is set by calling `setAttributeTransformation(String methodName)` on the transformation mapping.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 57
+Cause:: The constructor is inaccessible to EclipseLink. EclipseLink wraps the Java reflection exception that is caused when it is creating a new instance of the domain.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 58
+Cause:: EclipseLink failed to find a method with signature methodName() or methodName(org.eclipse.persistence.sessions.Session). EclipseLink wraps the Java reflection exception that was raised by its attempt to create a Method type (java.lang.reflect) from the method names in the transformation mapping.
+Action:: Ensure that the method methodName is defined on the domain class that owns the attribute mapped by the transformation mapping.
+
+=== 59
+Cause:: The instance variable attributeName is not defined in the domain class, or it is not accessible. EclipseLink wraps the Java reflection exception that is caused when it is creating a Field type (java.lang.reflect.Field) from the attribute name.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 60
+Cause:: The method setMethodName or getMethodName is not defined for the attribute in the domain class javaClassName, or it is not accessible. EclipseLink wraps the Java reflection exception that is caused when it is creating a Method type from the method name.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 61
+Cause:: The static class extraction method methodName(Record databaseRow) does not exist, or is not accessible. A Java reflection exception wrapped in an EclipseLink exception is raised when a class extraction method is being created from the method name in the inheritance policy.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 62
+Cause:: The clone method methodName() does not exist, or is not accessible. A Java reflection exception wrapped in an EclipseLink exception is raised when a method to create clones is being created from the method name in the copy policy.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 63
+Cause:: The instance creation method methodName() does not exist, or is not accessible. A Java reflection exception wrapped in an EclipseLink exception is raised when a method to create the new instance is being created from the method name in the instantiation policy.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 64
+Cause:: The foreign keys in the target table are not specified in one-to-many mappings. These fields are not required if a selection criterion is given in the mapping, but otherwise they must be specified.
+Action:: Set target foreign keys or selection criteria.
+
+=== 65
+Cause:: There are no target relation keys specified in many-to-many mappings.
+Action:: Call method addTargetRelationKeyFieldName(String targetRelationKeyFieldName, String targetPrimaryKeyFieldName) to set the fields.
+
+=== 66
+Cause:: Attempt to deserialize an object from the byte array that is read from the database. The exception is raised when the serialized object mapping is converting the byte array into an object.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 67
+Cause:: Attempt to serialize an object into a byte array. The exception is raised when a serialized object mapping is converting the object into a byte array.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 68
+Cause:: The value of the aggregate in the source object object is null. Null values are not allowed for aggregate mappings unless allow null is specified in the aggregate mapping.
+Action:: Call `allowNull()` on the aggregate mapping, or make sure that the aggregate value is never null.
+
+=== 69
+Cause:: An object is accessed to get the value of an instance variable through Java reflection. This exception is raised only on some JVMs.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 70
+Cause:: The getter method is invoked to get the value of an attribute through Java reflection. This exception is raised only on some JVM.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 71
+Cause:: A NullPointerException has been raised while setting the value of the attributeName instance variable in the object to value. An object is accessed to set the value of an instance variable through Java reflection. This exception is raised only on some JVMs.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 72
+Cause:: A NullPointerException has been raised while setting the value through setMethodName method in the object with an argument argument. The set accessor method is invoked to set the value of an attribute through Java reflection. This exception is raised only on some JVMs.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 73
+Cause:: EclipseLink is unable to find the descriptor for the parent class. The descriptor of a subclass has no parent descriptor.
+Action:: Set the parent class on the subclass descriptor with `descriptor.getInheritancePolicy().setParentClass(...)`, and make sure the parent class has a descriptor in the session.
+
+=== 74
+Cause:: The primary key fields are not set for this descriptor.
+Action:: Add primary key field names using method setPrimaryKeyFieldName(String fieldName).
+
+=== 75
+Cause:: The reference class is not specified in the foreign reference mapping.
+Action:: Set the reference class by calling the method setReferenceClass(Class aClass).
+
+=== 77
+Cause:: The referenced descriptor for class className is not set to an aggregate descriptor. An aggregate mapping should always reference a descriptor that is aggregate.
+Action:: Call the method descriptorIsAggregate on the referenced descriptor.
+
+=== 78
+Cause:: The table for the reference field is not the reference table. If the reference field name that is specified in the direct collection mapping is qualified with the table name, then the table name should match the reference table name.
+Action:: Qualify the field with the proper name, or change the reference table name.
+
+=== 79
+Cause:: The reference table name in the direct collection mapping is not specified.
+Action:: Use the method setReferenceTableName(String tableName) on the mapping to set the table name.
+
+=== 80
+Cause:: The table for the relation key field is not the relation table. If the source and target relation fields names that are specified in the many-to-many mapping are qualified with the table name, then the table name should match the relation table name.
+Action:: Qualify the field with the proper name, or change the relation table name.
+
+=== 81
+Cause:: The method attributeMethodName that is specified in the transformation mapping does not have a return type set in the attribute, as it should because this method is used to extract value from the database row.
+Action:: Verify the method and make appropriate changes.
+
+=== 82
+Cause:: The descriptor callback method with DescriptorEvent as an argument is not accessible. Java raises a security exception when a Method type is created from the method name using Java reflection. The method is a descriptor event callback on the domain object that takes DescriptorEvent as its parameter.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 83
+Cause:: The descriptor callback method with Session as an argument is not accessible. Java raises a security exception when a Method type is created from the method name using Java reflection. The method is a descriptor event callback on the domain object, which takes class and session as its parameters.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 84
+Cause:: Access to the method methodName(Record databaseRow) or methodName(Record databaseRow, Session session) has been denied. Java raises a security exception when a Method type is created from the attribute method name using Java reflection. The attribute method that is specified in the transformation mapping is used to extract value from the database row and set by calling setAttributeTransformation(String methodName).
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 85
+Cause:: EclipseLink failed to find a method with signature methodName() or methodName(org.eclipse.persistence.sessions.Session). Java raises a security exception when a Method type is created from the method name using Java reflection. These are the methods that extract the field value from the domain object in the transformation mapping.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 86
+Cause:: Access to the instance variable attributeName in the class javaClassName is denied. Java raises a security exception when creating a Field type from the given attribute name using Java reflection.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 87
+Cause:: The methods setMethodName and getMethodName in the object javaClassName are inaccessible. Java raises a security exception when creating a Method type from the given attribute accessor method name using Java reflection.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 88
+Cause:: The static class extraction method methodName(Record databaseRow) is not accessible. Java raises a security exception when creating a Method type from the given class extraction method name using Java reflection. The method is used to extract the class from the database row in the inheritance policy.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 89
+Cause:: The clone method methodName() is inaccessible. Using ClassDescriptor method useCloneCopyPolicy (java.lang.String methodName), you can specify that the creation of clones within a unit of work is done by sending the methodName method to the original object. If the clone method methodName with no arguments is inaccessible (your application does not have sufficient privileges to call the method), Java raises a security exception when reflectively accessing the method with the given method name using the java.lang.reflect Java package.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 90
+Cause:: The instance creation method methodName() is inaccessible. Using any of the ClassDescriptor methods useFactoryInstantiationPolicy (java.lang.Class factoryClass, java.lang.String methodName), useFactoryInstantiationPolicy (java.lang.Class factoryClass, java.lang.String methodName, java.lang.String factoryMethodName), useFactoryInstantiationPolicy (java.lang.Object factory, java.lang.String methodName), or useMethodInstantiationPolicy(java.lang.String staticMethodName), you can specify how new instances are created. If any of the methods or factory methods are inaccessible (your application does not have sufficient privileges to call the method), Java raises a security exception when reflectively accessing the method with the given method name using the java.lang.reflect Java package.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 91
+Cause:: Either the sequenceNumberName or the sequenceNumberFieldName property is not set. To use sequence-generated IDs, both the sequenceNumberName and sequenceNumberFieldName properties must be set for the descriptor.
+Action:: To use sequence-generated IDs, set both the sequence number name and field name properties.
+
+=== 92
+Cause:: The size of the primary keys on the target table does not match the size of the foreign keys on the source in one-to-one mapping.
+Action:: Verify the mapping and the reference descriptor’s primary keys.
+
+=== 93
+Cause:: The table tableName is not present in the descriptor.
+Action:: Verify the qualified field names that are specified in the mappings and descriptor so that any fields that are qualified with the table name reference the correct table.
+
+=== 94
+Cause:: No table is specified in the descriptor. The descriptor must have a table name defined.
+Action:: Call the method addTableName(String tableName) or setTableName(String tableName) to set the tables on the descriptor.
+
+=== 96
+Cause:: The size of the foreign keys on the target table does not match the size of the source keys on the source table in the one-to-many mapping.
+Action:: Verify the mapping.
+
+=== 97
+Cause:: EclipseLink has encountered a problem in cloning the object domainObject clone method. The methodName triggered an exception. Java raises this exception when the cloned object is invoked while the object is being cloned. The clone method is specified on the copy policy that is usually invoked to create clones in unit of work.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 98
+Cause:: The descriptor event method eventMethodName(DescriptorEvent) threw an exception when EclipseLink invoked it with Java reflection.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 99
+Cause:: The method methodName on the object objectName is throwing an exception. Java is throwing an exception while getting an attribute value from the object through a method accessor.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 100
+Cause:: A method has raised an exception. Java raises this exception while instantiating a method based proxy and instantiating transformation mapping.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 101
+Cause:: The underlying method raises an exception. Java is throwing an exception while invoking an attribute transformation method on transformation mapping. The method is invoked to extract value from the database row to set into the domain object.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 102
+Cause:: The method methodName is throwing an exception. Java is throwing exception while invoking field transformation method on transformation mapping. The method is invoked to extract value from the domain object to set into the database row.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 103
+Cause:: EclipseLink encountered a problem extracting the class type from row rowName while invoking a class extraction method.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 104
+Cause:: EclipseLink is unable to create a new instance. The creation method methodName caused an exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 105
+Cause:: The underlying descriptor callback method eventMethodName(Session session) raises an exception. Java is throwing an exception while invoking a descriptor event method that takes a session as its parameter.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 106
+Cause:: The method setMethodName on the object raises an exception. Java is throwing an exception while invoking a set accessor method on the domain object to set an attribute value into the domain object.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 108
+Cause:: The indicator value is not found in the class indicator mapping in the parent descriptor for the class.
+Action:: Verify the addClassIndicator(Class childClass, Object typeValue) on the inheritance policy.
+
+=== 109
+Cause:: The child descriptor has a write-lock field defined. This is unnecessary, because it inherits any required locking from the parent descriptor.
+Action:: Check your child descriptor, and remove the field.
+
+=== 110
+Cause:: The descriptor for the reference class className is missing from the mapping.
+Action:: Verify the session to see if the descriptor for the reference class was added.
+
+=== 111
+Cause:: Multiple table primary key field names are not fully qualified. These field names are given on the descriptor if it has more than one table.
+Action:: Specify the field names with the table name.
+
+=== 112
+Cause:: Attempt to enter more than one table through this method.
+Action:: Use the method addTableName(String tableName) to add multiple tables to the descriptor.
+
+=== 113
+Cause:: The constructor is inaccessible. Java is throwing this exception while invoking a default constructor to create new instances of the domain object.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 114
+Cause:: The new instance methodName creation method is inaccessible. Java is throwing an exception while calling a method to build a new instance of the domain object. This method is given by the user to override the default behavior of creating new instances through a class constructor.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 115
+Cause:: The field conversion value for the attribute value attributeValue was not given in the object type mapping.
+Action:: Verify the attribute value, and provide a corresponding field value in the mapping.
+
+=== 116
+Cause:: The attribute conversion value for the fieldValue was not given in the object type mapping.
+Action:: Verify the field value, and provide a corresponding attribute value in the mapping.
+
+=== 118
+Cause:: The domain object className cannot have a read-only mapping for the write-lock fields when the version value is stored in the object.
+Action:: Verify the mappings on the write-lock fields.
+
+=== 119
+Cause:: The domain object className does not have a read-only mapping for the write-lock fields when the version value is stored in the cache.
+Action:: Verify the mappings on write-lock fields.
+
+=== 120
+Cause:: The query key queryKeyName is defined in the parent descriptor, but not in the child descriptor. The descriptor has not defined the abstract query key.
+Action:: Define the query key in every child descriptor of the parent descriptor.
+
+=== 122
+Cause:: The string given to `setExistenceChecking(String token)` is not one of the existence checking options.
+Action:: Use one of `Check cache`, `Check database`, `Assume existence` or `Assume non-existence`. With JPA, use `@ExistenceChecking`.
+
+=== 125
+Cause:: The mapping for the attribute getAttributeName() uses indirection and must be initialized to a new value holder.
+Action:: Ensure that the mapping uses indirection and that the attribute is initialized to a new value holder.
+
+=== 126
+Cause:: No subclass matches this class theClass when inheritance is in aggregate relationship mapping.
+Action:: Verify the subclass and the relationship mapping.
+
+=== 127
+Cause:: The return type of the method used to get the attribute getAttributeName() of a mapping is not declared as type ValueHolderInterface, but the mapping is using indirection.
+Action:: Verify that the method used to get the attribute named getAttributeName() of DatabaseMapping returns a value holder, or change the mapping so it does not use indirection.
+
+=== 128
+Cause:: The return type of the method used to get the attribute getAttributeName() of DatabaseMapping is declared as type ValueHolderInterface, but the mapping is not using indirection.
+Action:: Ensure that the mapping is using indirection, or change the return type from value holder.
+
+=== 129
+Cause:: The parameter of the set method of the attribute is not declared as type ValueHolderInterface, but the mapping uses indirection.
+Action:: Ensure that the set method parameter is declared as a valueholder, or change the mapping so it does not use indirection.
+
+=== 130
+Cause:: The parameter of the set method of the attribute is declared as type ValueHolderInterface, but the mapping does not use indirection.
+Action:: Ensure that the mapping is changed to use indirection, or that the method parameter is not declared as a value holder.
+
+=== 131
+Cause:: The get method of the attribute of a collection mapping doesn't return a type that implements the collection or map type that the mapping needs.
+Action:: Declare the return type of the get method as a `Collection`, `List`, `Set` or `Map` that matches the mapping.
+
+=== 133
+Cause:: The set method of the attribute of a collection mapping doesn't take a type that implements the collection or map type that the mapping needs as its parameter.
+Action:: Declare the parameter of the set method as a `Collection`, `List`, `Set` or `Map` that matches the mapping.
+
+=== 135
+Cause:: The table in the multiple table foreign key relationship refers to an unknown table.
+Action:: Verify the table name.
+
+=== 138
+Cause:: The attribute getAttributeName() of DatabaseMapping is not declared as a supertype of validTypeName, but the mapping is using transparent indirection.
+Action:: Verify the attribute’s type and the mapping setup.
+
+=== 139
+Cause:: The return type of the method used to get the attribute getAttributeName() of DatabaseMapping is not declared as a super-type of validTypeName, but the mapping is using transparent indirection.
+Action:: Verify the attribute’s type and the mapping setup.
+
+=== 140
+Cause:: The parameter type of the method used to set the attribute getAttributeName() of DatabaseMapping is not declared as a supertype of validTypeName, but the mapping is using transparent indirection.
+Action:: Verify the attribute’s type and the mapping setup.
+
+=== 141
+Cause:: The field fieldname is not present in the table tableName in the database.
+Action:: Verify the field name for the attribute.
+
+=== 142
+Cause:: The table whose name is provided by the Descriptor method getTableName is not present in the database.
+Action:: Verify the table name for the descriptor.
+
+=== 143
+Cause:: The multiple table insert order vector specified the Descriptor method getMultipleTableInsertOrder has fewer or more tables than are specified in the Descriptor method getTables. All the tables must be included in the insert order vector.
+Action:: Ensure that all table names for the descriptor are present and that there are no extra tables.
+
+=== 144
+Cause:: Transparent indirection is being used with a mapping other than a CollectionMapping.
+Action:: Verify the mapping. It must be a collection mapping.
+
+=== 145
+Cause:: The indirect container class does not implement the constructor.
+Action:: Implement the constructor for the container.
+
+=== 146
+Cause:: EclipseLink is unable to instantiate the indirect container class using the constructor.
+Action:: Validate the constructor for the indirect container class.
+
+=== 148
+Cause:: The container policy is incompatible with transparent indirection.
+Action:: Change the container policy to be compatible with transparent indirection, or do not use transparent indirection.
+
+=== 149
+Cause:: NoIndirectionPolicy object calls this method.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 150
+Cause:: The mapping for the attribute getAttributeName() of DatabaseMapping uses transparent indirection and must be initialized to an appropriate container.
+Action:: Initialize the mapping to an appropriate container.
+
+=== 151
+Cause:: An invalid mapping operation has been used.
+Action:: See the documentation for valid mapping operations.
+
+=== 152
+Cause:: An invalid indirection policy operation has been used.
+Action:: See the documentation for valid indirection policy operations.
+
+=== 153
+Cause:: The reference descriptor for className is not set to an aggregate collection descriptor.
+Action:: Set the reference descriptor to an aggregate collection descriptor.
+
+=== 154
+Cause:: An invalid indirection container class has been used.
+Action:: Verify the container class.
+
+=== 155
+Cause:: The mapping does not include a foreign key field linked to the primary key field.
+Action:: Link the foreign key to the appropriate primary key.
+
+=== 156
+Cause:: The structure name is not set.
+Action:: Set the structure name appropriately.
+
+=== 157
+Cause:: A relational descriptor was asked to use a feature of non-relational (EIS or XML) descriptors.
+Action:: Use an EIS or XML descriptor for non-relational data.
+
+=== 158
+Cause:: The parent class of the descriptor's inheritance policy is the descriptor's own class.
+Action:: Set the parent class to the superclass of the descriptor's class.
+
+=== 160
+Cause:: The attribute was not specified in the list of interfaces given to use proxy indirection.
+Action:: Verify the attribute.
+
+=== 161
+Cause:: The get method of an attribute that uses proxy indirection returns a type that is not one of the interfaces given to `useProxyIndirection()`.
+Action:: Ensure that the return type of the get method is one of the proxy interfaces, or add it to the interfaces given to `useProxyIndirection()`.
+
+=== 162
+Cause:: The parameter for the setter method is incorrect for the indirection type.
+Action:: Ensure that the parameter type of the setter method is correct for the indirection policy.
+
+=== 163
+Cause:: The container policy is invalid for the collection type.
+Action:: Ensure that the container policy is correct for the collection type.
+
+=== 164
+Cause:: The amendment method that is provided is invalid, not public, or cannot be found.
+Action:: Ensure that the amendment method is public, static, returns void, and has a single argument of type `ClassDescriptor`.
+
+=== 165
+Cause:: The specified amendment method threw an exception.
+Action:: Examine the returned exception for further information.
+
+=== 166
+Cause:: There is no mapping for the attribute.
+Action:: Validate the mapping and attribute.
+
+=== 167
+Cause:: A valid constructor was not found for the indirection container class.
+Action:: Add a default constructor or a constructor with a ValueHolderInterface in the container class.
+
+=== 168
+Cause:: The default constructor of the class threw an exception when EclipseLink called it to create a new instance.
+Action:: Inspect the internal exception, and fix the constructor.
+
+=== 169
+Cause:: The default constructor of the factory class of the instantiation policy threw an exception.
+Action:: Inspect the internal exception, and fix the constructor.
+
+=== 170
+Cause:: The default constructor of the factory class of the instantiation policy is not accessible.
+Action:: Make the constructor public.
+
+=== 171
+Cause:: The factory class of the instantiation policy has no public default constructor, or the constructor threw an exception.
+Action:: Add a public default constructor to the factory class, or inspect the internal exception.
+
+=== 172
+Cause:: The factory class of the instantiation policy has no default constructor.
+Action:: Add a public default constructor to the factory class.
+
+=== 173
+Cause:: The default constructor of the factory class of the instantiation policy is not accessible.
+Action:: Make the constructor public, or inspect the internal exception.
+
+=== 174
+Cause:: The method that creates the factory of the instantiation policy is not accessible.
+Action:: Make the method public, or inspect the internal exception.
+
+=== 175
+Cause:: The method that creates the factory of the instantiation policy threw an exception.
+Action:: Inspect the internal exception.
+
+=== 176
+Cause:: The method that creates the factory of the instantiation policy is not accessible.
+Action:: Make the method public, or inspect the internal exception.
+
+=== 177
+Cause:: Mapping is missing for the attribute attributeName.
+Action:: The attribute must be mapped.
+
+=== 178
+Cause:: Cannot find mapping for an attribute attributeName in an entity bean beanName.
+Action:: Map the attribute.
+
+=== 179
+Cause:: The attribute uses bidirectional relationship maintenance, but has ContainerPolicy, which does not support it.
+Action:: The attribute must be mapped with a different collection type.
+
+=== 180
+Message:: Reference descriptor cannot be aggregate.
+Cause:: A relationship mapping, such as a one-to-one or one-to-many mapping, refers to a class whose descriptor is an aggregate (an embeddable). Only an aggregate collection mapping can refer to an aggregate descriptor.
+Action:: Map an embeddable attribute with an aggregate object mapping (`@Embedded`) or an aggregate collection or element collection mapping, or make the target class an entity.
+
+=== 181
+Cause:: The AttributeTransformer class cannot be found.
+Action:: Ensure that the AttributeTransformer class exists and is on the classpath.
+
+=== 182
+Cause:: The FieldTransformer class cannot be found.
+Action:: Ensure that the FieldTransformer class exists and is on the classpath.
+
+=== 183
+Cause:: Invalid use of a class className as an AttributeTransformer.
+Action:: Examine the internal exception stack trace and make the appropriate correction.
+
+=== 184
+Cause:: Invalid use of a class className as a FieldTransformer.
+Action:: Do not use the class as a FieldTransformer.
+
+=== 185
+Cause:: ReturningPolicy contains field with two different types.
+Action:: The field was added to ReturningPolicy twice with different types. The field must be added to ReturningPolicy once. You must remove excessive addFieldForInsert and/or addInsertField calls.
+
+=== 186
+Cause:: ReturningPolicy contains field that has been added twice using addInsertField and addInsertFieldReturnOnly.
+Action:: A field must be added to ReturningPolicy only once. You must remove excessive addField calls.
+
+=== 187
+Cause:: ReturningPolicy contains field with type Type, but the same field in descriptor has type differentType.
+Action:: Specify field type in addField method only in the event that it cannot be obtained from the descriptor.
+
+=== 188
+Cause:: ReturningPolicy contains unmapped field fieldName that requires type.
+Action:: You must specify field type in the addField method.
+
+=== 189
+Cause:: ReturningPolicy contains mapped field fieldName that requires type.
+Action:: You must specify field type in the addField method.
+
+=== 190
+Cause:: ReturningPolicy contains a field that is mapped with unsupported mapping.
+Action:: You cannot use ReturningPolicy with this field. Do not add it to ReturningPolicy.
+
+=== 191
+Cause:: ReturningPolicy contains a field fieldName that is not supported. Field is either sequence field, class type indicator, or used for locking.
+Action:: You cannot use ReturningPolicy with this field. Do not add it to ReturningPolicy.
+
+=== 192
+Cause:: ReturningPolicy contains a field fieldName, but custom query queryName does not output it.
+Action:: Update the custom query so that it outputs a value for this field.
+
+=== 193
+Cause:: There is no custom query set, but ReturningPolicy contains one or more fields to be returned and doesn’t support generating call with return.
+Action:: Specify a custom InsertObjectQuery or UpdateObjectQuery through DescriptorQueryManager setInsertQuery, setInsertCall, setUpdateQuery, or setUpdateCall methods that outputs values for fields added to ReturningPolicy.
+
+=== 194
+Cause:: The class extraction method must be a static method on the descriptor’s class.
+Action:: Make the class extraction method a static method on the descriptor’s class.
+
+=== 195
+Cause:: The shared class must not reference the isolated class.
+Action:: Ensure that the shared class does not reference the isolated class.
+
+=== 196
+Cause:: updateAllFields flag has not been set or has been set to false. When using setForceUpdate(true) method of CMPPolicy you must also call setUpdateAllFields(true) method of CMPPolicy.
+Action:: Ensure that updateAllFields is set to true if forceUpdate is true.
+
+=== 197
+Cause:: A mapping of an inappropriate type has been set for this descriptor.
+Action:: The mapping type has to map the descriptor type, e.g. relational mapping for relational descriptor, EIS mapping for EIS descriptor, and XML mapping for XML descriptor.
+
+=== 198
+Cause:: The object does not implement the ChangeTracker interface.
+Action:: Ensure that the object implements `ChangeTracker` in order to use ObjectChangeTrackingPolicy or AttributeChangeTrackingPolicy.
+
+=== 199
+Cause:: The domain class does not implement the FetchGroupTracker interface.
+Action:: Ensure that the domain class implements the FetchGroupTracker interface in order to use the fetch group.
+
+=== 200
+Cause:: Attempt to register an object with dead indirection as a new object. Possibly, the object was deleted or removed from the cache during a merge of a serialized clone or did not exist in the cache at the time of the merge. This is a concurrency violation.
+Action:: Ensure that the object exists in the cache before you merge a deserialized copy of it, and consider a locking strategy.
+
+=== 201
+Cause:: Attempt to build an object in the session cache, but the descriptor is marked as isolated in the unit of work.
+Action:: Ensure that the descriptor is never accessed outside of a unit of work.
+
+== ConcurrencyException
+
+A thread could not get a lock, a connection or another resource it was waiting for: the wait was interrupted, it timed out, or the maximum number of attempts was reached. The message names the object or resource where it is known.
+
+=== 2001
+Cause:: In a multi threaded environment, one of the waiting threads was interrupted.
+Action:: Such exceptions are application-dependent.
+
+=== 2002
+Cause:: A request for a connection from the connection pool has been forced to wait, and that wait has been interrupted.
+Action:: Such exceptions are application-dependent.
+
+=== 2003
+Cause:: A request for a connection from the connection pool has been forced to wait, and that wait has been interrupted.
+Action:: Such exceptions are application-dependent.
+
+=== 2004
+Cause:: A signal was attempted before a wait on concurrency manager. This usually means that an attempt was made to commit or roll back a transaction before it was started, or to rollback a transaction twice.
+Action:: Verify transactions in the application.
+
+=== 2005
+Cause:: An InterruptedException was raised while DatabaseSession sequencing waited for a separate connection to become available.
+Action:: Examine concurrency issues involving object creation with your DatabaseSession.
+
+=== 2006
+Cause:: Several threads attempted to concurrently obtain sequence objects from the same DatabaseSession or ClientSession.
+Action:: Avoid concurrent writing through the same DatabaseSession or ClientSession.
+
+=== 2007
+Cause:: Maximum number of attempts to lock object was exceeded, resulting in a failure to clone the object.
+Action:: Ensure that the number of attempts is within the limit.
+
+=== 2008
+Cause:: Maximum number of attempts to lock object was exceeded, resulting in a failure to merge the transaction.
+Action:: Ensure that the number of attempts is within the limit.
+
+=== 2009
+Cause:: Maximum number of attempts to lock object was exceeded, resulting in a failure to build the object: thread threadNumber has a lock on the object, but thread anotherThreadNumber is building the object
+Action:: Ensure that the number of attempts is within the limit.
+
+=== 2011
+Cause:: All connections of the pool were in use, and the thread did not get a released one within the wait timeout of the pool.
+Action:: Check that the application releases its connections, for example by closing each `+EntityManager+`, or increase the maximum number of connections or the wait timeout of the pool. A wait timeout of 0 waits forever.
+
+== ConversionException
+
+EclipseLink could not convert a value to the type of an attribute or a database field, for example a `String` that isn't a number to an `Integer`. The message names the value and the type it was converted to.
+
+=== 3001
+Cause:: Attempt to convert an object object of class ObjectClass to JavaClass. The object cannot be converted to a given type.
+Action:: Ensure that the object being converted is of the right type.
+
+=== 3002
+Cause:: Attempt to convert an object object of class ObjectClass from mapping mappingType to JavaClass. The object cannot be converted to a given type.
+Action:: Ensure that the object being converted is of the right type.
+
+=== 3003
+Cause:: The date in dateString is in an incorrect format. The expected format is YYYY-MM-DD.
+Action:: Verify the date format.
+
+=== 3004
+Cause:: The time in timeString is in an incorrect format. The expected format is HH:MM:SS.
+Action:: Verify the time format.
+
+=== 3005
+Cause:: The timestamp timestampString is in an incorrect format. The expected format is YYYY-MM-DD HH:MM:SS.NNNNNNNNN.
+Action:: Verify the timestamp format.
+
+=== 3006
+Cause:: Attempt to convert String object of uneven length to a ByteArray. This object cannot be converted to a ByteArray.
+Action:: Verify the object being converted.
+
+=== 3007
+Cause:: Attempt to convert an object object of class ObjectClass to JavaClass. The class JavaClass is not on the classpath.
+Action:: Ensure that the class JavaClass is on the classpath.
+
+=== 3008
+Cause:: Incorrect date-time format object. The expected format is YYYY-MM-DD’T’HH:MM:SS.
+Action:: Ensure that the date-time object is in the expected format of YYYY-MM-DD’T’HH:MM:SS.
+
+== DatabaseException
+
+A database operation failed. Most database exceptions wrap the `java.sql.SQLException` of the JDBC driver (error code 4002): the message then repeats the driver's message and error code, and `getDatabaseErrorCode()` returns the driver's code. Where EclipseLink knows them, the message also gives the SQL call and the query that failed; the `eclipselink.logging.level.sql` and `eclipselink.logging.parameters` properties control whether SQL and bind parameters are shown.
+
+=== 4002
+Message:: The message of the `java.sql.SQLException` that the JDBC driver threw.
+Cause:: A JDBC call failed. The exception wraps the `SQLException` of the driver: `Internal Exception:` shows the driver's message and `Error Code:` its error code, which `getDatabaseErrorCode()` also returns.
+Action:: Look up the error code and message in the documentation of the database or the driver. The `Call:` line, when it is shown, gives the SQL that failed. To see the SQL in context, set `eclipselink.logging.level.sql` to `FINE`.
+
+=== 4003
+Cause:: The JDBC driver class was not found.
+Action:: Check the driver class name (with JPA, the `jakarta.persistence.jdbc.driver` property) and that the driver jar is on the class path.
+
+=== 4005
+Cause:: The session is not connected to the database while attempting to read or write on the database.
+Action:: An application may have to log in again because the connection to the database might have been lost.
+
+=== 4006
+Cause:: An error occurred reading BLOB data from the database. There are two possibilities for this exception: either the BLOB data was not read properly from the result set or EclipseLink cannot process the BLOB data using ByteArrayOutputStream.
+Action:: Verify whether the underlying driver supports BLOBs properly. If it does, then report the problem at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 4007
+Cause:: Attempt to convert an object type on internal error.java.sql.TYPES = type. The object from the result set cannot be converted to the type that was returned from the metadata information.
+Action:: Verify whether the underlying driver supports the conversion type properly. If it does, then report the problem at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 4008
+Cause:: Attempt to log out while the transaction is still in progress. You cannot log out while a transaction is in progress.
+Action:: Wait until the transaction is finished.
+
+=== 4009
+Cause:: The sequence information given to EclipseLink is not sufficiently complete to get the set of sequence numbers from the database. This usually happens on native sequencing on an Oracle database.
+Action:: Verify the data provided, especially the sequence name provided in EclipseLink.
+
+=== 4011
+Cause:: An error occurred preallocating sequence numbers on the database; the sequence table information is not complete.
+Action:: Ensure the sequence table was properly created on the database.
+
+=== 4015
+Cause:: A unit of work that is synchronized with an external (JTA) transaction does not support `commitAndResume()`: a JTA transaction can't be committed part way and then continued.
+Action:: Commit the unit of work, or use a unit of work that isn't synchronized with a JTA transaction.
+
+=== 4016
+Cause:: A configuration error occurred when EclipseLink attempted to instantiate the given driver class. EclipseLink cannot instantiate the driver.
+Action:: Check the driver.
+
+=== 4017
+Cause:: A configuration error occurred when EclipseLink attempted to instantiate the given driver class. EclipseLink cannot instantiate the driver.
+Action:: Check the driver.
+
+== OptimisticLockException
+
+An update or delete found that the row had been changed or deleted since the object was read, so the version or the fields checked by the optimistic locking policy no longer match. With JPA, the exception reaches the application as a `jakarta.persistence.OptimisticLockException`, or inside a `RollbackException` at commit. Refresh the object or read it again, and retry the change.
+
+=== 5001
+Cause:: Attempt to delete the object object that does not have a version number in the identity map. This object either was never read or has already been deleted.
+Action:: Use SQL logging to determine the reason for the exception. The last delete operation shows the object being deleted when the exception was raised.
+
+=== 5003
+Cause:: The object state has changed in the database. The object object cannot be deleted because it has changed or been deleted since it was last read. This usually means that the row in the table was changed by some other application.
+Action:: Refresh the object, which updates it with the new data from the database.
+
+=== 5004
+Cause:: An attempt has been made to update the object object that does not have a version number in the identity map. It may not have been read before being updated, or it has been deleted.
+Action:: Use SQL logging to determine the reason for the exception. The last update operation shows the object being updated when the exception was raised.
+
+=== 5006
+Cause:: The object state has changed in the database. The object object cannot be updated because it has changed or been deleted since it was last read. This usually means that the row in the table was changed by some other application.
+Action:: Refresh the object, which updates it with the new data from the database.
+
+=== 5007
+Cause:: The object object does not have a non-read-only mapping corresponding to the version lock field. The mapping, which is needed when the lock value is stored in the domain object rather than in a cache, was not defined for the locking field.
+Action:: Define a mapping for the field.
+
+=== 5008
+Cause:: A write lock value that is stored in a domain object is not an instance of java.sql.Timestamp.
+Action:: Change the value of the attribute to be an instance of java.sql.Timestamp.
+
+=== 5009
+Cause:: Attempt to unwrap an object of class className with primary key key-the object was deleted since it had been last read.
+Action:: Ensure the existence of the object being unwrapped.
+
+== QueryException
+
+A query is defined incorrectly or can't be run, for example because its reference class isn't set, an expression names an attribute that doesn't exist, or a parameter is missing. The message names the query where EclipseLink knows it.
+
+=== 6001
+Cause:: Additional size-retrieving query was not specified: cursored SQL queries must provide an additional query to retrieve the size of the result set. Failure to include the additional query causes this exception.
+Action:: Specify a size query.
+
+=== 6002
+Cause:: An aggregated object was deleted independently of its owner: aggregate objects cannot be written or deleted independent of their owners. No identity is maintained on such objects.
+Action:: Do not try to delete aggregate objects directly.
+
+=== 6003
+Cause:: The number of arguments provided to the query for execution does not match the number of arguments provided with the query definition.
+Action:: Check the query and the query execution.
+
+=== 6004
+Cause:: The object clone of class clone.getClass() with identity hash code (System.identityHashCode()) (System.identityHashCode(clone)) is not from this unit of work space, but from the parent session. The object was never registered in this unit of work, but read from the parent session and related to an object registered in the unit of work.
+Action:: Verify that you are correctly registering your objects. If you are still having problems, use the validateObjectSpace method of the UnitOfWork to help debug where the error occurred.
+
+=== 6005
+Cause:: The object clone of class clone.getClass() with identity hash code (System.identityHashCode()) (System.identityHashCode(clone)) is the original to a registered new object. Because the unit of work clones new objects that are registered, ensure that an object is registered before it is referenced by another object. If you do not want the new object to be cloned, use the registerNewObject(Object) method of the UnitOfWork.
+Action:: Verify that you are correctly registering your objects. If you are still having problems, use the validateObjectSpace method of the UnitOfWork to help debug where the error occurred.
+
+=== 6006
+Cause:: The mapping that does not support batch reading was used. The optimization of batch reading all the target rows is not supported for the mapping.
+Action:: The problem is an EclipseLink development problem, and you should never encounter this error code unless the mapping is a new custom mapping. This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6007
+Cause:: The descriptor for the reference class is missing. The descriptor related to the class or the object is not found in the session.
+Action:: Verify whether or not the related descriptor was added to the session, and whether or not the query is performed on the right object or class.
+
+=== 6008
+Cause:: The descriptor DomainClassName for the query named queryName is missing. The descriptor where named query is defined is not added to the session.
+Action:: Verify whether or not the related descriptor was added to the session, and whether or not the query is performed on the right class.
+
+=== 6013
+Cause:: The size query given on the queries returning cursor streams is not correct. The execution of the size query did not return any size.
+Action:: If the cursor stream query was a custom query, then check the size of the query that was specified, or report the problem at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6014
+Cause:: Attempt to write an object in a unit of work using modify queries. These objects must be registered.
+Action:: Prior to modification, register objects in the unit of work, so during commit the unit of work can perform the required changes to the database.
+
+=== 6015
+Cause:: The query key key does not exist. Usually this happens because of a misspelled query key.
+Action:: Check the query key that was specified in the expression and verify that a query key was added to the descriptor.
+
+=== 6016
+Cause:: Attempt to change an object or a database through the server session: all changes must be performed through a client session’s unit of work. The objects cannot be changed on the server session by modifying queries. Objects are changed in the client sessions that are acquired from this server session.
+Action:: Use the client session’s unit of work to change the object.
+
+=== 6020
+Cause:: No concrete class is indicated for the type in this row. The type indicator read from the database row has no entry in the type indicator hash table or if class extraction method was used, it did not return any concrete class type. The exception is raised when subclasses are being read.
+Action:: Check the class extraction method, if specified, or check the descriptor to verify all the type indicator values were specified.
+
+=== 6021
+Cause:: No cursor support is provided for abstract class multiple table descriptors using expressions.
+Action:: Consider using custom SQL or multiple queries.
+
+=== 6023
+Cause:: There are no fields to be inserted into the table. The fields to insert into the table table, are empty.
+Action:: Define at least one mapping for this table.
+
+=== 6024
+Cause:: An object to modify has not been specified for a modify query.
+Action:: Verify that the query contains an object before executing.
+
+=== 6026
+Cause:: No query with this name is defined on the descriptor of the domain class or on the session.
+Action:: Check the name of the query, and that the query is defined (with JPA, with `@NamedQuery` or in a mapping file).
+
+=== 6027
+Cause:: The unit of work has been released and is now inactive.
+Action:: A released unit of work can't be used again: acquire a new one. To keep working with the same clones after a commit, call `commitAndResume()` instead of `commit()` while the unit of work is still active.
+
+=== 6028
+Cause:: Attempt to read from the cursor streams beyond its limits (beyond the end of the stream).
+Action:: Ensure that the stream is checked for an end of stream condition before attempting to retrieve more objects.
+
+=== 6029
+Cause:: The reference class in the query is not specified: a reference class must be provided.
+Action:: Ensure that the query is correct.
+
+=== 6030
+Cause:: Attempt to refresh while the caching is not set: the read queries that skip the cache to read objects cannot be used to refresh the objects. Refreshing is not possible without identity.
+Action:: Ensure that the query is correct.
+
+=== 6031
+Cause:: EclipseLink did not find a size query. Size is supported only on expression queries unless a size query is given.
+Action:: The cursor streams on a custom query should also define a size query.
+
+=== 6032
+Cause:: The SQL statement has not been properly set. The user should never encounter this error code unless queries have been customized.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6034
+Cause:: EclipseLink is unable to validate a query item expression.
+Action:: Validate the expression being used.
+
+=== 6041
+Cause:: The selection object that was passed to a ReadObjectQuery (or refresh) was null.
+Action:: Check setSelectionObject method on read query.
+
+=== 6042
+Cause:: Data read and data modify queries are being executed without the session name. Only object-level queries can be directly executed by the session broker, unless the query is named.
+Action:: Specify the session name.
+
+=== 6043
+Cause:: Attempt to read the object by a ReportQuery without a primary key: the report query result that was returned is without primary key values. An object from the result can be created only if primary keys were also read.
+Action:: See the documentation about retrievePrimaryKeys method on report query.
+
+=== 6044
+Cause:: The primary key that was read from the row databaseRow during the execution of the query was detected to be null: primary keys must not contain null.
+Action:: Check the query and the table on the database.
+
+=== 6045
+Cause:: The subclass has no descriptor defined for it.
+Action:: Ensure the descriptor was added to the session, or check class extraction method.
+
+=== 6046
+Cause:: Attempt to delete a read-only class.
+Action:: Don't delete objects of a class that is read-only in this unit of work, or remove the class from the read-only classes.
+
+=== 6047
+Cause:: The operator used in the expression is not valid.
+Action:: Check ExpressionOperator class to see a list of all the operators that are supported.
+
+=== 6048
+Cause:: Invalid use of getField method’s data in the expression. This is an EclipseLink development exception that you should not encounter.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6049
+Cause:: Invalid use of getTable method’s data in the expression. This is an EclipseLink development exception that you should not encounter.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6050
+Cause:: The number of attributes requested does not match the attributes returned from the database in report query. This can happen as a result of a custom query on the report query.
+Action:: Check the custom query to ensure it is specified, or report the problem at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6051
+Cause:: Attempt to cache a partial object: partial objects are never put in the cache. Partial object queries are not allowed to maintain the cache or to be edited. Use the dontMaintainCache method.
+Action:: Call the dontMaintainCache method before executing the query.
+
+=== 6052
+Cause:: An outer join (`getAllowingNull` or `anyOfAllowingNone`) was used on a mapping that doesn't support it.
+Action:: Use outer joins only on the mapping types listed in the message.
+
+=== 6054
+Cause:: EclipseLink is unable to add an object to a container class using policy. This is EclipseLink development exception, and you should never encounter this problem unless a custom container policy has been written.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6055
+Cause:: The invocation of a method on the object anObject threw a Java reflection exception while accessing the method.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 6056
+Cause:: Attempt to create a clone of the object anObject using policy. This is an EclipseLink development exception, and you should never encounter this problem unless a custom container policy has been written.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6057
+Cause:: Invalid call of the method methodName on object aReceiver. This is an EclipseLink development exception, and you should never encounter this problem unless a custom container policy has been written.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6058
+Cause:: The method named methodName was not found in the class aClass. This exception is raised when looking for a clone method on the container class. The clone is needed to create clones of the container in unit of work.
+Action:: Define a clone method on the container class.
+
+=== 6059
+Cause:: Attempt to instantiate a class aClass as the container for the results of a query-this class cannot be instantiated as a container. The exception is a Java exception that is raised when a new interface container policy is being created using Java reflection. EclipseLink wraps only the Java exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 6060
+Cause:: Attempt to use the object anObject of type ObjectClass as a key into aContainer which is of type ContainerClass. The key cannot be compared with the keys currently in the map. This raises a Java reflection exception while accessing the method. EclipseLink wraps only the Java exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 6061
+Cause:: Attempt to reflectively access the method aMethod for object: anObject of type ObjectClass. This raises a Java reflection exception while accessing the method. EclipseLink wraps only the Java exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 6062
+Cause:: The method aMethod was called reflectively on objectClass and threw an exception. The method aMethod raises a Java reflection exception while accessing a method. EclipseLink wraps only the Java exception.
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 6063
+Cause:: Invalid operation operationName on the cursor. The operation is not supported.
+Action:: Check the class documentation and look for the corresponding method to use.
+
+=== 6064
+Cause:: Attempt to remove anObject of type anObjectClass from aContainerClass using policy. This is an EclipseLink development exception and you should never encounter this problem unless a custom container policy has been written.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 6065
+Cause:: Attempt to add an element to the collection container policy (cannot add object anObject of type ObjectClass to a ContainerClass).
+Action:: Inspect the internal exception, and refer to the Java documentation.
+
+=== 6066
+Cause:: Object references remained after the deletion of the object: the object clone of class clone.getClass with identity hash code (System.identityHashCode()) (System.identityHashCode(clone)) has been deleted, but it still has references.
+Action:: Ensure that you are correctly registering your objects. If you are still having problems, use the validateObjectSpace() method of the UnitOfWork to help identify where the error occurred.
+
+=== 6068
+Cause:: Attempt to compare table reference to data in expression.
+Action:: Check the expression.
+
+=== 6069
+Cause:: Field has invalid table in this context for field fieldName in expression.
+Action:: Check the expression.
+
+=== 6070
+Cause:: Invalid use of a query key representing a one-to-many relationship in expression.
+Action:: Use the anyOf operator instead of the get operator.
+
+=== 6071
+Cause:: Invalid use of anyOf for a query key not representing a to-many relationship in expression.
+Action:: Use the get operator instead of the anyOf operator.
+
+=== 6072
+Cause:: Attempt to query across a variable one-to-one mapping. This is not supported.
+Action:: Change the expression such that the query is not performed across a variable one-to-one mapping.
+
+=== 6073
+Cause:: Ill-formed expression in query that is attempting to print an object reference into a SQL statement for queryKey.
+Action:: Compare an attribute of the related object, or compare the relationship with an object of its reference class.
+
+=== 6074
+Cause:: Expression cannot determine if the object conforms in memory.
+Action:: Set the query to check the database; change the query such that it does not attempt to conform to the results of the query.
+
+=== 6075
+Cause:: Invalid operator was used for the object comparison: object comparisons can use only the equal or notEqual operators; other comparisons must be performed through query keys or direct attribute level comparisons.
+Action:: Ensure the query uses only equal and notEqual if object comparisons are being used.
+
+=== 6076
+Cause:: Unsupported type of mapping was used for the object comparison: object comparisons can be used only with one-to-one mappings; other mapping comparisons must be performed through query keys or direct attribute level comparisons.
+Action:: Use a query key instead of attempting to compare objects across the mapping.
+
+=== 6077
+Cause:: Object comparison was parameterized: object comparisons cannot be used in parameter queries.
+Action:: Change the query so that it does not attempt to use objects when using parameterized queries.
+
+=== 6078
+Cause:: An incorrect class of the argument was used for the object comparison.
+Action:: Ensure the class for the query is correct.
+
+=== 6079
+Cause:: Object comparison was used for target foreign key relationships: object comparisons cannot be used for target foreign key relationships
+Action:: Query on the source primary key.
+
+=== 6080
+Cause:: Invalid database call: the call must be an instance of DatabaseCall.
+Action:: Ensure the call being used is a DatabaseCall.
+
+=== 6081
+Cause:: Invalid database accessor: the accessor must be an instance of DatabaseAccessor.
+Action:: Ensure the accessor being used is a DatabaseAccessor.
+
+=== 6082
+Cause:: The nonexisting method methodName with argument type argTypes was invoked on an expression.
+Action:: Ensure the method being used is a supported method.
+
+=== 6083
+Cause:: The query that was using IN was parameterized: queries using IN cannot be parameterized.
+Action:: Disable the query prepare or binding.
+
+=== 6084
+Cause:: The redirection query was not configured properly: the class or method name was not set.
+Action:: Verify the configuration for the redirection class.
+
+=== 6085
+Cause:: The redirection query’s method is not defined or it is defined with the wrong arguments. It must be public static and have the following arguments: DatabaseQuery, DatabaseRow, or Session (the interface).
+Action:: Check the redirection query’s method.
+
+=== 6086
+Cause:: The static invoke method provided to MethodBaseQueryRedirector threw an exception when invoked.
+Action:: Check the static invoke method for problems.
+
+=== 6087
+Cause:: There is a class mismatch between the example object and the reference class specified for this query.
+Action:: Ensure that the example and reference classes are compatible.
+
+=== 6088
+Cause:: A ReportQuery has been built with no attributes specified.
+Action:: Specify the attribute for the query.
+
+=== 6089
+Cause:: The expression has not been initialized correctly. Only a single ExpressionBuilder should be used for a query. For parallel expressions, the query class must be provided to the ExpressionBuilder constructor, and the query’s ExpressionBuilder must always be on the left side of the expression.
+Action:: Use one `ExpressionBuilder` for the query. For parallel expressions, give the query class to the `ExpressionBuilder` constructor, and keep the query's builder on the left side of the expression.
+
+=== 6090
+Cause:: The checkCacheOnly method was invoked on a ReportQuery. You cannot invoke the checkCacheOnly method on a ReportQuery, because a ReportQuery returns data rather than objects and the EclipseLink cache is built with objects.
+Action:: Do not use a ReportQuery in this case.
+
+=== 6091
+Cause:: The type of the constant used for comparison in the expression does not match the type of the attribute.
+Action:: Compare the attribute with a value of the attribute's type, or convert the value first.
+
+=== 6092
+Cause:: Uninstantiated value holders have been detected.
+Action:: Instantiate the value holders for the collection on which you want to query.
+
+=== 6094
+Cause:: The selection criteria uses a parameter name that isn't one of the arguments defined for the query.
+Action:: Add the argument to the query with `addArgument`, or correct the parameter name.
+
+=== 6095
+Cause:: A delegate class of an IndirectContainer implementation does not implement Cloneable. If you implement IndirectContainer you must also implement Cloneable. For example, see org.eclipse.persistence.indirection.IndirectSet. The clone method must clone the delegate. For example, the IndirectSet implementation uses reflection to invoke the clone method because it is not included in the common interface shared by IndirectSet and its base delegate class, HashSet.
+Action:: Ensure that your IndirectContainer implementation or its delegate class implements Cloneable.
+
+=== 6096
+Cause:: A delegate class of an IndirectContainer implementation implements Cloneable but the IndirectContainer implementation does not have access to the specified clone method. That is, a java.lang.IllegalAccessException is raised when the delegate’s clone method is invoked.
+Action:: Ensure that both the delegate clone method and the delegate class are public.
+
+=== 6097
+Cause:: A delegate class of an IndirectContainer implementation implements Cloneable and the IndirectContainer implementation has access to the specified clone method, but the specified clone method raises a java.lang.reflect.InvocationTargetException when invoked.
+Action:: Verify the implementation of the delegate’s clone method.
+
+=== 6098
+Cause:: A proxy object method raises an unexpected exception when invoked (that is, some exception other than InvocationTargetException and ValidationException.)
+Action:: Review the proxy object to see where it is throwing the exception described in the exception message. Ensure this exception is no longer raised.
+
+=== 6099
+Cause:: Joining with query across inheritance class with multiple table subclasses. This is not supported: joining cannot be used on relationships with inheritance classes that have subclasses that span multiple tables as this requires multiple separate queries. The multiple queries cannot be joined into a single query.
+Action:: Use batch reading on the relationship instead, as this will provide equivalent or better performance.
+
+=== 6101
+Cause:: Executing this query could violate the integrity of the global session cache which must contain only the latest versions of objects.
+Action:: To run a query that returns objects as of a past time, either use a historical session (`acquireHistoricalSession`), which caches and reads all objects as of that time, including their relationships, or call `dontMaintainCache()` on the query. An expression may then refer to a past time if none of its fields are in the result (that is, it is used only in the WHERE clause).
+
+=== 6102
+Cause:: A query with an as-of clause was run on a database that is not Oracle, and the project has no generic history support. Without a `HistoryPolicy`, historical queries use Oracle Flashback. The generic history support of `org.eclipse.persistence.history.HistoryPolicy` works with any database. An `AsOfSCNClause` always uses Flashback.
+Action:: Set a `HistoryPolicy` on the descriptors to query, or use an Oracle database with Flashback.
+
+=== 6103
+Cause:: A write query was run on a historical session. A historical session, whether it uses Oracle Flashback or a `HistoryPolicy`, is read-only.
+Action:: To restore past values, read the historical object in the historical session, read the current object in a unit of work, copy the past state into the current working copy, and commit the unit of work. Committing the current object unchanged doesn't restore anything.
+
+=== 6104
+Cause:: The object does not exist in the cache.
+Action:: Ensure that the object exists in the cache.
+
+=== 6105
+Cause:: The cursor stream policy was not used on the query instantiation.
+Action:: Reinitialize the query with a cursor stream policy.
+
+=== 6106
+Cause:: The object with primary key does not exist in the cache.
+Action:: Ensure that the object exists in the cache.
+
+=== 6107
+Cause:: Missing update statements on UpdateAllQuery.
+Action:: Add update statements using the addUpdate method.
+
+=== 6108
+Cause:: For UpdateAllQuery, inheritance was used with multiple tables: UpdateAllQuery does not support inheritance with multiple tables.
+Action:: Do not use UpdateAllQuery in this situation.
+
+=== 6109
+Cause:: The named fetch group is not defined at the descriptor level.
+Action:: Ensure the fetch group is defined in the descriptor.
+
+=== 6110
+Cause:: Read query cannot conform to the unfetched attribute of the partially fetched object in the unit of work identity map.
+Action:: Do not use unfetched attribute conforming, or explicitly fetch the attribute before conforming.
+
+=== 6111
+Cause:: The fetch group attribute is not defined or mapped.
+Action:: Ensure that any attribute defined in a fetch group is defined in the class and mapped.
+
+=== 6112
+Cause:: A fetch group was set on report query: fetch groups cannot be set on report queries.
+Action:: Remove the fetch group from the report query, or use a `ReadObjectQuery` or `ReadAllQuery` instead.
+
+=== 6113
+Cause:: Fetch group was used together with partial attribute reading: fetch groups cannot be used together with partial attribute reading.
+Action:: Remove the partial attribute reading setting in the query.
+
+=== 6114
+Cause:: A fetch group manager is not defined at the descriptor while attempting to set a fetch group on a query.
+Action:: You must define a fetch group manager at the descriptor in order to set a fetch group on the query.
+
+=== 6115
+Cause:: An isolated query was executed on a server session: queries on isolated classes, or queries set to use exclusive connections, must not be executed on a ServerSession or in CMP outside of a transaction.
+Action:: Do not execute queries on isolated classes or queries set to use exclusive connections on a ServerSession or in CMP outside of a transaction.
+
+=== 6116
+Cause:: No call or interaction method was specified for the attempted operation.
+Action:: Specify a call or interaction method.
+
+=== 6117
+Cause:: A query that uses a cursored result to cache query results was set.
+Action:: Do not cache query results or do not use a cursor policy.
+
+=== 6118
+Cause:: Query on an isolated class attempted to cache query results on the query.
+Action:: Do not cache query results for a query on an isolated class.
+
+=== 6119
+Cause:: The join expression is not valid, or is for a mapping type that does not support joining.
+Action:: Join only relationships whose mappings support joining, or use batch reading instead.
+
+=== 6120
+Cause:: The partial attribute attributeName is not a valid attribute of the class className.
+Action:: Ensure that this attribute exists, and is mapped.
+
+=== 6121
+Cause:: The query has not been defined correctly: the expression builder is missing.
+Action:: Ensure the queries builder is always on the left for sub queries and parallel queries.
+
+=== 6122
+Cause:: Attempt to use an invalid expression expression.
+Action:: Ensure the correctness of the expression.
+
+=== 6123
+Cause:: Invalid container class specified: the container class className cannot be used, because the container needs to implement interfaceName.
+Action:: Ensure that the class specified as a container implements the correct interface.
+
+=== 6124
+Cause:: EclipseLink was expecting to find the query queryName, but instead found an incorrect query queryName.
+
+Action:: Provide the correct query.
+
+=== 6125
+Cause:: The ReadQuery method clearQueryResults() was called: this method cannot be called anymore. The call to the clearQueryResults method now requires that the session be provided.
+Action:: Call the ReadQuery method clearQueryResults(session).
+
+=== 6126
+Cause:: A query is being executed that uses both conforming and cached query results. These two settings are incompatible.
+Action:: Ensure that the query uses either conforming or cached query results.
+
+=== 6127
+Cause:: A reflective call failed on the EclipseLink class classNAME.
+Action:: Set up your environment to allow Java reflection
+
+=== 6128
+Cause:: Attempt to use batch reading on a query using a custom call: batch reading is not supported on queries using custom calls.
+Action:: Do not use batch reading on queries using custom calls.
+
+=== 6129
+Cause:: Attempt to refresh with a query that does not go to the database. This is not possible.
+Action:: Avoid refreshing queries that do not go to the database.
+
+== ValidationException
+
+EclipseLink found an incorrect state or an API that was used incorrectly. Most errors in JPA annotations, XML mapping files and persistence unit properties are reported as validation exceptions while the persistence unit deploys.
+
+=== 7365
+Message:: Tables truncation failed
+Cause:: EclipseLink could not write the SQL statement that truncates a table, while it truncated the tables of a persistence unit. This isn't expected to happen.
+Action:: Inspect the internal exception, and report the problem at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7001
+Cause:: Attempt to allocate client sessions before logging in to the server.
+Action:: Ensure you have called login method on your server session or database session. This error also appears in multi-threaded environments as a result of concurrency issues. Check that all your threads are synchronized.
+
+=== 7002
+Cause:: The pool name used while acquiring client session from the server session does not exist.
+Action:: Verify the pool name given while acquiring client session and all the existing pools on the server session.
+
+=== 7003
+Cause:: The maximum number of connections of a connection pool is less than its minimum number of connections.
+Action:: Make the maximum at least as large as the minimum, in `addConnectionPool(String poolName, Login login, int minNumberOfConnections, int maxNumberOfConnections)` on the server session, or with JPA in the `eclipselink.connection-pool.*` properties.
+
+=== 7004
+Cause:: Attempt to add connection pools after logging in to the server session: pools must all be added before login on the server session has been done. Once logged in, you cannot add pools.
+Action:: Add all connection pools to the server session, with `addConnectionPool`, before you log in.
+
+=== 7008
+Cause:: The Java type javaClass is not a valid database type. The Java type of the field to be written to the database has no corresponding type on the database.
+Action:: Check the table or stored procedure definition.
+
+=== 7009
+Cause:: The descriptor className is not found in the session.
+Action:: Ensure that the related descriptor to the class was properly registered with the session.
+
+=== 7010
+Cause:: This is an EclipseLink development exception and you should never encounter this problem. It happens when a copy of a vector is created with a start and end index.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7011
+Cause:: This is an EclipseLink development exception and you should never encounter this problem. It happens when a copy of a vector is created with a start and end index.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7012
+Cause:: An unexpected internal state was found. This error commonly occurs if you attempt to call the commit method on an invalid (or previously committed) unit of work.
+Action:: If `cannotCommitUOWAgain` appears in the stack trace, commit each unit of work once and acquire a new one for further work. Otherwise, report the error, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7017
+Cause:: An identity map is added to the child descriptor. A child descriptor shares its parent’s identity map.
+Action:: Check the child descriptor and remove the identity map from it.
+
+=== 7018
+Cause:: You should never encounter this problem. It happens when test cases are executed.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7023
+Cause:: The login given to the login method of the session is not a `DatabaseLogin`.
+Action:: Use a `DatabaseLogin`.
+
+=== 7024
+Cause:: This is an EclipseLink development exception and you should never encounter it.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7025
+Cause:: The key on the database row is not either of type String or of type DatabaseField.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7027
+Cause:: The sequence sequenceName is set up incorrectly: increment does not match preallocation size.
+Action:: Make the increment of the database sequence equal to the preallocation size of the sequence (with JPA, the `allocationSize` of `@SequenceGenerator`).
+
+=== 7028
+Cause:: Attempt to use writeObject() method in a UnitOfWork.
+Action:: Ensure that a writeObject() method is not in the UnitOfWork.
+
+=== 7030
+Cause:: Attempt to set read pool size after the server session has already been logged in.
+Action:: Set the pool size before login.
+
+=== 7031
+Cause:: Attempt to add a descriptor directly to a session broker.
+Action:: Descriptors are added to the sessions contained in the session broker.
+
+=== 7032
+Cause:: The descriptor related to the domain class domainClass was not found in any of the sessions registered in the session broker.
+Action:: Check the sessions.
+
+=== 7033
+Cause:: A session sessionName is not registered in the session broker.
+Action:: Check the session broker.
+
+=== 7038
+Cause:: Error while logging message to session’s log.
+Action:: Check the internal exception.
+
+=== 7039
+Cause:: Attempt to remove from the set of read-only classes in a nested unit of work. A nested unit of work’s set of read-only classes must be equal to or be a superset of its parent’s set of read-only classes.
+Action:: Don't remove classes from the read-only classes of a nested unit of work.
+
+=== 7040
+Cause:: Attempt to change the set of read-only classes in a unit of work after that unit of work has been used. Changes to the read-only set must be made when acquiring the unit of work or immediately after.
+Action:: Set the read-only classes when you acquire the unit of work, or before you use it.
+
+=== 7042
+Cause:: The platform class className was not found and a reflection exception is raised.
+Action:: Check the internal exception.
+
+=== 7043
+Cause:: A project project does not have any tables to create on the database.
+Action:: Validate the project and tables you are attempting to create.
+
+=== 7044
+Cause:: Illegal attempt to use the class className as the container-this class does not implement the Collection or Map interfaces.
+Action:: Implement either the Collection or Map interfaces in the container class.
+
+=== 7047
+Cause:: Invalid Map class was specified for the container policy. The container specified (of Class aPolicyContainerClass) does not require keys. You tried to use the method methodName.
+Action:: Use map class that implements the Map interface.
+
+=== 7048
+Cause:: The key method on the map container policy is not defined. The instance method methodName does not exist in the reference class className and therefore cannot be used to create a key in a map. A map container policy represents the way to handle an indexed collection of objects. Usually the key is the primary key of the objects stored, so the policy needs to know the name of the primary key getter method in order to extract it from each object using reflection. For instance, a user might call policy.setKeyMethodName("`getId`").
+Action:: Check the second parameter of the useMapClass method of DatabaseQuery.
+
+=== 7051
+Cause:: Missing attribute attributeName for descriptor descriptor called from methodName. This is an EclipseLink development exception, and you should never encounter it.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7052
+Cause:: The method `useMapClass` was called on a `DirectCollectionMapping`. A direct collection mapping can't store its values in a map with this method: use a `DirectMapMapping` for maps, or `useCollectionClass` for other collections.
+Action:: Use the useCollectionClass method. Do not call the useMapClass method on DirectCollectionMapping.
+
+=== 7053
+Cause:: EclipseLink is unable to release a session that is not a client session. Only client sessions can be released.
+Action:: Modify the code to ensure the client session is not released.
+
+=== 7054
+Cause:: EclipseLink is unable to acquire a session that is not a client session. Client sessions can be acquired only from server sessions.
+Action:: Modify the code to ensure an acquire session is attempted only from server sessions.
+
+=== 7055
+Cause:: Attempt to use optimistic locking with stored procedure generation. This is not supported.
+Action:: Do not use optimistic locking with stored procedure generation.
+
+=== 7056
+Cause:: The wrong object was registered into the unit of work. It should be the object from the parent cache.
+Action:: Ensure that the object is from the parent cache.
+
+=== 7058
+Cause:: The connector selected is invalid and must be of type DefaultConnector.
+Action:: Ensure that the connector is of type DefaultConnector.
+
+=== 7059
+Cause:: Invalid data source name dsName.
+Action:: Verify the data source name.
+
+=== 7060
+Cause:: EclipseLink is unable to acquire the data source with the name dsName, or an error has occurred in setting up the data source.
+Action:: Verify the data source name, and check the nested SQL exception to find the cause. Typical problems are that the data source or its connection pool isn't configured in the application server, the driver isn't on the class path, the user name or password is wrong, or the database URL or driver name is wrong.
+
+=== 7061
+Cause:: An exception occurred within the Java Transaction Service (JTS).
+Action:: Examine the JTS exception and see the JTS documentation.
+
+=== 7062
+Cause:: Attempt to use FieldLevelLocking outside a unit of work. This is not supported. In order to use field-level locking, a unit of work must be used for all write operations.
+Action:: Use a unit of work for writing.
+
+=== 7068
+Cause:: The platform class platformName was not found for the project projectName using the default class loader.
+Action:: Validate the project and platform.
+
+=== 7071
+Cause:: Attempt to use input or output parameters without using binding.
+Action:: Use binding on the StoredProcedureCall.
+
+=== 7072
+Cause:: The session manager could not load the database platform class or the external transaction controller class named in the `sessions.xml` file.
+Action:: Check the `platform-class` and `external-transaction-controller-class` values in the `sessions.xml` file, and that the classes are on the class path.
+
+=== 7073
+Cause:: The Oracle object type with type name typeName is not defined.
+Action:: Ensure that the Oracle object type is defined.
+
+=== 7074
+Cause:: The Oracle object type typeName is not defined.
+Action:: Ensure that the Oracle object type is defined.
+
+=== 7075
+Cause:: The Oracle VARRAY type typeName maximum size is not defined.
+Action:: Verify the maximum size for the Oracle VARRAY.
+
+=== 7076
+Cause:: Attempt to generate a project class while descriptors have already been initialized: when generating the project class, the descriptors must not be initialized.
+Action:: Ensure that the descriptors are not initialized before generating the project class.
+
+=== 7079
+Cause:: The descriptor was not found in the session.
+Action:: Check the project being used for this session.
+
+=== 7081
+Cause:: Attempt to register an aggregate object directly in the unit of work. This is not supported. The aggregate object must be associated with the source (owner) object.
+Action:: Register the owner (source) object instead. The aggregate object is registered with it.
+
+=== 7084
+Cause:: The file given to the XML project reader is not a project XML file.
+Action:: Give the reader a project XML file, such as one written by `XMLProjectWriter`.
+
+=== 7086
+Cause:: The session manager cannot load the class corresponding to the session’s type class name.
+Action:: Ensure that the class name of the session’s type is fully qualified in the sessions.xml file.
+
+=== 7087
+Cause:: The session manager cannot load the class corresponding to the session’s type class name.
+Action:: Ensure that the class name of the session’s type is fully qualified in the sessions.xml file.
+
+=== 7088
+Cause:: The session manager cannot load the class corresponding to the external transaction controller’s class name.
+Action:: Ensure that the class name of the external transaction controller is valid and fully qualified in the sessions.xml file.
+
+=== 7089
+Cause:: The session manager cannot load the class corresponding to the amendment class name, or it cannot load the method on the amendment class corresponding to the amendment method name.
+Action:: Ensure that the class name of the amendment class is fully qualified, and the amendment method exists in the amendment class in the sessions.xml file.
+
+=== 7091
+Cause:: EclipseLink is unable to create the listener class that implements SessionEventListener for the internal use of SessionXMLProject.
+Action:: This is an internal error. Report it, with the stack trace, at https://github.com/eclipse-ee4j/eclipselink/issues.
+
+=== 7092
+Cause:: EclipseLink has detected a conflict between a custom query with the same name and arguments to a session.
+Action:: Ensure that no query is added to the session more than once or change the query name so that the query can be distinguished from others.
+
+=== 7093
+Cause:: EclipseLink is unable to create an instance of the query argument type.
+Action:: Ensure that the argument type is a fully qualified class name and the argument class is included in the classpath environment.
+
+=== 7095
+Cause:: The `sessions.xml` file could not be found or loaded.
+Action:: Ensure that the file is on the class path. The `sessions.xml` file is usually at the root of the JAR file, or in the `WEB-INF/classes` directory of a WAR file.
+
+=== 7096
+Cause:: EclipseLink cannot invoke commit method on an inactive unit of work that was committed or released.
+Action:: Commit a new unit of work, or use `commitAndResume` so that the unit of work can be used again.
+
+=== 7097
+Cause:: EclipseLink cannot invoke an unsupported operation on an object.
+Action:: Do not use the operation indicated in the stack trace.
+
+=== 7099
+Cause:: The file name specified for the XML-based project is incorrect.
+Action:: Verify the name and location of the file.
+
+=== 7102
+Cause:: Encountered a null value for a cache key while attempting to remove an object from the identity map. The most likely cause of this situation is that the object has already been garbage-collected and therefore does not exist within the identity map.
+Action:: Ignore. The removeFromIdentityMap method of the Session is intended to allow garbage collection, which has already been done.
+
+=== 7103
+Cause:: A null reference was encountered while attempting to invoke a method on an object that uses proxy indirection.
+Action:: Check that this object is not null before invoking its methods.
+
+=== 7104
+Cause:: A separate connection(s) for sequencing was requested, but the sequencing login uses the external transaction controller.
+Action:: Either provide a sequencing login that does not use an external transaction controller or do not use separate connection(s) for sequencing.
+
+=== 7105
+Cause:: Error encountered while converting encryption class.
+Action:: Ensure that the encryption class name is correct in the `sessions.xml` file, and that the encryption class is on the class path.
+
+=== 7106
+Cause:: Error encountered during password string encryption.
+Action:: Inspect the internal exception.
+
+=== 7107
+Cause:: Error encountered during password string decryption.
+Action:: Inspect the internal exception. Check that the password was encrypted with the same encryption class.
+
+=== 7108
+Cause:: Attempt to use an operation that is not supported for nonrelational platforms.
+Action:: Do not use this operation on the current platform, or use a relational database platform.
+
+=== 7109
+Cause:: The login in the project used to create the session is null meaning no login was specified for the EclipseLink project. The login used for the project must be a valid login.
+Action:: Set a login on the project, in Java code or in the `sessions.xml` file.
+
+=== 7110
+Cause:: A historical session was used with a database that doesn't support Oracle Flashback queries. Historical sessions use Oracle Flashback. The generic history support of `org.eclipse.persistence.history.HistoryPolicy` works with any database; if no history policy is set, EclipseLink uses Flashback. An `AsOfSCNClause` always uses Flashback.
+Action:: Ensure that the HistoryPolicy is set correctly.
+
+=== 7111
+Cause:: Invalid attempt to acquire a HistoricalSession: you may not acquire a HistoricalSession from a unit of work, another HistoricalSession, a ServerSession, or a ServerSessionBroker. You may acquire a HistoricalSession from a regular session, a ClientSession, or a ClientSessionBroker.
+Action:: To recover objects, read the objects in both a HistoricalSession and UnitOfWork, and call mergeCloneWithReferences(historicalObject) method on the UnitOfWork.
+
+=== 7113
+Cause:: Attempt to use an unsupported call with returning for a platform.
+Action:: Set stored procedures with output parameters in setInsertQuery, setInsertCall, setUpdateQuery, or setUpdateCall methods of the DescriptorQueryManager.
+
+=== 7114
+Cause:: Attempt to use isolated data within a ClientSessionBroker: isolated data is not currently supported within a ClientSessionBroker. Session contains descriptors representing isolated data.
+Action:: Ensure that isolated data is not used.
+
+=== 7115
+Cause:: Attempt to use ExclusiveConnection for ClientSession reads without isolated data. This is not supported.
+Action:: You must update the ConnectionPolicy used to remove ExclusiveConnection configuration, or the project to set certain data to be exclusive.
+
+=== 7116
+Cause:: Invalid arguments are used in the method.
+Action:: Refer to the public API of the calling method and use valid values for the arguments.
+
+=== 7117
+Cause:: A call that returns a cursor output parameter as its result set (`useNamedCursorOutputAsResultSet()` or `useUnnamedCursorOutputAsResultSet()`) has more than one cursor output parameter.
+Action:: Use a single cursor as the result set. For a stored procedure with several cursor output parameters, add each one with `addNamedCursorOutputArgument()` or `addUnnamedCursorOutputArgument()` instead; the cursors are then returned in the output row.
+
+=== 7118
+Cause:: The setCustomSQLArgumentType method was invoked on SQLCall, but this method does not use custom SQL.
+Action:: Don’t call this method on SQLCall that does not use custom SQL.
+
+=== 7119
+Cause:: Unprepared SQLCall attempted translation.
+Action:: SQLCall must be prepared before translation.
+
+=== 7120
+Cause:: Attempt to use parameter in SQLCall as a cursor, but this parameter is of type other than OUT.
+Action:: Ensure that the parameter used as a cursor has parameter type OUT.
+
+=== 7121
+Cause:: Attempt to use stored functions for a platform that does not support stored functions.
+Action:: Do not define stored functions on this platform.
+
+=== 7122
+Cause:: The exclusive connection of the session is no longer available for the query on the object. Isolated objects with indirection that were read through an `ExclusiveIsolatedClientSession` must not have their indirection triggered after that session was released.
+Action:: Reread the objects through the current ExclusiveIsolatedClientSession.
+
+=== 7123
+Cause:: Attempt to perform an operation that is not allowed at this time: a successful writeChanges operation has been called on this UnitOfWork. As the commit process has been started, but not yet finalized, the only supported operations now are commit, commitAndResume, release, any nonobject level query, or SQLCall execution.
+Action:: Execute one of the supported operations to continue.
+
+=== 7124
+Cause:: Attempt to perform an operation that is not allowed at this time: an unsuccessful writeChanges operation has been called on this UnitOfWork. Given the possibility that partial changes have been written to the data store but not rolled back (if inside external transaction), the only supported operations now are release, global transaction rollback, any nonobject level query or SQLCall execution.
+Action:: Determine the cause of the original failure and retry in a new UnitOfWork.
+
+=== 7125
+Cause:: Attempt to perform an operation on an inactive unit of work: once the UnitOfWork has been committed and/or released, no further operation should be performed on it.
+Action:: Acquire a new UnitOfWork, or use the commitAndResume method instead of commit method in the future.
+
+=== 7126
+Cause:: Attempt to call a writeChanges method on a NestedUnitOfWork. This is not supported: a nested UnitOfWork never writes changes directly to the data store, only the parent UnitOfWork does.
+Action:: Call the commit method instead, and then the writeChanges method on the parent UnitOfWork.
+
+=== 7127
+Cause:: Attempt to write changes to the data store more than once: you can only write changes to the data store once.
+Action:: You must either roll back the transaction, or call the commit method on this UnitOfWork and start a new transaction.
+
+=== 7128
+Cause:: Attempt to log in to a session more than once.
+Action:: Do not try to login again.
+
+=== 7129
+Cause:: Attempt to use null values for arguments in a method that cannot have null values.
+Action:: Ensure that the method’s arguments do not have a null value.
+
+=== 7130
+Cause:: Attempt to use a nested UnitOfWork with attribute change tracking. This is not supported.
+Action:: Do not use a nested UnitOfWork with attribute change tracking.
+
+=== 7131
+Cause:: The collection change event is of the wrong type. The collection change event type has to be added or removed.
+Action:: Ensure that the collection change event type used is defined in CollectionChangeEvent.
+
+=== 7132
+Cause:: Wrong event class. Only PropertyChangeEvent and CollectionChangeEvent classes are supported.
+Action:: Ensure that the event class is either PropertyChangeEvent or CollectionChangeEvent.
+
+=== 7133
+Cause:: Attempt to use old commit for attribute change tracking. This is not supported.
+Action:: Do not try to use attribute change tracking with an old commit.
+
+=== 7134
+Cause:: Attempt to make changes to the server platform after login: the server platform is read-only after login.
+Action:: Change the server platform before login, for example in the `preLogin(SessionEvent event)` method of a `SessionEventListener` (with JPA, a session customizer or the `eclipselink.target-server` property).
+
+=== 7135
+Cause:: Attempt to commit and resume a UnitOfWork containing an UpdateAllQuery. This is not supported.
+Action:: You must either commit and continue in a new UnitOfWork, or do not use UpdateAllQuery.
+
+=== 7136
+Cause:: Attempt to use a nested UnitOfWork for an UpdateAll query. This is not supported.
+Action:: Do not use a nested UnitOfWork for an UpdateAllQuery.
+
+=== 7137
+Cause:: Attempt to edit an unfetched attribute: the object is partially fetched (using fetch group), the unfetched attribute is not editable.
+Action:: Do not edit the unfetched attribute, or explicitly fetch the attribute before editing it.
+
+=== 7139
+Cause:: Attempt to issue an UpdateAll query within a UnitOfWork containing other write operations.
+Action:: Do not use UpdateAllQuery within a UnitOfWork containing other write operations.
+
+=== 7140
+Cause:: Sequence type does not have the method.
+Action:: Do not call this method on this type of sequence.
+
+=== 7144
+Cause:: Platform does not support sequence.
+Action:: Do not use this sequence type on this platform.
+
+=== 7145
+Cause:: Two attempts have been made to connect to sequence, but the sequence is already connected to a platform. Likely the two sessions share the DatasourcePlatform object.
+Action:: Ensure that the sequence is used by a single session only.
+
+=== 7146
+Cause:: QuerySequence does not have select query.
+Action:: Ensure that the sequence has a select query.
+
+=== 7147
+Cause:: Attempt to create platform default sequence by a platform that does not override the createPlatformDefaultSequence method.
+Action:: You must either override the createPlatformDefaultSequence method on the platform, or explicitly set default sequence by calling setDefaultSequence on DatasourceLogin.
+
+=== 7148
+Cause:: Attempt to use commitAndResume() method with a JTA or a synchronized unit of work.
+Action:: Do not use commitAndResume() with a JTA or a synchronized unit of work.
+
+=== 7149
+Cause:: Attempt to provide an invalid specification of the composite primary key: the names of the primary key fields or properties in the primary key class PKClassName and those of the entity bean class ClassName must correspond and their types must be the same.
+Action:: Ensure that the names of the primary key fields or properties in the primary key class PKClassName and those of the entity bean class ClassName correspond, and their types are the same.
+
+=== 7156
+Cause:: EclipseLink was unable to find the class ClassName. Ensure the class name/path is correct and available to the class loader.
+Action:: Ensure the class name and/or path is correct and available to the class loader.
+
+=== 7157
+Cause:: Attempt to use an invalid @Column annotation by the entity class ClassName to map its relationship attribute attribute.
+Action:: Ensure the entity class ClassName uses a @JoinColumn attribute instead of a @Column attribute to map its relationship attribute attributeName.
+
+=== 7158
+Cause:: Error encountered when building the @NamedQuery annotation from entity class ClassName.
+Action:: Ensure the correctness of the annotation specification.
+
+=== 7161
+Cause:: Primary key annotation is not specified for the entity class ClassName.
+Action:: Define an @Id or @EmbeddedId attribute, or an @IdClass annotation with matching @Id attributes.
+
+=== 7162
+Cause:: Multiple @EmbeddedId annotations are specified (on attributeName and differentAttributeName) for entity class ClassName.
+Action:: Specify only one @EmbeddedId annotation for this entity.
+
+=== 7163
+Cause:: Entity class ClassName has both an @EmbeddedId (on attribute attributeName) and an @Id (on attribute differentAttributeName).
+Action:: Specify only one ID type on this entity: either @EmbeddedId or @Id.
+
+=== 7164
+Cause:: Attribute attributeName in an entity class ClassName has an invalid type for a @Lob annotation of type BLOB.
+Action:: Define this attribute as a java.sql.Blob, byte[], Byte[] or a Serializable type.
+
+=== 7173
+Cause:: Attempt to fire a property change event on a nonexisting property propertyName in a change event EventClassName.
+Action:: Ensure that this property exists.
+
+=== 7174
+Cause:: The getter method methodName on an entity class ClassName does not have a corresponding setter method defined.
+Action:: Define a corresponding setter method.
+
+=== 7175
+Cause:: Attempt to use the mapping MappingType that does not support cascading version optimistic locking.
+Action:: Use a different mapping.
+
+=== 7176
+Cause:: Attempt to use the mapping MappingType that does not support cascading version optimistic locking. This mapping has a custom query.
+Action:: Use a different mapping.
+
+=== 7177
+Cause:: Attempt to use an aggregate descriptor DescriptorName that has privately-owned mappings: aggregate descriptors do not support cascading version optimistic locking.
+Action:: Use a different descriptor.
+
+=== 7180
+Cause:: Attempt to use the OracleJDBC_10_1_0_2ProxyConnectionCustomizer with Oracle JDBC version 10.1.0.1 or earlier: OracleJDBC_10_1_0_2ProxyConnectionCustomizer requires Oracle JDBC version 10.1.0.2 or later.
+Action:: Provide OracleJDBC_10_1_0_2ProxyConnectionCustomizer with Oracle JDBC version 10.1.0.2 or later in order for the OracleConnection to declare the openProxySession method.
+
+=== 7182
+Cause:: EclipseLink could not find the driver class.
+Action:: Ensure that the driver class exists and is on the classpath.
+
+=== 7183
+Cause:: EclipseLink cannot close persistence.xml file.
+Action:: If you modified the persistence.xml, ensure that this file is not read-only.
+
+=== 7184
+Cause:: The system property propertyName is not specified.
+Action:: Set this property to a class that defines a getContainerConfig() method.
+
+=== 7185
+Cause:: EclipseLink cannot find class ClassName.
+Action:: Ensure that the class exists and is properly specified.
+
+=== 7186
+Cause:: EclipseLink cannot invoke method methodName on configuration class ClassName.
+Action:: Ensure that this method exists in this class.
+
+=== 7187
+Cause:: Class ClassName does not define a public static method methodName.
+Action:: In the class ClassName, define a public static method methodName that has no parameters and returns a Collection.
+
+=== 7188
+Cause:: Class list is null.
+Action:: Provide a non-null class list.
+
+=== 7189
+Cause:: EclipseLink cannot create a temporary class loader from the current loader ClassLoaderName.
+Action:: Ensure the validity of the current class loader.
+
+=== 7191
+Cause:: An entity class ClassName was not found using class loader ClassLoaderName.
+Action:: Ensure that the entity class exists and is on the classpath.
+
+=== 7192
+Cause:: Class file transformer TransformerName threw an exception when performing transform() method on class ClassName.
+Action:: Ensure the correctness of the transform() method. Check the internal exception for details on the root cause of this exception
+
+== BeanValidationException
+
+MOXy could not validate an object with Bean Validation when marshalling or unmarshalling it, or Bean Validation is configured incorrectly on the marshaller or unmarshaller.
+
+== JPQLException
+
+A JPQL query could not be parsed or compiled. The message gives the query and, where it can, the line and column of the problem.
+
+== SessionLoaderException
+
+A session could not be loaded from a `sessions.xml` file, for example by `SessionManager` or with the `eclipselink.sessions-xml` persistence unit property.
+
+=== 9000
+Cause:: The session loader caught one or more XML parsing exceptions while loading session information. The specific XML exceptions follow.
+Action:: Verify your session configuration XML file.
+
+=== 9001
+Cause:: An unknown tag was encountered in the specified XML node.
+Action:: Use only the tags that the sessions XML schema defines for that node (`eclipselink_sessions_2.2.xsd` in the core jar).
+
+=== 9002
+Cause:: The specified class loader could not load a class with the name given by the project-name property.
+Action:: Verify the value of the project-name property and if correct, ensure that a class with that name is in your classpath.
+
+=== 9003
+Cause:: The session loader caught an exception while either parsing the value of the specified tag or calling the setter method associated with the specified tag.
+Action:: Verify the value shown for the specified tag.
+
+=== 9004
+Cause:: The session loader could not find the file identified by the project-xml tag on either the classpath or the file system.
+Action:: Verify the value of the project-xml tag and if correct, ensure that a project.xml file with that name exists in your classpath or file system.
+
+=== 9005
+Cause:: The session loader caught an exception while trying to load the file identified by the project-xml tag either because the file could not be found, or because the file could not be parsed.
+Action:: Verify the configuration of the project XML file and ensure that a project.xml file with that name specified by the project-xml tag exists in your classpath or file system.
+
+=== 9006
+Cause:: The session loader caught an exception while parsing the XML at the given line and column of the file.
+Action:: Correct the XML at that line and column.
+
+=== 9007
+Cause:: The session loader caught an exception unrelated to XML parsing (for example, a premature end-of-file exception) while trying to parse the specified XML file.
+Action:: Verify the integrity of the XML file.
+
+=== 9008
+Cause:: The value of an XML tag does not correspond to any known EclipseLink required values.
+Action:: Please verify the list of values for this tag.
+
+=== 9010
+Cause:: An exception was raised while parsing the XML file against the XML schema.
+Action:: Examine the exception and take the appropriate action.
+
+== CommunicationException
+
+Cache coordination could not send a command to, or connect to, another member of the cluster. The exception wraps the RMI, JMS or I/O exception that caused it.
+
+=== 12000
+Cause:: Cache coordination failed to add a connection to another member of the cluster.
+Action:: See the generated exception for the root cause.
+
+=== 12001
+Cause:: Cache coordination failed to connect to the given service.
+Action:: See the generated exception for the root cause.
+
+=== 12002
+Cause:: Cache coordination failed to send changes to the given service.
+Action:: See the generated exception for the root cause.
+
+=== 12003
+Cause:: Error invoking a remote call.
+Action:: See the generated exception for the root cause.
+
+== EISException
+
+An EIS interaction failed, or is configured incorrectly. EIS descriptors and interactions are used for non-relational data sources through a JCA resource adapter, such as the NoSQL support. Code 90000 wraps an exception from the resource adapter, and code 91000 any other exception.
+
+=== 90000
+Message:: The message of the `jakarta.resource.ResourceException` that the resource adapter threw.
+Cause:: An interaction with the EIS through its JCA resource adapter failed.
+Action:: Inspect the internal exception, and see the documentation of the resource adapter.
+
+=== 91000
+Message:: The message of the exception that EclipseLink wrapped.
+Cause:: An EIS operation failed with an exception that isn't a resource adapter exception.
+Action:: Inspect the internal exception.
+
+=== 17007
+Cause:: The specified property is not set.
+Action:: Verify your interaction and ensure that the specified property is set.
+
+=== 17008
+Cause:: Invalid property encountered.
+Action:: Verify your interaction and remove the specified property.
+
+=== 17009
+Cause:: The specified properties are not set.
+Action:: Verify your interaction and ensure that the specified properties are set.
+
+=== 17010
+Cause:: The output record contains an unsupported message type.
+Action:: Verify your interaction and ensure that you specify a supported message type. Ensure that the required connector JAR file is on your classpath.
+
+=== 17011
+Cause:: The connection factory is not specified.
+Action:: Verify your interaction and ensure that you specify a connection factory.
+
+=== 17012
+Cause:: InteractionSpec is not a CciJMSInteractionSpec.
+Action:: Verify your interaction and ensure that you specify a valid interaction specification type (CciJMSInteractionSpec). Ensure that the required connector JAR file is on your classpath.
+
+=== 17013
+Cause:: Record is not a CciJMSRecord.
+Action:: Verify your interaction and ensure that you specify a valid record type (CciJMSRecord). Ensure that the required connector JAR file is on your classpath.
+
+=== 17014
+Cause:: Unknown interaction specification type.
+Action:: Verify your interaction and ensure that you specify a valid interaction specification type. Ensure that the required connector JAR file is on your classpath.
+
+=== 17015
+Cause:: Invalid input: input must contain a single text element.
+Action:: Verify your interaction and ensure that you specify valid input-a single text element.
+
+=== 17016
+Cause:: A time-out occurred-no message was received.
+Action:: Verify your interaction and the EIS on which you invoked it.
+
+=== 17017
+Cause:: Input record contains an unsupported message type.
+Action:: Verify your interaction and ensure that you specify a valid message type. Ensure that the required connector JAR file is on your classpath.
+
+=== 17018
+Cause:: EclipseLink cannot invoke begin method on a nontransacted session.
+
+=== 17019
+Cause:: Problem testing for transacted session.
+
+=== 17020
+Cause:: InteractionSpec is not an AQInteractionSpec.
+Action:: Verify your interaction and ensure that you specify a valid Oracle AQ interaction specification type (AQInteractionSpec). Ensure that the required connector JAR file is on your classpath.
+
+=== 17021
+Cause:: Record is not an AQRecord.
+Action:: Verify your interaction and ensure that you specify a valid Oracle AQ record type (AQRecord). Ensure that the required connector JAR file is on your classpath.
+
+=== 17022
+Cause:: Invalid input: input must contain a single raw element.
+Action:: Verify your Oracle AQ interaction and ensure that you specify valid input-a single raw element.
+
+=== 17023
+Cause:: An exception occurred setting MQQueueConnectionFactory attributes.
+Action:: Verify your interaction and ensure that you specify an appropriate IBM MQSeries connection factory.
+
+=== 17024
+Cause:: EclipseLink cannot delete the specified file.
+
+=== 17025
+Cause:: No grouping element is specified: this mapping requires a foreign key grouping element, as multiple foreign keys exist.
+Action:: Verify your EIS mappings.
+
+== DiscoveryException
+
+Cache coordination could not find the other members of the cluster. Discovery uses IP multicast to announce each member and to receive the announcements of the others.
+
+=== 22001
+Cause:: Discovery failed to join the multicast group because of an `IOException`: the `MulticastSocket` could not be created, or its `joinGroup` method failed.
+Action:: See the generated exception for the root cause.
+
+=== 22002
+Cause:: DiscoveryManager failed to inform other services that its service had started up.
+Action:: Consider increasing the announcement delay: the amount of time in milliseconds that the service should wait between the time that this remote service is available and a session announcement is sent out to other discovery managers. This may be needed to give some systems more time to post their connections into the naming service. See the setAnnouncementDelay method of the DiscoveryManager.
+
+=== 22003
+Cause:: DiscoveryManager failed to do the lookup of a local host.
+Action:: See the generated exception for the root cause.
+
+=== 22004
+Cause:: DiscoveryManager caught a java.io.IOException while blocking for announcements from other DiscoveryManagers.
+Action:: See the generated exception for the root cause.
+
+== RemoteCommandManagerException
+
+The remote command manager, which sends cache coordination commands between the members of a cluster, could not set up or use its transport, such as RMI or JMS.
+
+=== 22101
+Cause:: Failure to get a JNDI context with the specified properties due to a javax.naming.NamingException.
+Action:: See the generated exception for root cause. Verify that the properties for looking up the context are correct.
+
+=== 22102
+Cause:: Failure to post a connection in the local naming service with the name serviceName.
+Action:: See the generated exception for the root cause.
+
+=== 22103
+Cause:: Failure to look up a remote connection with the specified name and URL.
+Action:: See the generated exception for the root cause. Verify that the remote connection and URL are correct.
+
+=== 22104
+Cause:: The getLocalHost method of the java.net.InetAddress failed to look up the specified host name.
+Action:: See the generated exception for the root cause. Verify that the host is online and reachable.
+
+=== 22105
+Cause:: Failure to propagate a command to the specified connection.
+Action:: See the generated exception for the root cause. Verify that the remote host of the specified connection is online and reachable if the generated exception included a CommunicationException.
+
+=== 22106
+Cause:: Failure to create JMS connection with Topic, Topic Factory, and Context properties.
+Action:: Verify that the JMS Topic is configured correctly with the application server and the specified Topic. Topic Factory and Context properties info can be used by a Java client to the JMS Topic.
+
+=== 22107
+Cause:: Failure to establish a remove local connection in local naming service under name.
+Action:: Restart the application server or use the application server tool to remove name from its JNDI if this tool is available.
+
+=== 22108
+Cause:: Failure to serialize or deserialize command.
+Action:: If the command is a user defined command, make sure it is serializable. If it is an EclipseLink command, file a bug report including the stack trace.
+
+=== 22109
+Cause:: Failure to receive JMS message from JMS provider.
+Action:: Make sure that EclipseLink sessions are the only publishers to the JMS Topic and that the EclipseLink sessions use the same project.
+
+=== 22110
+Cause:: Failure to discover local host IP address.
+Action:: Replace the $HOST string of the URL with the known host name or IP address.
+
+=== 22111
+Cause:: Failure to get server platform. The server platform must be set on Session or RemoteCommandManager.
+Action:: Set the correct ServerPlatform on the RemoteCommandManager. This exception is raised when the user does not use an EclipseLink Session and implements the CommandProcessor.
+
+== TransactionException
+
+EclipseLink could not work with an external (JTA) transaction, or a JPA transaction was used in a way the persistence unit's transaction type doesn't allow. The message usually wraps the exception of the transaction manager.
+
+=== 23001
+Cause:: Error looking up external transaction resource under JNDI name name.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23002
+Cause:: Error obtaining the status of the current externally-managed transaction.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23003
+Cause:: Error obtaining the current externally managed transaction.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23004
+Cause:: Error obtaining the transaction manager.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23005
+Cause:: Error binding to the externally managed transaction.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23006
+Cause:: Error beginning a new externally managed transaction.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23007
+Cause:: Error committing the externally managed transaction.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23008
+Cause:: Error rolling back the externally managed transaction.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23009
+Cause:: Error marking the externally managed transaction for rollback.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23010
+Cause:: No externally managed transaction is currently active for this thread.
+Action:: Ensure that the transaction is still active.
+
+=== 23011
+Cause:: A UnitOfWork was rendered inactive before the associated externally managed transaction was complete.
+Action:: Examine the internal exception and take the appropriate action.
+
+=== 23012
+Cause:: A JPA resource-local transaction was committed, rolled back or marked for rollback, or an operation that needs a transaction was run, while no transaction was active. The message comes inside an `IllegalStateException` or a `TransactionRequiredException`.
+Action:: Call `EntityTransaction.begin()` first, or check `isActive()`.
+
+=== 23013
+Cause:: `EntityTransaction.begin()` was called while the transaction was already active. The message comes inside an `IllegalStateException`.
+Action:: Commit or roll back the active transaction first.
+
+=== 23014
+Cause:: `EntityManager.getTransaction()` was used in a persistence unit whose transaction type is JTA.
+Action:: Use JTA transactions, or set the transaction type of the persistence unit to `RESOURCE_LOCAL`.
+
+== XMLMarshalException
+
+MOXy could not marshal or unmarshal an object to or from XML or JSON, or the XML mapping metadata it was given is incorrect.
+
+=== 25001
+Cause:: Attempt to use an invalid XPath string.
+Action:: Ensure that the XPath is specified correctly.
+
+=== 25002
+Cause:: An integer index could not be parsed from this XPath string.
+Action:: Update any XPath strings that contain an index, and ensure that only a single integer value is contained between the square braces.
+
+=== 25003
+Cause:: An error occurred marshalling the object.
+Action:: Check the nested exception to determine the cause of the problem. Typically, there is a problem with the object being written.
+
+=== 25004
+Cause:: An error occurred unmarshalling the document.
+Action:: Check the nested exception to determine the cause of the problem. Typically, there is a problem with the XML document being read.
+
+=== 25005
+Cause:: An error occurred validating the object.
+Action:: The XML generated from the object is invalid according to the schema. Ensure that any values set in the domain classes do not violate any schema constraints when marshalled.
+
+=== 25006
+Cause:: A default root element is not specified for the XMLDescriptor mapped to target.
+Action:: Specify the default root element for the descriptor.
+
+=== 25007
+Cause:: A descriptor for a class was not found in the project.
+Action:: Make sure that any classes referenced through CompositeObject and/or CompositeCollection mappings have descriptors in the project.
+
+=== 25008
+Cause:: A descriptor with a default root element was not found in the project.
+Action:: Set a default root element on any descriptor that maps to the root of a document. Make sure that the root element of the XML document being read in is mapped to a descriptor in the project.
+
+=== 25010
+Cause:: A schema reference is not specified for the XMLDescriptor mapped to target.
+Action:: Specify the schema reference for the descriptor.
+
+=== 25011
+Cause:: A null argument was encountered.
+Action:: Ensure that this argument is not null.
+
+=== 25012
+Cause:: An error occurred resolving the XML Schema.
+Action:: Check any schema references and make sure that the schema can be accessed by the application at runtime.
+
+=== 25013
+Cause:: An error occurred while trying to set the schemas.
+Action:: An error was encountered while attempting to set schemas on an XML parser. Check the nested exception to determine the correct course of action.
+
+=== 25014
+Cause:: An error occurred while trying to instantiate the schema platform.
+Action:: An error was encountered while instantiating the schema platform. Check the nested exception to determine the correct course of action.
+
+=== 25015
+Cause:: An error occurred while trying to resolve the namespace URI for a target. A namespace resolver was not specified on the descriptor.
+Action:: Ensure that any descriptors that make use of namespaces have a namespace resolver specified on them.
+
+=== 25016
+Cause:: A namespace for the prefix was not found in the namespace resolver.
+Action:: Ensure that any namespace prefix which is used by a descriptor or mapping has a corresponding entry in that descriptor’s namespace resolver.
+
+=== 25017
+Cause:: No enum class is set on the converter.
+Action:: Set either enumClass or enumClassName on the JAXBTypesafeEnumConverter.
+
+=== 25018
+Cause:: Error during the invocation of the fromString method on the enumeration class ClassName: the method does not exist or could not be invoked.
+Action:: See the generated exception for the root cause.
+
+=== 25019
+Cause:: The specified enumeration class ClassName was not found.
+Action:: Ensure the correct specification of the enumeration class.
+
+=== 25020
+Cause:: Attempt to call the method getResult before the call to the endDocument event.
+Action:: Call the getResult method after the endDocument event has been called.
+
+== XMLConversionException
+
+MOXy could not convert a value to or from its XML form, for example a date that doesn't match the expected format.
+
+=== 25501
+Cause:: Failure to create a URL for the specified file.
+Action:: Ensure that all specified XPath strings on mappings are valid and correct.
+
+== XMLPlatformException
+
+The XML platform that MOXy and the other XML features use could not parse, transform or validate a document, or could not be created.
+
+=== 27001
+Cause:: The XML platform class ClassName was not found.
+Action:: Ensure that this class is on the classpath.
+
+=== 27002
+Cause:: Failure to instantiate the XML platform ClassName.
+Action:: See the generated exception for the root cause.
+
+=== 27003
+Cause:: The XML platform failed to create a new XML document.
+Action:: See the generated exception for the root cause.
+
+=== 27004
+Cause:: The XPath is invalid.
+Action:: See the generated exception for the root cause.
+
+=== 27005
+Cause:: Error during the document validation.
+Action:: See the generated exception for the root cause.
+
+=== 27006
+Cause:: Failure to resolve an XML Schema schema: XML platform parser error occurred.
+Action:: See the generated exception for the root cause.
+
+=== 27101
+Cause:: Failure to parse the document.
+Action:: See the generated exception for the root cause.
+
+=== 27102
+Cause:: Failure to find the XML platform parser file.
+Action:: Ensure that the parser file exists and is accessible (on the classpath).
+
+=== 27103
+Cause:: SAX parser error at line lineNumber, URI uri.
+Action:: See the generated exception for the root cause.
+
+=== 27201
+Cause:: Error during the transforming of the document.
+Action:: See the generated exception for the root cause.
+
+=== 27202
+Cause:: Unknown type type encountered.
+Action:: See the generated exception for the root cause.
+
+== EntityManagerSetupException
+
+A JPA persistence unit could not be deployed, or its `EntityManagerFactory` could not be set up, for example because a session or a class could not be found or a persistence unit property has an invalid value.
+
+=== 28001
+Cause:: A ValidationException was thrown while trying to create a session sessionName.
+Action:: Ensure that your fileName file is on the classpath. If it is on the classpath, ensure that this file contains the session sessionName.
+
+=== 28002
+Cause:: Failure to load a ServerSession sessionName from sourceName.
+Action:: Ensure that the server session’s type is correct.
+
+=== 28003
+Cause:: Server platform specification was not found: EclipseLink has loaded a session sessionName from sourceName, but this session either does not have a server platform specified, or specifies a server platform that does not use an external transaction controller.
+Action:: If you plan to use JTA, specify an appropriate server platform.
+
+=== 28005
+Cause:: An exception was thrown while the `EntityManagerFactory` was set up.
+Action:: See the generated exception for the root cause.
+
+=== 28006
+Cause:: Failure to find the class ClassName specified in the property propertyName.
+Action:: Ensure that the class exists and is on the classpath.
+
+=== 28007
+Cause:: Failure to instantiate a server platform of type ServerPlatformType specified in the property propertyName.
+Action:: See the generated exception for the root cause.
+
+== PersistenceUnitLoadingException
+
+EclipseLink could not find, open or read a persistence unit: its `persistence.xml` file, its archive or directory, or the classes and mapping files it lists.
+
+== XMLParseException
+
+EclipseLink could not create a parser for a `persistence.xml` or mapping (`orm.xml`) file, or could not read the file.
+
+== StaticWeaveException
+
+The static weaver could not read its input, write its output, or weave the classes. Static weaving is run with `org.eclipse.persistence.tools.weaving.jpa.StaticWeave`, its Ant task or a build plugin.
+
+== DBWSException
+
+DBWS could not build or run a database web service: a file, session, descriptor, query or schema type that the service needs is missing, or the service uses a feature that isn't supported.
+
+== JAXBException
+
+The MOXy JAXB implementation could not create a `JAXBContext`, or found an error in the JAXB annotations, the external mapping files (`eclipselink-oxm.xml`) or the properties it was given.
+
+== JSONException
+
+MOXy could not read a JSON document into the target objects.
+
+== JPARSException
+
+JPA-RS, the RESTful interface to persistence units, could not process a request. The error code and message are returned in the error response.
+
+== ServerPlatformException
+
+The server platform, set with the `eclipselink.target-server` property or on the session, could not be created.
