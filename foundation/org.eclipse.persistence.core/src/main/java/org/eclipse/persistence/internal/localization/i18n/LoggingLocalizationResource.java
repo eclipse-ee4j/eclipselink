@@ -347,6 +347,9 @@ Current thread (id: {3} name: {4}) stack trace:
             "that extends [{2}] or setting the mapping to use basic indirection and the type to be ValueholderInterface." },
         { "metadata_warning_integer_discriminator_could_not_be_built", "Class [{0}] specifies discriminatorType=INTEGER and uses [{1}] as the discriminatorValue.  That value cannot be converted to an integer.  We will attempt to use this value in String format." },
 
+        { "metadata_warning_package_descriptor_not_found", "The package descriptor [{0}] belongs to the persistence unit, but no package-info class was found for it." },
+        { "metadata_warning_module_descriptor_not_found", "The module descriptor [{0}] belongs to the persistence unit, but no module-info class of a module with this name was found." },
+
         { "annotation_warning_ignore_annotation", "Ignoring the annotation [{0}] on the element [{1}] because of an XML metadata-complete setting of true for this class." },
         { "annotation_warning_ignore_private_owned", "Ignoring @PrivateOwned on element [{1}] within entity class [{0}]. A @PrivateOwned can only be used with a @OneToOne, @OneToMany and @VariableOneToOne. Also note, private ownership is implied with a @BasicCollection and @BasicMap." },
         { "annotation_warning_ignore_return_insert", "Ignoring the @ReturnInsert on the element [{0}]. A @ReturnInsert is only supported with a basic mapping." },

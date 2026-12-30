@@ -102,6 +102,8 @@ public class MetadataLogger {
     /* *********************************************************************** */
     /*                        GENERIC IGNORE MESSSAGES                         */
     /* *********************************************************************** */
+    public static final String PACKAGE_DESCRIPTOR_NOT_FOUND = "metadata_warning_package_descriptor_not_found";
+    public static final String MODULE_DESCRIPTOR_NOT_FOUND = "metadata_warning_module_descriptor_not_found";
     public static final String IGNORE_LOB = "metadata_warning_ignore_lob";
     public static final String IGNORE_ENUMERATED = "metadata_warning_ignore_enumerated";
     public static final String IGNORE_SERIALIZED = "metadata_warning_ignore_serialized";
@@ -259,6 +261,8 @@ public class MetadataLogger {
 
         // Generic ignore messages that could apply to XML and annotation
         // configurations.
+        addContextString(PACKAGE_DESCRIPTOR_NOT_FOUND);
+        addContextString(MODULE_DESCRIPTOR_NOT_FOUND);
         addContextString(IGNORE_LOB);
         addContextString(IGNORE_TEMPORAL);
         addContextString(IGNORE_ENUMERATED);
