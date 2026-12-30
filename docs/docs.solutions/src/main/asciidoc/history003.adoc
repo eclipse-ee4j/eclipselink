@@ -81,6 +81,22 @@ the transactions that change audited data short, and do not depend on
 history times to order transactions that ran at the same moment on
 different servers.
 
+A transaction that writes its first history row early and commits late
+can find that another transaction changed a row after that time and
+committed first. Ending the other transaction's version with the
+earlier time would give a version that ends before it starts, and two
+versions of the row for the same period. EclipseLink therefore refuses
+the change: the flush or commit fails with an `OptimisticLockException`
+(error 5013), the transaction is rolled back, and the history tables
+stay as they were. Retry the transaction, as for any optimistic lock
+failure; it then gets a new time. The same applies to join and
+collection table rows that the other transaction inserted. To find
+this, EclipseLink reads, after ending a version, whether a version of
+the row now ends before it starts: one indexed `SELECT` for each version
+it ends. The start and end columns are compared with each other, so a
+column that holds a coarser time than the clock gives does not cause a
+false refusal.
+
 [[HISTORY003B]]
 
 ==== Rows Without a Version

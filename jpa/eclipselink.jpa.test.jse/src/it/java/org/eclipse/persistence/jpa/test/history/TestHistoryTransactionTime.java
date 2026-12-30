@@ -42,6 +42,8 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OptimisticLockException;
+import jakarta.persistence.RollbackException;
 import jakarta.persistence.SecondaryTable;
 import jakarta.persistence.Table;
 
@@ -121,7 +123,7 @@ public class TestHistoryTransactionTime {
                     @Property(name = "eclipselink.cache.shared.default", value = "false")})
     private EntityManagerFactory mixedEmf;
 
-    private static final String[] TABLES = {"HT_EMP_NICK_HIST", "HT_EMP_NICK", "HT_EMP_PROJ_HIST", "HT_EMP_PROJ",
+    private static final String[] TABLES = {"HT_REF", "HT_EMP_NICK_HIST", "HT_EMP_NICK", "HT_EMP_PROJ_HIST", "HT_EMP_PROJ",
             "HT_EMP_X_HIST", "HT_EMP_X", "HT_EMP_HIST", "HT_EMP", "HT_PROJ", "HT_DEPT_HIST", "HT_DEPT",
             "HT_MANAGER_HIST", "HT_MANAGER", "HT_CLERK", "HT_PERSON_HIST", "HT_PERSON"};
 
@@ -661,6 +663,211 @@ public class TestHistoryTransactionTime {
         }
     }
 
+    /**
+     * A transaction writes its history with the time of its first history write. If another transaction
+     * started a version of a row after that time, this transaction can't end that version without giving
+     * a version that ends before it starts, so its commit fails with an OptimisticLockException and leaves
+     * the live and history tables as they were; the transaction succeeds when it is retried. Reported in the
+     * review of #3548.
+     */
+    @Test
+    public void testOverlappingTransactionsAreRefused() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HDepartment(1, "A"));
+                em.persist(new HDepartment(2, "B"));
+            });
+            pause();
+            RuntimeException refused = commitAfterOtherTransaction(factory,
+                    first -> first.find(HDepartment.class, 1L).setName("A1"),
+                    second -> second.find(HDepartment.class, 2L).setName("B1"),
+                    first -> first.find(HDepartment.class, 2L).setName("B2"));
+            assertRefused(factory, refused);
+            assertEquals("A", single("SELECT NAME FROM HT_DEPT WHERE ID = 1"));
+            assertEquals("B1", single("SELECT NAME FROM HT_DEPT WHERE ID = 2"));
+            assertEquals(1, count("HT_DEPT_HIST WHERE ID = 1"));
+            assertEquals(2, count("HT_DEPT_HIST WHERE ID = 2"));
+            assertEquals(0, count("HT_DEPT_HIST WHERE ROW_END < ROW_START"));
+
+            // retried, it gets a new time
+            pause();
+            inTransaction(factory, em -> {
+                em.find(HDepartment.class, 1L).setName("A1");
+                em.flush();
+                em.find(HDepartment.class, 2L).setName("B2");
+            });
+            List<Object[]> history = rows("SELECT NAME, ROW_START, ROW_END FROM HT_DEPT_HIST WHERE ID = 2 ORDER BY ROW_START");
+            assertEquals(factory + " " + describe(history), 3, history.size());
+            assertEquals(0, count("HT_DEPT_HIST WHERE ROW_END < ROW_START"));
+            assertEquals("versions meet", toTimestamp(history.get(1)[2]), toTimestamp(history.get(2)[1]));
+
+            // a delete is refused in the same way
+            pause();
+            refused = commitAfterOtherTransaction(factory,
+                    first -> first.find(HDepartment.class, 1L).setName("A2"),
+                    second -> second.find(HDepartment.class, 2L).setName("B3"),
+                    first -> first.remove(first.find(HDepartment.class, 2L)));
+            assertRefused(factory, refused);
+            assertEquals(1, count("HT_DEPT WHERE ID = 2"));
+            assertEquals(0, count("HT_DEPT_HIST WHERE ROW_END < ROW_START"));
+            assertNull(single("SELECT ROW_END FROM HT_DEPT_HIST WHERE ID = 2 AND NAME = 'B3'"));
+        }
+    }
+
+    /**
+     * Join and collection table rows: a row another transaction inserted after this transaction's time can't
+     * be removed by it, on its own or with all the rows of its source object.
+     */
+    @Test
+    public void testOverlappingTransactionsJoinRowsAreRefused() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            inTransaction(factory, em -> {
+                em.persist(new HProject(5, "P5"));
+                em.persist(new HEmployee(10, "Ann", 100));
+                em.persist(new HEmployee(11, "Bob", 100));
+            });
+            pause();
+            Consumer<EntityManager> addProject = second -> {
+                HEmployee bob = second.find(HEmployee.class, 11L);
+                bob.getProjects().add(second.find(HProject.class, 5L));
+                bob.getNicknames().add("B");
+            };
+            RuntimeException refused = commitAfterOtherTransaction(factory,
+                    first -> first.find(HEmployee.class, 10L).setSalary(200), addProject,
+                    first -> first.find(HEmployee.class, 11L).getProjects().clear());
+            DatabasePlatform platform = session(localEmf).getPlatform();
+            if ((refused != null) || !(platform.isMySQL() || platform.isMariaDB())) {
+                // MySQL and MariaDB read the collection as of the transaction's first read, before the
+                // other transaction, so there is nothing to remove
+                assertRefused(factory, refused);
+                assertEquals(1, count("HT_EMP_PROJ"));
+                assertNull(single("SELECT ROW_END FROM HT_EMP_PROJ_HIST"));
+            }
+            assertEquals(0, count("HT_EMP_PROJ_HIST WHERE ROW_END < ROW_START"));
+
+            pause();
+            refused = commitAfterOtherTransaction(factory,
+                    first -> first.find(HEmployee.class, 10L).setSalary(300),
+                    second -> second.find(HEmployee.class, 11L).getNicknames().add("C"),
+                    first -> first.remove(first.find(HEmployee.class, 11L)));
+            assertRefused(factory, refused);
+            assertEquals(1, count("HT_EMP WHERE ID = 11"));
+            assertEquals(2, count("HT_EMP_NICK_HIST WHERE ROW_END IS NULL"));
+            assertEquals(0, count("HT_EMP_NICK_HIST WHERE ROW_END < ROW_START"));
+            assertEquals(0, count("HT_EMP_PROJ_HIST WHERE ROW_END < ROW_START"));
+        }
+    }
+
+    /** Runs first, then second in its own transaction, then the rest of first, and returns how first's commit failed. */
+    private static RuntimeException commitAfterOtherTransaction(EntityManagerFactory factory, Consumer<EntityManager> first,
+            Consumer<EntityManager> second, Consumer<EntityManager> rest) {
+        try {
+            inTransaction(factory, em -> {
+                first.accept(em);
+                em.flush();
+                pause();
+                inTransaction(factory, second);
+                pause();
+                rest.accept(em);
+            });
+        } catch (RuntimeException refused) {
+            return refused;
+        }
+        return null;
+    }
+
+    private void assertRefused(EntityManagerFactory factory, RuntimeException refused) {
+        assertNotNull(factory + ": the transaction must be refused", refused);
+        if (session(localEmf).getPlatform().isMariaDB() && (refused.getCause() instanceof org.eclipse.persistence.exceptions.DatabaseException database)
+                && (database.getDatabaseErrorCode() == 1020)) {
+            // MariaDB's snapshot isolation refuses the update itself ("Record has changed since last read")
+            return;
+        }
+        Throwable cause = refused;
+        while ((cause != null) && !(cause instanceof OptimisticLockException)) {
+            cause = cause.getCause();
+        }
+        assertNotNull(factory + ": " + refused, cause);
+        assertTrue(refused instanceof RollbackException || refused instanceof OptimisticLockException);
+        Throwable root = cause;
+        while ((root.getCause() != null) && (root.getCause() != root)) {
+            root = root.getCause();
+        }
+        assertTrue(String.valueOf(root), (root instanceof org.eclipse.persistence.exceptions.OptimisticLockException eclipselink)
+                && (eclipselink.getErrorCode() == org.eclipse.persistence.exceptions.OptimisticLockException.HISTORY_VERSION_STARTED_LATER));
+    }
+
+    /** A row removed after a change that was never flushed gets a missing version with its stored values. */
+    @Test
+    public void testRemoveBeforeFlushArchivesOnlyPersistentState() {
+        existingEmployee();
+        inTransaction(localEmf, em -> {
+            HEmployee employee = em.find(HEmployee.class, 10L);
+            employee.setSalary(999);
+            em.remove(employee);
+        });
+        assertEquals(100, ((Number) single("SELECT SALARY FROM HT_EMP_HIST WHERE ID = 10")).intValue());
+    }
+
+    /** A missing version keeps the values of an embeddable that the change set to null. Reported in the review of #3548. */
+    @Test
+    public void testClearedAddressHasItsPreviousValues() {
+        for (EntityManagerFactory factory : factories()) {
+            createTables();
+            existingEmployee();
+            inTransaction(factory, em -> em.find(HEmployee.class, 10L).setAddress(null));
+            assertNull(single("SELECT CITY FROM HT_EMP WHERE ID = 10"));
+            assertEquals(factory.toString(), "Toronto", single("SELECT CITY FROM HT_EMP_HIST WHERE ID = 10 AND ROW_END IS NOT NULL"));
+            assertEquals("Main", single("SELECT STREET FROM HT_EMP_HIST WHERE ID = 10 AND ROW_END IS NOT NULL"));
+            assertNull(single("SELECT CITY FROM HT_EMP_HIST WHERE ID = 10 AND ROW_END IS NULL"));
+        }
+    }
+
+    /**
+     * Native SQL and bulk queries write no history, as before: a custom SQL delete leaves the history of
+     * the rows it does not delete alone, and a delete that a foreign key refuses outside a transaction
+     * changes no history. Reported in the review of #3548.
+     */
+    @Test
+    public void testNativeDeletesWriteNoHistory() {
+        inTransaction(localEmf, em -> {
+            em.persist(new HDepartment(10, "A"));
+            em.persist(new HDepartment(11, "B"));
+        });
+        pause();
+        AbstractSession client = (AbstractSession) ((ServerSession) session(localEmf)).acquireClientSession();
+        try {
+            DeleteAllQuery delete = new DeleteAllQuery(HDepartment.class);
+            delete.setSQLString("DELETE FROM HT_DEPT WHERE ID = 10");
+            client.beginTransaction();
+            client.executeQuery(delete);
+            client.commitTransaction();
+        } finally {
+            client.release();
+        }
+        assertEquals(0, count("HT_DEPT WHERE ID = 10"));
+        assertNull(single("SELECT ROW_END FROM HT_DEPT_HIST WHERE ID = 11"));
+
+        execute("CREATE TABLE HT_REF (DEPT_ID BIGINT, FOREIGN KEY (DEPT_ID) REFERENCES HT_DEPT(ID))");
+        try {
+            execute("INSERT INTO HT_REF (DEPT_ID) VALUES (11)");
+            client = (AbstractSession) ((ServerSession) session(localEmf)).acquireClientSession();
+            try {
+                client.executeQuery(new DeleteAllQuery(HDepartment.class));
+                org.junit.Assert.fail("the foreign key refuses the delete");
+            } catch (org.eclipse.persistence.exceptions.DatabaseException expected) {
+                assertEquals(1, count("HT_DEPT WHERE ID = 11"));
+            } finally {
+                client.release();
+            }
+            assertNull(single("SELECT ROW_END FROM HT_DEPT_HIST WHERE ID = 11"));
+        } finally {
+            execute("DROP TABLE HT_REF");
+        }
+    }
+
     /** Policies with different clocks get a warning when the persistence unit is deployed. */
     @Test
     public void testMixedClocksWarning() {
@@ -983,6 +1190,10 @@ public class TestHistoryTransactionTime {
 
         void setDept(HDepartment dept) {
             this.dept = dept;
+        }
+
+        void setAddress(HAddress address) {
+            this.address = address;
         }
 
         HAddress getAddress() {

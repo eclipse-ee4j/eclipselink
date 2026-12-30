@@ -19,6 +19,7 @@
 package org.eclipse.persistence.history;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
@@ -1054,6 +1055,12 @@ public class HistoryPolicy implements Cloneable, Serializable {
         historyQuery.setModifyRow(modifyRow);
         historyQuery.setIsBatchExecutionSupported(false);
         Object closed = session.executeQuery(historyQuery, translationRow);
+        boolean complete = isCompleteMappingRow(arguments);
+        if (!((closed instanceof Integer count) && (count == 0))) {
+            List<Object> values = mappingRowValues(arguments, null);
+            checkVersionEndsAfterStart(histTable, startField, endField, originalStatement.getWhereClause(), arguments,
+                    (values == null) ? arguments.getValues() : values, time, null, session);
+        }
 
         HistoryTransaction transaction = getHistoryTransaction(session);
         if ((transaction != null) && transaction.hasStartedMappingTable(historyTableKey(histTable))) {
@@ -1076,7 +1083,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
         List<Object> values = mappingRowValues(arguments, null);
         boolean started = (transaction != null) && (values != null)
                 && transaction.removeStartedMappingRow(historyTableKey(histTable), values);
-        if ((closed instanceof Integer count) && (count == 0) && !started && isCompleteMappingRow(arguments)
+        if ((closed instanceof Integer count) && (count == 0) && !started && complete
                 && !hasVersion(histTable, endField, originalStatement.getWhereClause(), arguments, session)) {
             AbstractRecord missingRow = new DatabaseRecord();
             for (DatabaseField field : arguments.getFields()) {
@@ -1230,7 +1237,37 @@ public class HistoryPolicy implements Cloneable, Serializable {
         AbstractRecord modifyRow = new DatabaseRecord();
         modifyRow.add(getEnd(index), time);
         updateStatement.setModifyRow(modifyRow);
-        return executeHistoryQuery(writeQuery, updateStatement, modifyRow, false);
+        int closed = executeHistoryQuery(writeQuery, updateStatement, modifyRow, false);
+        if ((closed != 0) && !writeQuery.isDeleteAllQuery()) {
+            ObjectLevelModifyQuery objectQuery = (ObjectLevelModifyQuery) writeQuery;
+            AbstractRecord translationRow = writeQuery.getTranslationRow();
+            checkVersionEndsAfterStart(table, getStart(index), getEnd(index),
+                    writeQuery.getDescriptor().getObjectBuilder().buildPrimaryKeyExpression(table),
+                    (translationRow == null) ? new DatabaseRecord() : translationRow,
+                    extractPrimaryKey(objectQuery), time, objectQuery, writeQuery.getSession());
+        }
+        return closed;
+    }
+
+    /**
+     * INTERNAL:
+     * Called after this transaction ended the open versions of rows that this where clause selects in a
+     * history table. If one of them now ends before it starts, another transaction started it after this
+     * transaction's time: this transaction read its time at its first history write, and changed the row
+     * after the other transaction committed. That version, and the one this transaction would start, would
+     * overlap, so an {@link OptimisticLockException} is thrown, and the transaction must be rolled back and
+     * retried. The two columns are compared with each other, not with the time, which a column can hold
+     * with less precision than the clock gives.
+     */
+    protected void checkVersionEndsAfterStart(DatabaseTable historyTable, DatabaseField startField, DatabaseField endField,
+            Expression whereClause, AbstractRecord arguments, Object key, Object time, ObjectLevelModifyQuery query,
+            AbstractSession session) {
+        Expression where = whereClause.clone();
+        ExpressionBuilder builder = where.getBuilder();
+        where = builder.getField(endField).lessThan(builder.getField(startField)).and(where);
+        if (hasVersion(historyTable, endField, where, arguments, session)) {
+            throw OptimisticLockException.historyVersionStartedLater(historyTable.getQualifiedName(), key, time, query);
+        }
     }
 
     /**
@@ -1389,8 +1426,13 @@ public class HistoryPolicy implements Cloneable, Serializable {
                 mapping.writeFromAttributeIntoRow(referenceRecord.getOldValue(), keyRow, session);
                 row.putAll(keyRow);
             } else if (record instanceof org.eclipse.persistence.internal.sessions.AggregateChangeRecord aggregateRecord
-                    && mapping.isAggregateObjectMapping() && (aggregateRecord.getChangedObject() != null)) {
-                applyOldValues(aggregateRecord.getChangedObject(), row, session);
+                    && mapping.isAggregateObjectMapping()) {
+                if (aggregateRecord.getChangedObject() != null) {
+                    applyOldValues(aggregateRecord.getChangedObject(), row, session);
+                } else if (aggregateRecord.getOldValue() != null) {
+                    // the embeddable was set to null: its fields had the old embeddable's values
+                    mapping.writeFromAttributeIntoRow(aggregateRecord.getOldValue(), row, session);
+                }
             }
         }
     }
