@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -129,6 +130,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         Hashtable<K, V> value = (Hashtable<K, V>)getValueHolder().getValue();
         if (value == null) {
             value = new Hashtable<>(this.initialCapacity, this.loadFactor);
+        }
+        // This can be another indirect map because the mapping's query uses the same container policy. Unwrap it if both
+        // maps report to the same listener and attribute, each change would be reported twice. In an embeddable, only the
+        // nested map can have a listener. A map that is used in two attributes has to report its changes for both.
+        while (value instanceof IndirectMap<K, V> nested && this.changeListener != null
+                && (nested.changeListener == null || nested.changeListener == this.changeListener
+                        && Objects.equals(nested.attributeName, this.attributeName))) {
+            value = nested.getDelegate();
         }
         return value;
     }
@@ -922,6 +931,11 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
      */
     @Override
      public void setTrackedAttributeName(String attributeName) {
+         if (this.delegate != null && this.changeListener != null && !Objects.equals(this.attributeName, attributeName)
+                 && getValueHolder().getValue() instanceof IndirectMap) {
+             // Get the delegate again, the nested map reports the changes of another attribute.
+             this.delegate = null;
+         }
          this.attributeName = attributeName;
      }
 
@@ -931,6 +945,10 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
      */
     @Override
      public void _persistence_setPropertyChangeListener(PropertyChangeListener changeListener) {
+         if (this.delegate != null && this.changeListener != changeListener && getValueHolder().getValue() instanceof IndirectMap) {
+             // Get the delegate again, it depends on the listeners if the nested map has to be unwrapped.
+             this.delegate = null;
+         }
          this.changeListener = changeListener;
      }
 

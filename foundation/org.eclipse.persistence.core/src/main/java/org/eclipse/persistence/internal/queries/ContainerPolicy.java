@@ -795,7 +795,7 @@ public abstract class ContainerPolicy implements CoreContainerPolicy<AbstractSes
      * This method returns either the clone from the ChangeSet or a packaged
      * version of it that contains things like map keys.
      */
-    public Object getCloneDataFromChangeSet(ObjectChangeSet changeSet){
+    public Object getCloneDataFromChangeSet(ObjectChangeSet changeSet, Object key){
         return changeSet.getUnitOfWorkClone();
     }
 
@@ -1130,8 +1130,11 @@ public abstract class ContainerPolicy implements CoreContainerPolicy<AbstractSes
         Iterator<ObjectChangeSet> removeObjects = changeRecord.getRemoveObjectList().keySet().iterator();
         while (removeObjects.hasNext()) {
             objectChanges = removeObjects.next();
-            removeFrom(objectChanges.getOldKey(), objectChanges.getTargetVersionOfSourceObject(mergeManager, targetSession), valueOfTarget, targetSession);
-            if (!mergeManager.shouldMergeChangesIntoDistributedCache()) {
+            for (Object key : changeRecord.getRemoveObjectKeys(objectChanges)) {
+                removeFrom(key, objectChanges.getTargetVersionOfSourceObject(mergeManager, targetSession), valueOfTarget, targetSession);
+            }
+            // An object that was moved to another key of a map is still in the container.
+            if (!mergeManager.shouldMergeChangesIntoDistributedCache() && !(isMapPolicy() && changeRecord.getAddObjectList().containsKey(objectChanges))) {
                 mergeManager.registerRemovedNewObjectIfRequired(objectChanges.getUnitOfWorkClone());
             }
         }
@@ -1151,12 +1154,19 @@ public abstract class ContainerPolicy implements CoreContainerPolicy<AbstractSes
             // I am assuming that at this point the above merge will have created a new object if required
             if (mergeManager.shouldMergeChangesIntoDistributedCache()) {
                 //bug#4458089 and 4454532- check if collection contains new item before adding during merge into distributed cache
-                if (!contains(object, valueOfTarget, mergeManager.getSession())) {
-                    addInto(objectChanges.getNewKey(), object, valueOfTarget, mergeManager.getSession());
+                // A map can contain the item with another key.
+                if (isMappedKeyMapPolicy() || !contains(object, valueOfTarget, mergeManager.getSession())) {
+                    addWithKeys(changeRecord.getAddObjectKeys(objectChanges), object, valueOfTarget, mergeManager.getSession());
                 }
             } else {
-                addInto(objectChanges.getNewKey(), object, valueOfTarget, mergeManager.getSession());
+                addWithKeys(changeRecord.getAddObjectKeys(objectChanges), object, valueOfTarget, mergeManager.getSession());
             }
+        }
+    }
+
+    private void addWithKeys(List<Object> keys, Object object, Object container, AbstractSession session) {
+        for (Object key : keys) {
+            addInto(key, object, container, session);
         }
     }
 
@@ -1577,8 +1587,7 @@ public abstract class ContainerPolicy implements CoreContainerPolicy<AbstractSes
             targetSet.setNewKey(sourceSet.getNewKey());
             targetSet.setOldKey(sourceSet.getOldKey());
             parentUOWChangeSet.addObjectChangeSetForIdentity(targetSet, target);
-            list.remove(sourceSet);
-            list.put(targetSet, targetSet);
+            ((CollectionChangeRecord)changeRecord).replaceAddition(sourceSet, targetSet);
             return;
         }
     }

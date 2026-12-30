@@ -24,6 +24,7 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.Serial;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -87,6 +88,17 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
     protected Map<ObjectChangeSet, ObjectChangeSet> removeObjectList;
 
     /**
+     * Contains the map keys of the added values, a value can have several keys. The key in the ObjectChangeSet is not
+     * enough: all collections share it, and it is lost when the changes of several flushes are merged.
+     */
+    protected Map<ObjectChangeSet, List<Object>> addObjectKeys;
+
+    /**
+     * Contains the map keys of the removed values.
+     */
+    protected Map<ObjectChangeSet, List<Object>> removeObjectKeys;
+
+    /**
      * Indicates whether IndirectList's order has been repaired.
      */
     protected boolean orderHasBeenRepaired;
@@ -124,6 +136,8 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
         if (removeObjectList != null) {
             removeObjectList = new IdentityHashMap<>(removeObjectList);
         }
+        addObjectKeys = copyObjectKeys(addObjectKeys);
+        removeObjectKeys = copyObjectKeys(removeObjectKeys);
         if (orderedAddObjects != null) {
             orderedAddObjects = new ArrayList<>(orderedAddObjects);
         }
@@ -191,6 +205,9 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
                 // not supported in change tracking so do not need to prevent duplicates
                 // when map support is added this will have to be refactored
                 getAddObjectList().put(change, change);
+                if (cp.isMapPolicy()) {
+                    this.addObjectKeys = putObjectKey(this.addObjectKeys, change, change.getNewKey());
+                }
             } else {
                 if (getRemoveObjectList().containsKey(change)) {
                     getRemoveObjectList().remove(change);
@@ -245,7 +262,8 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
                 || descriptor.hasTablePerClassPolicy();
         Iterator enumtr = cp.getChangeValuesFrom(objectChanges);
         while (enumtr.hasNext()) {
-            Object object = cp.unwrapElement(enumtr.next());
+            Object entry = enumtr.next();
+            Object object = cp.unwrapElement(entry);
             if (hasChildren) {
                 descriptor = getReferenceDescriptor(object, session);
             }
@@ -262,6 +280,9 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
                     getRemoveObjectList().put(change, change);
                 }
             }
+            if (cp.isMapPolicy() && entry instanceof Map.Entry<?, ?> mapEntry && getRemoveObjectList().containsKey(change)) {
+                this.removeObjectKeys = putObjectKey(this.removeObjectKeys, change, mapEntry.getKey());
+            }
         }
     }
 
@@ -275,6 +296,126 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
             addObjectList = new IdentityHashMap(10);
         }
         return addObjectList;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the keys of a value that was added to a map. The key is null if it is not known.
+     */
+    public List<Object> getAddObjectKeys(ObjectChangeSet change) {
+        List<Object> keys = this.addObjectKeys == null ? null : this.addObjectKeys.get(change);
+        return keys == null ? Collections.singletonList(change.getNewKey()) : keys;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the keys of a value that was removed from a map. The key is null if it is not known.
+     */
+    public List<Object> getRemoveObjectKeys(ObjectChangeSet change) {
+        List<Object> keys = this.removeObjectKeys == null ? null : this.removeObjectKeys.get(change);
+        return keys == null ? Collections.singletonList(change.getOldKey()) : keys;
+    }
+
+    /**
+     * INTERNAL:
+     * Record that a value was added to a map. This cancels its removal only if the key is the same, otherwise the
+     * value was moved to another key, and it is in both lists.
+     */
+    public void recordMapAddition(ObjectChangeSet change, Object key) {
+        if (!cancelMapChange(getRemoveObjectList(), this.removeObjectKeys, change, key)) {
+            getAddObjectList().put(change, change);
+            if (key != null && !hasSeveralKeysPerValue() && this.addObjectKeys != null) {
+                this.addObjectKeys.remove(change);
+            }
+            this.addObjectKeys = putObjectKey(this.addObjectKeys, change, key);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Record that a value was removed from a map. This cancels its addition only if the key is the same, otherwise
+     * the value was added with another key before, and it was moved.
+     */
+    public void recordMapRemoval(ObjectChangeSet change, Object key) {
+        if (!cancelMapChange(getAddObjectList(), this.addObjectKeys, change, key)) {
+            getRemoveObjectList().put(change, change);
+            if (hasSeveralKeysPerValue() || this.removeObjectKeys == null || !this.removeObjectKeys.containsKey(change)) {
+                this.removeObjectKeys = putObjectKey(this.removeObjectKeys, change, key);
+            }
+        }
+    }
+
+    /**
+     * Return false if the key is an attribute of the value. The last added and the first removed key count then: the
+     * attribute can change several times.
+     */
+    private boolean hasSeveralKeysPerValue() {
+        return getMapping().getContainerPolicy().isMappedKeyMapPolicy();
+    }
+
+    /** Take a key out of the opposite list. A change without a key matches each key. */
+    private static boolean cancelMapChange(Map<ObjectChangeSet, ObjectChangeSet> list, Map<ObjectChangeSet, List<Object>> objectKeys,
+                                           ObjectChangeSet change, Object key) {
+        if (!list.containsKey(change)) {
+            return false;
+        }
+        List<Object> keys = objectKeys == null ? null : objectKeys.get(change);
+        if (keys != null && key != null) {
+            if (!keys.remove(key)) {
+                return false;
+            }
+            if (!keys.isEmpty()) {
+                return true;
+            }
+        }
+        list.remove(change);
+        if (objectKeys != null) {
+            objectKeys.remove(change);
+        }
+        return true;
+    }
+
+    /**
+     * INTERNAL:
+     * Replace the change set of an added value, it keeps its keys.
+     */
+    public void replaceAddition(ObjectChangeSet change, ObjectChangeSet replacement) {
+        getAddObjectList().remove(change);
+        getAddObjectList().put(replacement, replacement);
+        List<Object> keys = this.addObjectKeys == null ? null : this.addObjectKeys.remove(change);
+        if (keys != null) {
+            this.addObjectKeys.put(replacement, keys);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the object that has the collection.
+     */
+    public Object getOwnerClone() {
+        return ((ObjectChangeSet)getOwner()).getUnitOfWorkClone();
+    }
+
+    /** Only maps have keys, other collections do not need the additional map. */
+    private static Map<ObjectChangeSet, List<Object>> putObjectKey(Map<ObjectChangeSet, List<Object>> objectKeys, ObjectChangeSet change, Object key) {
+        if (key == null) {
+            return objectKeys;
+        }
+        Map<ObjectChangeSet, List<Object>> result = objectKeys == null ? new IdentityHashMap<>() : objectKeys;
+        List<Object> keys = result.computeIfAbsent(change, unused -> new ArrayList<>(1));
+        if (!keys.contains(key)) {
+            keys.add(key);
+        }
+        return result;
+    }
+
+    private static Map<ObjectChangeSet, List<Object>> copyObjectKeys(Map<ObjectChangeSet, List<Object>> objectKeys) {
+        if (objectKeys == null) {
+            return null;
+        }
+        Map<ObjectChangeSet, List<Object>> copy = new IdentityHashMap<>(objectKeys);
+        copy.replaceAll((change, keys) -> new ArrayList<>(keys));
+        return copy;
     }
 
     /**
@@ -342,6 +483,10 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
                 return;
             }
         }
+        if (hasObjectKeys() || ((CollectionChangeRecord)mergeFromRecord).hasObjectKeys()) {
+            mergeMapChanges((CollectionChangeRecord)mergeFromRecord, mergeToChangeSet, mergeFromChangeSet);
+            return;
+        }
         Map<ObjectChangeSet, ObjectChangeSet> changeSets = new HashMap<>();
         Iterator<ObjectChangeSet> addEnum = ((CollectionChangeRecord)mergeFromRecord).getAddObjectList().keySet().iterator();
         while (addEnum.hasNext()) {
@@ -383,6 +528,33 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
             orderedChangeSets.add(orderedChangeObject);
         }
         getOrderedChangeObjectList().addAll(orderedChangeSets);
+    }
+
+    private boolean hasObjectKeys() {
+        return this.addObjectKeys != null || this.removeObjectKeys != null;
+    }
+
+    /**
+     * Merge later changes of a map. A replaced value is a removal and an addition of the same key, and removals are
+     * applied before additions.
+     */
+    private void mergeMapChanges(CollectionChangeRecord incoming, UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
+        if (incoming == this) {
+            // An object that is merged again after a flush can still use the change set of the first flush.
+            return;
+        }
+        for (ObjectChangeSet change : incoming.getRemoveObjectList().keySet()) {
+            ObjectChangeSet localChange = mergeTo.findOrIntegrateObjectChangeSet(change, mergeFrom);
+            for (Object key : incoming.getRemoveObjectKeys(change)) {
+                recordMapRemoval(localChange, key);
+            }
+        }
+        for (ObjectChangeSet change : incoming.getAddObjectList().keySet()) {
+            ObjectChangeSet localChange = mergeTo.findOrIntegrateObjectChangeSet(change, mergeFrom);
+            for (Object key : incoming.getAddObjectKeys(change)) {
+                recordMapAddition(localChange, key);
+            }
+        }
     }
 
     /**
@@ -507,17 +679,35 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
             setOrderedRemoveObjects(orderedRemoveList);
             // Don't need to worry about the vector of indices (Integer's), just leave them as is.
         } else {
+            // Only the record of a map has keys. A value can be in a list as well, its change set has a key then.
+            boolean hasKeys = hasObjectKeys();
+            Map<ObjectChangeSet, List<Object>> addKeys = null;
             Iterator<ObjectChangeSet> changes = getAddObjectList().values().iterator();
             while (changes.hasNext()) {
-                ObjectChangeSet localChangeSet = mergeToChangeSet.findOrIntegrateObjectChangeSet(changes.next(), mergeFromChangeSet);
+                ObjectChangeSet changeSet = changes.next();
+                ObjectChangeSet localChangeSet = mergeToChangeSet.findOrIntegrateObjectChangeSet(changeSet, mergeFromChangeSet);
                 addList.put(localChangeSet, localChangeSet);
+                if (hasKeys) {
+                    for (Object key : getAddObjectKeys(changeSet)) {
+                        addKeys = putObjectKey(addKeys, localChangeSet, key);
+                    }
+                }
             }
 
+            Map<ObjectChangeSet, List<Object>> removeKeys = null;
             changes = getRemoveObjectList().values().iterator();
             while (changes.hasNext()) {
-                ObjectChangeSet localChangeSet = mergeToChangeSet.findOrIntegrateObjectChangeSet(changes.next(), mergeFromChangeSet);
+                ObjectChangeSet changeSet = changes.next();
+                ObjectChangeSet localChangeSet = mergeToChangeSet.findOrIntegrateObjectChangeSet(changeSet, mergeFromChangeSet);
                 removeList.put(localChangeSet, localChangeSet);
+                if (hasKeys) {
+                    for (Object key : getRemoveObjectKeys(changeSet)) {
+                        removeKeys = putObjectKey(removeKeys, localChangeSet, key);
+                    }
+                }
             }
+            this.addObjectKeys = addKeys;
+            this.removeObjectKeys = removeKeys;
         }
 
         setAddObjectList(addList);
@@ -684,22 +874,28 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
     @Override
    public void internalRecreateOriginalCollection(Object currentCollection, AbstractSession session) {
        ContainerPolicy cp = this.mapping.getContainerPolicy();
-       if(orderedChangeObjectList == null || orderedChangeObjectList.isEmpty()) {
-           // The added objects first, one of them can have replaced a removed object with the same map key.
-           // The change sets keep the keys only once per object, other maps can compute theirs.
-           boolean hasMappedKey = cp.isMappedKeyMapPolicy();
+       if (cp.isMapPolicy()) {
+           // A replaced value is in both lists: take out the new value before the old one is put back.
+           for (ObjectChangeSet change : getAddObjectList().keySet()) {
+               for (Object key : getAddObjectKeys(change)) {
+                   cp.removeFrom(key, change.getUnitOfWorkClone(), currentCollection, session);
+               }
+           }
+           for (ObjectChangeSet change : getRemoveObjectList().keySet()) {
+               for (Object key : getRemoveObjectKeys(change)) {
+                   cp.addInto(key, change.getUnitOfWorkClone(), currentCollection, session);
+               }
+           }
+       } else if(orderedChangeObjectList == null || orderedChangeObjectList.isEmpty()) {
+           // The added objects first, one of them can be equal to a removed object.
            if(this.addObjectList != null) {
                for (ObjectChangeSet changeSet : this.addObjectList.keySet()) {
-                   cp.removeFrom(hasMappedKey ? changeSet.getNewKey() : null, changeSet.getUnitOfWorkClone(), currentCollection, session);
+                   cp.removeFrom(changeSet.getUnitOfWorkClone(), currentCollection, session);
                }
            }
            if(this.removeObjectList != null) {
                for (ObjectChangeSet changeSet : this.removeObjectList.keySet()) {
-                   if (hasMappedKey && changeSet.getOldKey() != null) {
-                       cp.addInto(changeSet.getOldKey(), changeSet.getUnitOfWorkClone(), currentCollection, session);
-                   } else {
-                       cp.addInto(changeSet.getUnitOfWorkClone(), currentCollection, session);
-                   }
+                   cp.addInto(changeSet.getUnitOfWorkClone(), currentCollection, session);
                }
            }
        } else {
@@ -749,5 +945,7 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
        if(this.addObjectList != null) {
            this.addObjectList.clear();
        }
+       this.addObjectKeys = null;
+       this.removeObjectKeys = null;
    }
 }

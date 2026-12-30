@@ -110,6 +110,7 @@ import org.eclipse.persistence.sessions.remote.DistributedSession;
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -715,10 +716,39 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
     public void writeChanges(ObjectChangeSet changeSet, WriteObjectQuery query) throws DatabaseException, OptimisticLockException {
         CollectionChangeRecord record = (CollectionChangeRecord)changeSet.getChangesForAttributeNamed(this.getAttributeName());
         if (record != null) {
+            Map<Object, List<Object>> currentKeys = getKeysOfCurrentValues(record, query.getObject(), query.getSession());
+            boolean updateRowOfMovedObject = this.containerPolicy.isMapPolicy() && shouldUpdateRowOfMovedObject();
+            // Only a join table with a key column can have several rows for one object.
+            boolean hasRowForEachKey = this.containerPolicy.isMappedKeyMapPolicy() && !updateRowOfMovedObject;
             for (ObjectChangeSet removedChangeSet : record.getRemoveObjectList().values()) {
-                objectRemovedDuringUpdate(query, this.containerPolicy.getCloneDataFromChangeSet(removedChangeSet), null);
-                if (removedChangeSet.getOldKey() != null){
-                    this.containerPolicy.propogatePostUpdate(query, removedChangeSet.getOldKey());
+                List<Object> keys = record.getRemoveObjectKeys(removedChangeSet);
+                if (!updateRowOfMovedObject || !currentKeys.containsKey(removedChangeSet.getUnitOfWorkClone())) {
+                    objectRemovedDuringUpdate(query, this.containerPolicy.getCloneDataFromChangeSet(removedChangeSet, keys.get(0)), null);
+                }
+                for (Object key : keys) {
+                    if (key != null) {
+                        this.containerPolicy.propogatePostUpdate(query, key);
+                    }
+                }
+            }
+            if (!currentKeys.isEmpty()) {
+                // The removal ignores the key, so write the objects again that are still in the map with another key.
+                for (ObjectChangeSet removedChangeSet : record.getRemoveObjectList().values()) {
+                    List<Object> remainingKeys = new ArrayList<>(currentKeys.getOrDefault(removedChangeSet.getUnitOfWorkClone(), List.of()));
+                    if (record.getAddObjectList().containsKey(removedChangeSet)) {
+                        if (!hasRowForEachKey) {
+                            continue;
+                        }
+                        remainingKeys.removeAll(record.getAddObjectKeys(removedChangeSet));
+                    }
+                    for (Object key : getKeysToWrite(remainingKeys, hasRowForEachKey)) {
+                        Object remainingObject = this.containerPolicy.getCloneDataFromChangeSet(removedChangeSet, key);
+                        if (updateRowOfMovedObject) {
+                            objectMovedDuringUpdate(query, remainingObject);
+                        } else {
+                            objectAddedDuringUpdate(query, remainingObject, removedChangeSet, null);
+                        }
+                    }
                 }
             }
             Map extraData = null;
@@ -735,9 +765,18 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                     }
                     extraData.put(this.listOrderField, addedIndexInList);
                 }
-                objectAddedDuringUpdate(query, this.containerPolicy.getCloneDataFromChangeSet(addedChangeSet), addedChangeSet, extraData);
-                if (addedChangeSet.getNewKey() != null){
-                    this.containerPolicy.propogatePostUpdate(query, addedChangeSet.getNewKey());
+                List<Object> keys = getKeysToWrite(record.getAddObjectKeys(addedChangeSet), hasRowForEachKey);
+                boolean isMoved = updateRowOfMovedObject && record.getRemoveObjectList().containsKey(addedChangeSet);
+                for (Object key : keys) {
+                    Object objectAdded = this.containerPolicy.getCloneDataFromChangeSet(addedChangeSet, key);
+                    if (isMoved) {
+                        objectMovedDuringUpdate(query, objectAdded);
+                    } else {
+                        objectAddedDuringUpdate(query, objectAdded, addedChangeSet, extraData);
+                    }
+                    if (key != null) {
+                        this.containerPolicy.propogatePostUpdate(query, key);
+                    }
                 }
             }
             if (this.listOrderField != null) {
@@ -1603,7 +1642,8 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             valueOfTarget = containerPolicy.containerInstance(containerPolicy.sizeFor(valueOfSource));
             while (containerPolicy.hasNext(iterator)) {
                 // CR#2195 Problem with merging Collection mapping in unit of work and inheritance.
-                Object objectToMerge = containerPolicy.next(iterator, mergeManager.getSession());
+                Object wrappedObject = containerPolicy.nextEntry(iterator, mergeManager.getSession());
+                Object objectToMerge = containerPolicy.unwrapIteratorResult(wrappedObject);
                 if (shouldMergeCascadeParts(mergeManager) && (valueOfSource != null)) {
                     ObjectChangeSet changeSet = (ObjectChangeSet)uowChangeSet.getObjectChangeSetForClone(objectToMerge);
                     mergeManager.mergeChanges(objectToMerge, changeSet, targetSession);
@@ -1611,7 +1651,8 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
 
                 // Let the mergemanager get it because I don't have the change for the object.
                 // CR#2188 Problem with merging Collection mapping in unit of work and transparent indirection.
-                containerPolicy.addInto(mergeManager.getTargetVersionOfSourceObject(objectToMerge, referenceDescriptor, targetSession), valueOfTarget, mergeManager.getSession());
+                wrappedObject = containerPolicy.createWrappedObjectFromExistingWrappedObject(wrappedObject, source, referenceDescriptor, mergeManager, targetSession);
+                containerPolicy.addInto(wrappedObject, valueOfTarget, mergeManager.getSession());
             }
         }
         if (valueOfTarget == null) {
@@ -1701,7 +1742,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                     // When event is processed the index is used only in listOrderField case, ignored otherwise.
                     Integer zero = 0;
                     while (containerPolicy.hasNext(iterator)) {
-                        CollectionChangeEvent event = containerPolicy.createChangeEvent(target, getAttributeName(), valueOfTarget, containerPolicy.next(iterator, mergeSession), CollectionChangeEvent.REMOVE, zero, false);
+                        CollectionChangeEvent event = containerPolicy.createChangeEvent(target, getAttributeName(), valueOfTarget, containerPolicy.nextEntry(iterator, mergeSession), CollectionChangeEvent.REMOVE, zero, false);
                         listener.internalPropertyChange(event);
                     }
                 }
@@ -1870,6 +1911,49 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
 
     /**
      * INTERNAL:
+     * Return the keys of the removed values that are still in the map with another key.
+     */
+    protected Map<Object, List<Object>> getKeysOfCurrentValues(CollectionChangeRecord record, Object owner, AbstractSession session) {
+        if (owner == null || record.getRemoveObjectList().isEmpty() || !this.containerPolicy.isMapPolicy() || isAggregateCollectionMapping()) {
+            return Collections.emptyMap();
+        }
+        Map<Object, Boolean> removedValues = new IdentityHashMap<>();
+        for (ObjectChangeSet change : record.getRemoveObjectList().values()) {
+            removedValues.put(change.getUnitOfWorkClone(), true);
+        }
+        ObjectBuilder builder = getReferenceDescriptor().getObjectBuilder();
+        Map<Object, List<Object>> keys = new IdentityHashMap<>();
+        ((Map<?, ?>)getRealCollectionAttributeValueFromObject(owner, session)).forEach((key, wrappedValue) -> {
+            Object value = builder.unwrapObject(wrappedValue, session);
+            if (key != null && removedValues.containsKey(value)) {
+                keys.computeIfAbsent(value, unused -> new ArrayList<>(1)).add(key);
+            }
+        });
+        return keys;
+    }
+
+    private static List<Object> getKeysToWrite(List<Object> keys, boolean hasRowForEachKey) {
+        return hasRowForEachKey || keys.size() < 2 ? keys : keys.subList(0, 1);
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if one update writes the new key of an object that was moved in a map. Otherwise, the object is
+     * removed and added again.
+     */
+    protected boolean shouldUpdateRowOfMovedObject() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * An object was moved to another key of a map. Only called if {@link #shouldUpdateRowOfMovedObject()} is true.
+     */
+    protected void objectMovedDuringUpdate(ObjectLevelModifyQuery query, Object objectMoved) throws DatabaseException {
+    }
+
+    /**
+     * INTERNAL:
      * An object is still in the collection, update it as it may have changed.
      */
     protected void objectUnchangedDuringUpdate(ObjectLevelModifyQuery query, Object object) throws DatabaseException, OptimisticLockException {
@@ -1899,10 +1983,14 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         // no need for private owned check.  This code is only registered for private owned mappings.
         // targets are added to and/or removed to/from the source.
         CollectionChangeRecord collectionChangeRecord = (CollectionChangeRecord)changeRecord;
+        Map<Object, List<Object>> currentKeys = getKeysOfCurrentValues(collectionChangeRecord, collectionChangeRecord.getOwnerClone(), uow);
         Iterator<ObjectChangeSet> it = collectionChangeRecord.getRemoveObjectList().values().iterator();
         while(it.hasNext()) {
             ObjectChangeSet ocs = it.next();
-            containerPolicy.postCalculateChanges(ocs, referenceDescriptor, this, uow);
+            // An object that is still in the map with another key must not be deleted.
+            if (!currentKeys.containsKey(ocs.getUnitOfWorkClone())) {
+                containerPolicy.postCalculateChanges(ocs, referenceDescriptor, this, uow);
+            }
         }
     }
 
@@ -2201,7 +2289,11 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             collectionChangeRecord.setMapping(this);
             changeSet.addChange(collectionChangeRecord);
         }
-        this.containerPolicy.recordAddToCollectionInChangeRecord((ObjectChangeSet)changeSetToAdd, collectionChangeRecord);
+        if (referenceKey != null && this.containerPolicy.isMapPolicy()) {
+            collectionChangeRecord.recordMapAddition((ObjectChangeSet)changeSetToAdd, referenceKey);
+        } else {
+            this.containerPolicy.recordAddToCollectionInChangeRecord((ObjectChangeSet)changeSetToAdd, collectionChangeRecord);
+        }
         if (referenceKey != null) {
             ((ObjectChangeSet)changeSetToAdd).setNewKey(referenceKey);
         }
@@ -2221,7 +2313,11 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             collectionChangeRecord.setMapping(this);
             changeSet.addChange(collectionChangeRecord);
         }
-        this.containerPolicy.recordRemoveFromCollectionInChangeRecord((ObjectChangeSet)changeSetToRemove, collectionChangeRecord);
+        if (referenceKey != null && this.containerPolicy.isMapPolicy()) {
+            collectionChangeRecord.recordMapRemoval((ObjectChangeSet)changeSetToRemove, referenceKey);
+        } else {
+            this.containerPolicy.recordRemoveFromCollectionInChangeRecord((ObjectChangeSet)changeSetToRemove, collectionChangeRecord);
+        }
         if (referenceKey != null) {
             ((ObjectChangeSet)changeSetToRemove).setOldKey(referenceKey);
         }
