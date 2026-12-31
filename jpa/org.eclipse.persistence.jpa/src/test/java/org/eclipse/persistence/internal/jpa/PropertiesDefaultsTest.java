@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.internal.jpa;
 
+import java.io.StringWriter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -23,11 +24,14 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PersistenceUnitTransactionType;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.config.SystemProperties;
+import org.eclipse.persistence.internal.jpa.deployment.JavaSECMPInitializer;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,7 +48,17 @@ public class PropertiesDefaultsTest {
 
     private static final String CUSTOMIZED = "customized";
 
+    private static final String OLD_URL = "eclipselink.jdbc.url";
+    private static final String OLD_USER = "eclipselink.jdbc.user";
+
     private final String name = "properties-defaults-" + UUID.randomUUID();
+    private final boolean inContainer = JavaSECMPInitializer.isInContainer();
+
+    /** The container methods of the provider set it for the whole JVM. */
+    @AfterEach
+    public void restoreInContainer() {
+        JavaSECMPInitializer.setIsInContainer(inContainer);
+    }
 
     @Test
     public void mergeKeepsDefaultsOfBothMaps() {
@@ -91,6 +105,40 @@ public class PropertiesDefaultsTest {
 
         assertEquals(Map.of("key", value, "other", "1", "number", 5),
                 EntityManagerFactoryProvider.mergeMaps(null, source));
+    }
+
+    @Test
+    public void ownPropertyOverridesDefaultWithOldName() {
+        Properties map = withDefaults(OLD_URL, "default", OLD_USER, "default");
+        map.setProperty(PersistenceUnitProperties.JDBC_URL, "own");
+
+        assertEquals(Map.of(PersistenceUnitProperties.JDBC_URL, "own", OLD_USER, "default"),
+                EntityManagerFactoryProvider.withDefaults(map));
+    }
+
+    @Test
+    public void ownPropertyWithOldNameOverridesDefault() {
+        Properties map = withDefaults(PersistenceUnitProperties.JDBC_URL, "default");
+        map.setProperty(OLD_URL, "own");
+
+        assertEquals(Map.of(OLD_URL, "own"), EntityManagerFactoryProvider.withDefaults(map));
+    }
+
+    @Test
+    public void nestedDefaultsPreferTheCurrentName() {
+        Properties middle = new Properties(withDefaults(OLD_URL, "outer"));
+        middle.setProperty(PersistenceUnitProperties.JDBC_URL, "middle");
+
+        assertEquals(Map.of(PersistenceUnitProperties.JDBC_URL, "middle"),
+                EntityManagerFactoryProvider.withDefaults(new Properties(middle)));
+    }
+
+    @Test
+    public void targetOverridesOldNamesOfSource() {
+        Map<Object, Object> target = Map.of(PersistenceUnitProperties.JDBC_URL, "target");
+
+        assertEquals(target, EntityManagerFactoryProvider.mergeMaps(target, withDefaults(OLD_URL, "source")));
+        assertEquals(target, EntityManagerFactoryProvider.mergeMaps(target, Map.of(OLD_URL, "source")));
     }
 
     @Test
@@ -172,6 +220,63 @@ public class PropertiesDefaultsTest {
                 unitInfo(withDefaults(PersistenceUnitProperties.COMPOSITE_UNIT, "true"))));
         assertTrue(EntityManagerSetupImpl.mustBeCompositeMember(
                 unitInfo(withDefaults(PersistenceUnitProperties.COMPOSITE_UNIT_MEMBER, "true"))));
+    }
+
+    @Test
+    public void compositeForwardsValidationOnlyFromDefaults() {
+        Map<String, Object> member = new HashMap<>();
+        EntityManagerSetupImpl.overrideMemberProperties(member, EntityManagerFactoryProvider.withDefaults(
+                withDefaults(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY, "false")));
+
+        assertEquals(Map.of(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY, "false"), member);
+    }
+
+    @Test
+    public void standaloneSchemaGenerationIgnoresLazyDeployment() {
+        StringWriter script = new StringWriter();
+        Properties map = schemaProperties(script);
+        map.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, unitInfo(new Properties()));
+
+        assertTrue(new PersistenceProvider().generateSchema(name, map));
+        assertTrue(script.toString().contains("CREATE TABLE"), script.toString());
+    }
+
+    @Test
+    public void containerSchemaGenerationIgnoresLazyDeployment() {
+        StringWriter script = new StringWriter();
+
+        new PersistenceProvider().generateSchema(unitInfo(new Properties()), schemaProperties(script));
+        assertTrue(script.toString().contains("CREATE TABLE"), script.toString());
+    }
+
+    @Test
+    public void enforcedTargetServerDoesNotUncoverDefault() {
+        // The only default is overridden, so there is nothing to copy before the target server is removed.
+        Properties map = withDefaults(PersistenceUnitProperties.TARGET_SERVER, "org.example.DefaultPlatform");
+        map.setProperty(PersistenceUnitProperties.TARGET_SERVER, "org.example.OwnPlatform");
+        String previous = System.getProperty(SystemProperties.ENFORCE_TARGET_SERVER);
+        System.setProperty(SystemProperties.ENFORCE_TARGET_SERVER, "true");
+        try (EntityManagerFactory factory =
+                new PersistenceProvider().createContainerEntityManagerFactory(unitInfo(unitDefaults()), map)) {
+            assertConfigured(factory);
+        } finally {
+            if (previous == null) {
+                System.clearProperty(SystemProperties.ENFORCE_TARGET_SERVER);
+            } else {
+                System.setProperty(SystemProperties.ENFORCE_TARGET_SERVER, previous);
+            }
+        }
+    }
+
+    /** Scripts do not need a database. */
+    private static Properties schemaProperties(StringWriter script) {
+        Properties map = withDefaults(PersistenceUnitProperties.DEPLOY_ON_STARTUP, "false");
+        map.setProperty(PersistenceUnitProperties.WEAVING, "false");
+        map.setProperty(PersistenceUnitProperties.SCHEMA_DATABASE_PRODUCT_NAME, "H2");
+        map.setProperty(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION);
+        map.put(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, script);
+        return map;
     }
 
     private void assertConfigured(EntityManagerFactory factory) {

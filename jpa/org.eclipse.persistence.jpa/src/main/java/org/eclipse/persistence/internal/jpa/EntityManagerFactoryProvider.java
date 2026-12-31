@@ -274,8 +274,8 @@ public class EntityManagerFactoryProvider {
 
     /**
      * Merge the properties from the source object into the target object.  If the property
-     * exists in both objects, use the one from the target. The defaults of {@link Properties} count as
-     * their properties.
+     * exists in both objects, use the one from the target, also if the source has it under an old name. The
+     * defaults of {@link Properties} count as their properties.
      * @return the target object
      */
     public static <K, V> Map<K, V> mergeMaps(Map<K, V> target, Map<K, V> source){
@@ -285,14 +285,18 @@ public class EntityManagerFactoryProvider {
         }
 
         if (target != null){
-            map.putAll(withDefaults(target));
+            Map<K, V> overriding = withDefaults(target);
+            // The old names are translated after the merge and would replace the values of the target.
+            map.keySet().removeIf(name -> isOldName(name) && isSpecified(name, overriding));
+            map.putAll(overriding);
         }
         return map;
     }
 
     /**
      * Make the defaults of {@link Properties} visible as entries. The methods of {@link Map}, such as
-     * {@link Map#get(Object)} and {@link Map#entrySet()}, do not see them.
+     * {@link Map#get(Object)} and {@link Map#entrySet()}, do not see them. A property overrides a default also if one
+     * of them has an old name.
      * @return a copy with the defaults if there are any that the map does not override, otherwise the map itself
      */
     @SuppressWarnings("unchecked")
@@ -302,14 +306,54 @@ public class EntityManagerFactoryProvider {
         }
         Map<Object, Object> all = new HashMap<>();
         for (String name : properties.stringPropertyNames()) {
-            all.put(name, properties.getProperty(name));
+            if (!isSpecified(name, properties)) {
+                all.put(name, properties.getProperty(name));
+            }
         }
-        if (properties.keySet().containsAll(all.keySet())) {
+        if (all.isEmpty()) {
             return map;
         }
-        // Last, because values which are not strings are only found here.
+        // Defaults can have defaults, but it is not visible which name comes from which level. Prefer the current name.
+        for (String[] names : oldPropertyNames) {
+            if (all.containsKey(names[0])) {
+                all.remove(names[1]);
+            }
+        }
         all.putAll(properties);
         return (Map<K, V>) all;
+    }
+
+    private static boolean isOldName(Object name) {
+        for (String[] names : oldPropertyNames) {
+            if (names[1].equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return whether the map contains the property under the given name, its current name or any of its old names.
+     */
+    private static boolean isSpecified(Object name, Map<?, ?> map) {
+        if (map.containsKey(name)) {
+            return true;
+        }
+        Object current = name;
+        for (String[] names : oldPropertyNames) {
+            if (names[1].equals(name)) {
+                current = names[0];
+            }
+        }
+        if (map.containsKey(current)) {
+            return true;
+        }
+        for (String[] names : oldPropertyNames) {
+            if (names[0].equals(current) && map.containsKey(names[1])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -2524,6 +2524,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
     }
 
+    /**
+     * Return if the properties request schema generation in the database or in scripts.
+     */
+    public boolean isSchemaGenerationRequested(Map m) {
+        m = mergeWithExistingMap(m);
+        return hasSchemaDatabaseGeneration(m) || hasSchemaScriptsGeneration(m);
+    }
+
     protected Map mergeWithExistingMap(Map m) {
         if(persistenceUnitInfo != null) {
             return mergeMaps(m, persistenceUnitInfo.getProperties());
@@ -4911,7 +4919,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             memberProperties.remove(PersistenceUnitProperties.TARGET_SERVER);
         }
 
-        Boolean isValidationOnly =  (Boolean)compositeProperties.get(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY);
+        Object isValidationOnly = compositeProperties.get(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY);
         if (isValidationOnly != null) {
             memberProperties.put(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY, isValidationOnly);
         } else {

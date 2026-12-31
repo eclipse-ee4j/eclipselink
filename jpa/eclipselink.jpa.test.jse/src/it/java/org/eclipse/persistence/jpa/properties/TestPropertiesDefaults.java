@@ -13,6 +13,7 @@ package org.eclipse.persistence.jpa.properties;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -33,6 +34,7 @@ import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
+import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.junit.After;
@@ -47,12 +49,13 @@ import static org.junit.Assert.assertThrows;
  * the map.
  */
 public class TestPropertiesDefaults {
+    private String url;
     private Connection database;
     private EntityManagerFactory emf;
 
     @Before
     public void createUnit() throws Exception {
-        String url = "jdbc:h2:mem:properties-defaults-" + UUID.randomUUID();
+        url = "jdbc:h2:mem:properties-defaults-" + UUID.randomUUID();
         database = DriverManager.getConnection(url, "sa", "");
         execute("create table PROPERTIES_DEFAULTS (ID integer primary key, NAME varchar(255))");
         execute("insert into PROPERTIES_DEFAULTS values (1, 'old')");
@@ -141,6 +144,53 @@ public class TestPropertiesDefaults {
                     hints(QueryHints.CACHE_USAGE, "invalid")));
             em.getTransaction().rollback();
         }
+    }
+
+    /** Defaults with the old names must not replace the database that is given with the current names. */
+    @Test
+    public void currentNamesOverrideDefaultsWithOldNames() {
+        Properties map = new Properties(otherDatabase());
+        map.putAll(databaseProperties());
+        assertDatabase(map, new Properties());
+        assertDatabase(new Properties(), map);
+        assertDatabase(databaseProperties(), new Properties(otherDatabase()));
+        assertDatabase(databaseProperties(), otherDatabase());
+    }
+
+    private void assertDatabase(Properties map, Properties unitProperties) {
+        String name = "properties-defaults-" + UUID.randomUUID();
+        SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
+        info.setPersistenceUnitName(name);
+        info.setPersistenceProviderClassName(PersistenceProvider.class.getName());
+        info.setClassLoader(Value.class.getClassLoader());
+        info.setNewTempClassLoader(Value.class.getClassLoader());
+        info.setPersistenceUnitRootUrl(Value.class.getProtectionDomain().getCodeSource().getLocation());
+        info.setManagedClassNames(List.of(Value.class.getName()));
+        info.setProperties(unitProperties);
+        map.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);
+        map.setProperty(PersistenceUnitProperties.WEAVING, "false");
+        map.setProperty(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
+        try (EntityManagerFactory factory = new PersistenceProvider().createEntityManagerFactory(name, map);
+                EntityManager em = factory.createEntityManager()) {
+            assertEquals("old", em.find(Value.class, 1).name);
+        }
+    }
+
+    private Properties databaseProperties() {
+        Properties properties = new Properties();
+        properties.setProperty(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver");
+        properties.setProperty(PersistenceUnitProperties.JDBC_URL, url);
+        properties.setProperty(PersistenceUnitProperties.JDBC_USER, "sa");
+        properties.setProperty(PersistenceUnitProperties.JDBC_PASSWORD, "");
+        return properties;
+    }
+
+    private static Properties otherDatabase() {
+        Properties properties = new Properties();
+        properties.setProperty("eclipselink.jdbc.url", "jdbc:h2:mem:properties-defaults-other");
+        properties.setProperty("eclipselink.jdbc.user", "other");
+        properties.setProperty("eclipselink.jdbc.password", "other");
+        return properties;
     }
 
     private static Properties withDefault(String name, String value) {

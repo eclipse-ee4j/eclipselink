@@ -172,7 +172,9 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                 emSetupImpl.preInitializeCanonicalMetamodel(factory);
                 // This code has been added to allow validation to occur without actually calling createEntityManager
 
-                if (emSetupImpl.shouldGetSessionOnCreateFactory(properties)) {
+                // An explicit schema generation request also has to deploy when ordinary factory startup is lazy.
+                if (emSetupImpl.shouldGetSessionOnCreateFactory(properties)
+                        || (!requiresConnection && emSetupImpl.isSchemaGenerationRequested(properties))) {
                     factory.getDatabaseSession();
                 }
 
@@ -444,6 +446,8 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
 
         String forceTargetServer = EntityManagerFactoryProvider.getConfigPropertyAsString(SystemProperties.ENFORCE_TARGET_SERVER, null);
         if ("true".equalsIgnoreCase(forceTargetServer)) {
+            // A plain copy, because removing a property from Properties would uncover its default.
+            nonNullProperties = new HashMap<>(nonNullProperties);
             nonNullProperties.remove(PersistenceUnitProperties.TARGET_SERVER);
         }
 
@@ -541,7 +545,9 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
             emSetupImpl.preInitializeCanonicalMetamodel(factory);
 
             // This code has been added to allow validation to occur without actually calling createEntityManager
-            if (emSetupImpl.shouldGetSessionOnCreateFactory(nonNullProperties)) {
+            // An explicit schema generation request also has to deploy when ordinary factory startup is lazy.
+            if (emSetupImpl.shouldGetSessionOnCreateFactory(nonNullProperties)
+                    || (!requiresConnection && emSetupImpl.isSchemaGenerationRequested(nonNullProperties))) {
                 factory.getDatabaseSession();
             }
             return factory;
