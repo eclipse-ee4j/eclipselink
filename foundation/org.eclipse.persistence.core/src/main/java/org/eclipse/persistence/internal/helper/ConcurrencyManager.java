@@ -58,6 +58,8 @@ import org.eclipse.persistence.logging.SessionLog;
  */
 public class ConcurrencyManager implements Serializable {
 
+    private static final long serialVersionUID = 6718740198584982915L;
+
     public static final Map<Thread, DeferredLockManager> DEFERRED_LOCK_MANAGERS = initializeDeferredLockManagers();
     // Used for logging in case of dead-lock detection. Unique instance id.
     private static final AtomicLong CONCURRENCY_MANAGER_ID = new AtomicLong(0);
