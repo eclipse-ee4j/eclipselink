@@ -23,12 +23,12 @@ import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeL
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.ChangeRecord;
+import org.eclipse.persistence.internal.sessions.CollectionChangeRecord;
 import org.eclipse.persistence.internal.sessions.DirectCollectionChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.AggregateMapping;
-import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.FetchGroup;
@@ -121,11 +121,13 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
      */
     private static void calculateDeferredChanges(ObjectChangeSet changes, ClassDescriptor descriptor, AbstractSession session) {
         if (changes.hasDeferredAttributes()) {
-            for (String attributeName : changes.getDeferredSet()) {
+            for (String attributeName : List.copyOf(changes.getDeferredSet())) {
                 DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForAttributeName(attributeName);
                 mapping.calculateDeferredChanges((ChangeRecord)changes.getChangesForAttributeNamed(attributeName), session);
                 // A record without changes, merged after a flush, would remove values from an ordered list in the shared cache.
-                if (changes.isAggregate() && changes.getChangesForAttributeNamed(attributeName) instanceof DirectCollectionChangeRecord record && !record.hasChanges()) {
+                org.eclipse.persistence.sessions.changesets.ChangeRecord record = changes.getChangesForAttributeNamed(attributeName);
+                if (changes.isAggregate() && (record instanceof DirectCollectionChangeRecord direct && !direct.hasChanges()
+                        || record instanceof CollectionChangeRecord collection && !collection.hasChanges())) {
                     changes.removeChange(attributeName);
                 }
             }
@@ -188,20 +190,10 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
         ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(parentListener == null ? null
                 : new AggregateAttributeChangeListener(descriptor, uow, parentListener, mappingAttribute, aggregate));
 
-        setChangeListenerOnCollections(aggregate, uow, descriptor);
-
-        // set change trackers for nested aggregates
-        for (DatabaseMapping mapping : descriptor.getMappings()) {
-            if (mapping.isAggregateObjectMapping()){
-                AggregateObjectMapping aggregateMapping = (AggregateObjectMapping)mapping;
-                Object nestedAggregate = aggregateMapping.getAttributeValueFromObject(aggregate);
-                if (nestedAggregate instanceof ChangeTracker){
-                    descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, aggregateMapping.getReferenceDescriptor(), aggregateMapping.getAttributeName());
-                } else if (nestedAggregate instanceof Record) {
-                    // The collections of the record report their changes.
-                    aggregateMapping.setChangeListener(aggregate, ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener(), uow);
-                }
-            }
+        // Any other aggregate has no change records of its own, every reported change writes all values.
+        if (descriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {
+            setChangeListenerOnCollections(aggregate, uow, descriptor);
+            setChangeListenerOnNestedAggregates(aggregate, uow, descriptor);
         }
     }
 

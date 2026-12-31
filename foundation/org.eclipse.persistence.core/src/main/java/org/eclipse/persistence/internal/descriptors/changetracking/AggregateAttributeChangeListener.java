@@ -78,10 +78,13 @@ public class AggregateAttributeChangeListener extends AttributeChangeListener {
     /**
      * INTERNAL:
      * Set the object and the attribute that the aggregate is in.
+     *
+     * @param descriptor the descriptor of this attribute, each attribute can have its own columns and tables
      */
-    public void setParent(AttributeChangeListener listener, String attributeName) {
+    public void setParent(AttributeChangeListener listener, String attributeName, ClassDescriptor descriptor) {
         this.parentListener = listener;
         this.parentAttributeName = attributeName;
+        this.descriptor = descriptor;
     }
 
     /**

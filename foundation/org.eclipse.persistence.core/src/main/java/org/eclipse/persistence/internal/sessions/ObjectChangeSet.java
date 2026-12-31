@@ -1274,6 +1274,9 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
             getChanges().remove(record);
             this.attributesToChanges.remove(attributeName);
         }
+        if (this.deferredSet != null) {
+            this.deferredSet.remove(attributeName);
+        }
     }
 
     /**

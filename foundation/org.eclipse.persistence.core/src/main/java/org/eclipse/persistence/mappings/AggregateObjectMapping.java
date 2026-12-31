@@ -2083,6 +2083,17 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             } else if (getDescriptor().getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)
                     && getReferenceDescriptor().getObjectChangePolicy().getClass().equals(AttributeChangeTrackingPolicy.class)) {
                 getReferenceDescriptor().setObjectChangePolicy(new ObjectChangeTrackingPolicy());
+            } else if (getDescriptor().getObjectChangePolicy().isAttributeChangeTrackingPolicy()
+                    && getReferenceDescriptor().getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)) {
+                // The owner is not compared, so it needs the changed attributes. Knowing that something has changed is not enough.
+                getReferenceDescriptor().setObjectChangePolicy(new AttributeChangeTrackingPolicy());
+                if (getReferenceDescriptor().hasInheritance()) {
+                    for (ClassDescriptor child : getReferenceDescriptor().getInheritancePolicy().getAllChildDescriptors()) {
+                        if (child.getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)) {
+                            child.setObjectChangePolicy(new AttributeChangeTrackingPolicy());
+                        }
+                    }
+                }
             }
 
             //need to set the primary key classification as the mappings for the pk fields might not be available

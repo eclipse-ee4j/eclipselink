@@ -3068,6 +3068,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         DirectCollectionChangeRecord collectionRecord = (DirectCollectionChangeRecord)changeRecord;
         // TODO: Handle events that fired after collection was replaced.
         compareCollectionsForChange(collectionRecord.getOriginalCollection(), collectionRecord.getLatestCollection(), collectionRecord, session);
+        // Otherwise, a later flush would be merged into the shared cache as if this comparison had not been done.
+        collectionRecord.setIsDeferred(false);
     }
 
     /**

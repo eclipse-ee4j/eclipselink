@@ -118,20 +118,27 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
      */
     @Override
     public void setAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor, String mappingAttribute) {
-        ObjectChangeListener parentListener = (ObjectChangeListener) ((ChangeTracker) parent)._persistence_getPropertyChangeListener();
-        if (parentListener == null) {
-            // The parent compares, for example a child entity whose parent entity tracks changes.
-            ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(null);
-            return;
-        }
-        ObjectChangeListener listener = new AggregateObjectChangeListener(parentListener, mappingAttribute);
-        ((ChangeTracker) aggregate)._persistence_setPropertyChangeListener(listener);
+        ObjectChangeListener parentListener = (ObjectChangeListener)((ChangeTracker)parent)._persistence_getPropertyChangeListener();
+        // Nested aggregates are cloned before their parent has a listener. They get theirs from the outermost one.
+        ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(parentListener == null ? null : new AggregateObjectChangeListener(parentListener, mappingAttribute));
         setChangeListenerOnCollections(aggregate, uow, descriptor);
-        // Inner aggregates may have been cloned before this aggregate had a listener.
-        FetchGroupManager groups = descriptor.getFetchGroupManager();
-        for (DatabaseMapping mapping : descriptor.getObjectBuilder().getRelationshipMappings()) {
-            if (mapping.isAggregateObjectMapping() && (groups == null || groups.isAttributeFetched(aggregate, mapping.getAttributeName()))) {
-                mapping.setChangeListener(aggregate, listener, uow);
+        setChangeListenerOnNestedAggregates(aggregate, uow, descriptor);
+    }
+
+    /**
+     * Let the nested aggregates report their changes to the aggregate that they are in.
+     */
+    static void setChangeListenerOnNestedAggregates(Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor) {
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isAggregateObjectMapping()
+                    && (descriptor.getFetchGroupManager() == null || descriptor.getFetchGroupManager().isAttributeFetched(aggregate, mapping.getAttributeName()))) {
+                Object nestedAggregate = mapping.getAttributeValueFromObject(aggregate);
+                if (nestedAggregate instanceof ChangeTracker) {
+                    descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, mapping.getReferenceDescriptor(), mapping.getAttributeName());
+                } else if (nestedAggregate instanceof Record) {
+                    // The collections of the record report their changes.
+                    mapping.setChangeListener(aggregate, ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener(), uow);
+                }
             }
         }
     }
@@ -158,8 +165,7 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
                         if (AttributeChangeListener.isTrackedByEntity(collection, uow)) {
                             continue;
                         }
-                        collection.setTrackedAttributeName(mapping.getAttributeName());
-                        collection._persistence_setPropertyChangeListener(listener);
+                        AttributeChangeListener.trackCollection(collection, mapping.getAttributeName(), listener);
                     }
                     mapping.setChangeListener(aggregate, listener, uow);
                 }

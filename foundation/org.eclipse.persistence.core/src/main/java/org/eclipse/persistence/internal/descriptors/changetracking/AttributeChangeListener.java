@@ -20,6 +20,8 @@ import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.indirection.IndirectCollection;
+import org.eclipse.persistence.indirection.IndirectMap;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
@@ -29,6 +31,7 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.sessions.changesets.ChangeRecord;
 
 import java.beans.PropertyChangeEvent;
+import java.beans.PropertyChangeListener;
 import java.io.Serial;
 import java.util.HashMap;
 import java.util.Map;
@@ -209,6 +212,29 @@ public class AttributeChangeListener extends ObjectChangeListener {
         }
         DatabaseMapping mapping = listener.descriptor.getObjectBuilder().getMappingForAttributeName(collection.getTrackedAttributeName());
         return mapping != null && mapping.getAttributeValueFromObject(listener.owner) == collection;
+    }
+
+    /**
+     * INTERNAL:
+     * Let a collection in an aggregate report its changes.
+     */
+    public static void trackCollection(CollectionChangeTracker collection, String attributeName, PropertyChangeListener listener) {
+        if (collection instanceof IndirectMap<?, ?> map && listener instanceof AttributeChangeListener newListener
+                && map._persistence_getPropertyChangeListener() instanceof AttributeChangeListener previousListener
+                && previousListener != newListener && previousListener.owner == newListener.owner) {
+            // The aggregate has a new listener after a flush. The nested map must not report to the previous one, too.
+            Object value = map.isInstantiated() ? map.getValueHolder().getValue() : null;
+            while (value instanceof IndirectMap<?, ?> nested && nested._persistence_getPropertyChangeListener() == previousListener) {
+                nested._persistence_setPropertyChangeListener(newListener);
+                value = nested.isInstantiated() ? nested.getValueHolder().getValue() : null;
+            }
+        }
+        collection.setTrackedAttributeName(attributeName);
+        collection._persistence_setPropertyChangeListener(listener);
+        if (collection instanceof IndirectCollection<?, ?> indirectCollection) {
+            // Without loading it, a list would ignore an element that is in it already.
+            indirectCollection.setUseLazyInstantiation(false);
+        }
     }
 
     /**

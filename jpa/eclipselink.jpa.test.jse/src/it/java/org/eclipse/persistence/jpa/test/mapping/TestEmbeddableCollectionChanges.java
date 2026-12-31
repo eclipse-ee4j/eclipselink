@@ -33,7 +33,9 @@ import java.util.function.Supplier;
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
 import jakarta.persistence.AssociationOverride;
+import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
 import jakarta.persistence.Embedded;
@@ -42,17 +44,31 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinTable;
+import jakarta.persistence.ManyToMany;
+import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderColumn;
+import jakarta.persistence.RollbackException;
 
+import org.eclipse.persistence.annotations.ChangeTracking;
+import org.eclipse.persistence.annotations.ChangeTrackingType;
+import org.eclipse.persistence.annotations.Customizer;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorCustomizer;
+import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
+import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.weaving.PersistenceWeaved;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.SessionCustomizer;
+import org.eclipse.persistence.sessions.SessionEvent;
+import org.eclipse.persistence.sessions.SessionEventAdapter;
 import org.eclipse.persistence.sessions.coordination.Command;
 import org.eclipse.persistence.sessions.coordination.CommandManager;
 import org.eclipse.persistence.sessions.server.ServerSession;
@@ -61,6 +77,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assume.assumeTrue;
 
 /**
@@ -158,6 +176,11 @@ public class TestEmbeddableCollectionChanges {
             items.removeIf(item -> item.id.equals(value));
         }
 
+        void insertAndRemove(String value) {
+            ordered.add(0, value);
+            ordered.remove(value);
+        }
+
         void clear() {
             list.clear();
             ordered.clear();
@@ -215,6 +238,7 @@ public class TestEmbeddableCollectionChanges {
     @Access(AccessType.PROPERTY)
     public static class Group {
         private List<Item> items = new ArrayList<>();
+        private String label = "label";
 
         static Group of(String... ids) {
             Group group = new Group();
@@ -233,6 +257,14 @@ public class TestEmbeddableCollectionChanges {
             items = value;
         }
 
+        public String getLabel() {
+            return label;
+        }
+
+        public void setLabel(String value) {
+            label = value;
+        }
+
         void add(String id) {
             getItems().add(new Item(id));
         }
@@ -243,6 +275,7 @@ public class TestEmbeddableCollectionChanges {
     public static class GroupHolder {
         @Embedded
         @AssociationOverride(name = "items", joinTable = @JoinTable(name = "EMBCOL_NESTED"))
+        @AttributeOverride(name = "label", column = @Column(name = "NESTED_LABEL"))
         private Group group = new Group();
 
         Group getGroup() {
@@ -262,9 +295,11 @@ public class TestEmbeddableCollectionChanges {
         private long id = 1;
         @Embedded
         @AssociationOverride(name = "items", joinTable = @JoinTable(name = "EMBCOL_FIRST"))
+        @AttributeOverride(name = "label", column = @Column(name = "FIRST_LABEL"))
         private Group first = new Group();
         @Embedded
         @AssociationOverride(name = "items", joinTable = @JoinTable(name = "EMBCOL_SECOND"))
+        @AttributeOverride(name = "label", column = @Column(name = "SECOND_LABEL"))
         private Group second = new Group();
         @Embedded
         private GroupHolder holder = new GroupHolder();
@@ -377,6 +412,10 @@ public class TestEmbeddableCollectionChanges {
             return holder;
         }
 
+        void setCodes(Codes value) {
+            codes = value;
+        }
+
         @Override
         public String toString() {
             return codes.code() + new TreeSet<>(codes.codeValues()) + codes.more().moreCode() + new TreeSet<>(codes.more().moreValues());
@@ -409,6 +448,38 @@ public class TestEmbeddableCollectionChanges {
         }
     }
 
+    /** A new object has an amount. */
+    @Embeddable
+    @Access(AccessType.PROPERTY)
+    public static class Fee {
+        private String currency = "USD";
+        private Amount amount = new Amount("10");
+
+        static Fee withoutAmount() {
+            Fee fee = new Fee();
+            fee.amount = null;
+            return fee;
+        }
+
+        public String getCurrency() {
+            return currency;
+        }
+
+        public void setCurrency(String value) {
+            currency = value;
+        }
+
+        @Embedded
+        @AttributeOverride(name = "amount", column = @Column(name = "FEE_AMOUNT"))
+        public Amount getAmount() {
+            return amount;
+        }
+
+        public void setAmount(Amount value) {
+            amount = value;
+        }
+    }
+
     @Entity(name = "EmbColCoded")
     @Access(AccessType.FIELD)
     public static class Coded {
@@ -418,6 +489,8 @@ public class TestEmbeddableCollectionChanges {
         private CodesHolder holder = CodesHolder.of("a", "b");
         @Embedded
         private Price price;
+        @Embedded
+        private Fee fee;
 
         public Coded() {
             this(1);
@@ -441,6 +514,10 @@ public class TestEmbeddableCollectionChanges {
 
         void setPrice(Price value) {
             price = value;
+        }
+
+        void setFee(Fee value) {
+            fee = value;
         }
     }
 
@@ -470,7 +547,211 @@ public class TestEmbeddableCollectionChanges {
             outer.setInner(value);
         }
 
+        Outer getOuter() {
+            return outer;
+        }
+
+        void setOuter(Outer value) {
+            outer = value;
+        }
+
         /** Replaces both embeddables. */
+        @Override
+        public void setInner(Inner value) {
+            Outer replacement = new Outer();
+            replacement.inner = value;
+            outer = replacement;
+        }
+    }
+
+    /** The same as {@code @ChangeTracking(ChangeTrackingType.OBJECT)}, but that fails without weaving. */
+    public static class ObjectTrackingCustomizer implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            if (ChangeTracker.class.isAssignableFrom(descriptor.getJavaClass())) {
+                descriptor.setObjectChangePolicy(new ObjectChangeTrackingPolicy());
+            }
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @Customizer(ObjectTrackingCustomizer.class)
+    public static class ObjectTracked {
+        private String text = "text";
+
+        void setText(String value) {
+            text = value;
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class NotTracked {
+        @ElementCollection
+        private List<String> untrackedValues = new ArrayList<>();
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class MixedHolder {
+        @Embedded
+        private ObjectTracked value = new ObjectTracked();
+        @Embedded
+        private NotTracked notTracked = new NotTracked();
+        @Embedded
+        private Fee fee;
+
+        void setFee(Fee newFee) {
+            fee = newFee;
+        }
+
+        void setNotTracked(String... values) {
+            NotTracked replacement = new NotTracked();
+            replacement.untrackedValues.addAll(List.of(values));
+            notTracked = replacement;
+        }
+    }
+
+    /** Only the entity and the outer embeddable track each attribute. */
+    @Entity(name = "EmbColMixed")
+    @Access(AccessType.FIELD)
+    public static class Mixed {
+        @Id
+        private long id = 1;
+        @Embedded
+        private MixedHolder holder = new MixedHolder();
+
+        void setHolder(MixedHolder value) {
+            holder = value;
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Shape {
+        @ManyToMany
+        @JoinTable(name = "EMBCOL_CORNER")
+        private List<Item> corners = new ArrayList<>();
+
+        static Shape of(EntityManager em, Shape shape, String... ids) {
+            for (String id : ids) {
+                shape.corners.add(em.find(Item.class, id));
+            }
+            return shape;
+        }
+
+        List<Item> getCorners() {
+            return corners;
+        }
+
+        Set<String> getIds() {
+            return new TreeSet<>(corners.stream().map(Item::toString).toList());
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class NamedShape extends Shape {
+        private String name = "name";
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class ColoredShape extends Shape {
+        private String color = "red";
+    }
+
+    @Entity(name = "EmbColShape")
+    @Access(AccessType.FIELD)
+    public static class ShapeOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Shape shape;
+
+        Shape getShape() {
+            return shape;
+        }
+
+        void setShape(Shape value) {
+            shape = value;
+        }
+    }
+
+    /** There is no annotation for embeddables with subclasses. */
+    public static class ShapeCustomizer implements SessionCustomizer {
+        @Override
+        public void customize(Session session) {
+            ClassDescriptor parent = session.getDescriptor(Shape.class);
+            parent.descriptorIsAggregate();
+            parent.getInheritancePolicy().setClassIndicatorFieldName("KIND");
+            for (Class<?> type : List.of(Shape.class, NamedShape.class, ColoredShape.class)) {
+                parent.getInheritancePolicy().addClassIndicator(type, type.getSimpleName());
+                if (type != Shape.class) {
+                    ClassDescriptor child = session.getDescriptor(type);
+                    child.getInheritancePolicy().setParentClass(Shape.class);
+                    child.removeMappingForAttributeName("corners");
+                }
+            }
+        }
+    }
+
+    /** The embeddables only know that something has changed. */
+    public static class ObjectTrackedShapeCustomizer extends ShapeCustomizer {
+        @Override
+        public void customize(Session session) {
+            super.customize(session);
+            for (Class<?> type : List.of(Shape.class, NamedShape.class, ColoredShape.class)) {
+                new ObjectTrackingCustomizer().customize(session.getDescriptor(type));
+            }
+        }
+    }
+
+    /** The key of the map is not an attribute of the item. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Keyed {
+        @ManyToMany
+        @MapKeyColumn(name = "ITEM_KEY")
+        private Map<String, Item> keyed = new HashMap<>();
+    }
+
+    @Entity(name = "EmbColKeyed")
+    @Access(AccessType.FIELD)
+    public static class KeyedOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Keyed keyed = new Keyed();
+
+        void replaceKeyed() {
+            Keyed copy = new Keyed();
+            copy.keyed = new HashMap<>(keyed.keyed);
+            keyed = copy;
+        }
+
+        void clearKeyed() {
+            keyed = new Keyed();
+        }
+    }
+
+    /** The entity only knows that something has changed. */
+    @Entity(name = "EmbColObject")
+    @Access(AccessType.FIELD)
+    @Customizer(ObjectTrackingCustomizer.class)
+    public static class ObjectOwner implements Owner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Outer outer = new Outer();
+
+        @Override
+        public Inner getInner() {
+            return outer.inner;
+        }
+
         @Override
         public void setInner(Inner value) {
             Outer replacement = new Outer();
@@ -488,8 +769,25 @@ public class TestEmbeddableCollectionChanges {
     @Emf(name = "pairEmf", createTables = DDLGen.DROP_CREATE, classes = {Pair.class, Group.class, GroupHolder.class, Item.class})
     private EntityManagerFactory pairEmf;
 
-    @Emf(name = "codedEmf", createTables = DDLGen.DROP_CREATE, classes = {Coded.class, CodesHolder.class, Codes.class, MoreCodes.class, Price.class, Amount.class})
+    @Emf(name = "codedEmf", createTables = DDLGen.DROP_CREATE, classes = {Coded.class, CodesHolder.class, Codes.class, MoreCodes.class, Price.class, Amount.class, Fee.class})
     private EntityManagerFactory codedEmf;
+
+    @Emf(name = "mixedEmf", createTables = DDLGen.DROP_CREATE, classes = {Mixed.class, MixedHolder.class, ObjectTracked.class, NotTracked.class, Fee.class, Amount.class})
+    private EntityManagerFactory mixedEmf;
+
+    @Emf(name = "objectEmf", createTables = DDLGen.DROP_CREATE, classes = {ObjectOwner.class, Outer.class, Inner.class, Item.class})
+    private EntityManagerFactory objectEmf;
+
+    @Emf(name = "shapeEmf", createTables = DDLGen.DROP_CREATE, classes = {ShapeOwner.class, Shape.class, NamedShape.class, ColoredShape.class, Item.class},
+            properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER, value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$ShapeCustomizer"))
+    private EntityManagerFactory shapeEmf;
+
+    @Emf(name = "trackedShapeEmf", createTables = DDLGen.DROP_CREATE, classes = {ShapeOwner.class, Shape.class, NamedShape.class, ColoredShape.class, Item.class},
+            properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER, value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$ObjectTrackedShapeCustomizer"))
+    private EntityManagerFactory trackedShapeEmf;
+
+    @Emf(name = "keyedEmf", createTables = DDLGen.DROP_CREATE, classes = {KeyedOwner.class, Keyed.class, Item.class})
+    private EntityManagerFactory keyedEmf;
 
     /** Another server with the same database. */
     @Emf(name = "otherServerEmf", createTables = DDLGen.NONE, classes = {Direct.class, Inner.class, Item.class},
@@ -824,6 +1122,507 @@ public class TestEmbeddableCollectionChanges {
         });
     }
 
+    /** The new outer embeddable has the same inner one, then the original outer embeddable is set again. */
+    @Test
+    public void testSetPreviousOuterEmbeddableAgain() {
+        BiConsumer<EntityManager, Nested> nothing = (em, nested) -> { };
+        BiConsumer<EntityManager, Nested> addition = (em, nested) -> nested.getInner().add("c");
+        BiConsumer<EntityManager, Nested> text = (em, nested) -> nested.getInner().setText("changed");
+        BiConsumer<EntityManager, Nested> replacement = (em, nested) -> nested.setNestedInner(Inner.of("c", "d"));
+        verifyPreviousOuter(nothing, nothing, "text", "a", "b");
+        verifyPreviousOuter(nothing, text, "changed", "a", "b");
+        verifyPreviousOuter(text, nothing, "changed", "a", "b");
+        verifyPreviousOuter(nothing, addition, "text", "a", "b", "c");
+        verifyPreviousOuter(addition, text, "changed", "a", "b", "c");
+        verifyPreviousOuter((em, nested) -> {
+            nested.getInner().setText("changed");
+            em.flush();
+        }, nothing, "changed", "a", "b");
+        verifyPreviousOuter(replacement, nothing, "text", "c", "d");
+    }
+
+    private void verifyPreviousOuter(BiConsumer<EntityManager, Nested> before, BiConsumer<EntityManager, Nested> between, String text, String... values) {
+        Inner expected = Inner.of(values);
+        expected.setText(text);
+        verify(nestedEmf, Nested::new, (em, owner) -> {
+            Nested nested = (Nested) owner;
+            before.accept(em, nested);
+            Outer previous = nested.getOuter();
+            nested.setInner(nested.getInner());
+            between.accept(em, nested);
+            nested.setOuter(previous);
+        }, expected.toString());
+        inTransaction(nestedEmf, em -> assertEquals("duplicate rows", values.length, em.find(Nested.class, 1L).getInner().list.size()));
+    }
+
+    @Test
+    public void testAddDuplicateToListThatIsNotLoaded() {
+        create(directEmf, new Direct());
+        inTransaction(directEmf, em -> em.find(Direct.class, 1L).getInner().add("a"));
+        directEmf.getCache().evictAll();
+        inTransaction(directEmf, em -> {
+            List<String> list = em.find(Direct.class, 1L).getInner().list;
+            list.add("a");
+            assertEquals(List.of("a", "a"), new ArrayList<>(list));
+        });
+        inTransaction(directEmf, em -> assertEquals(List.of("a", "a"), new ArrayList<>(em.find(Direct.class, 1L).getInner().list)));
+    }
+
+    /** The order can be wrong, also without an embeddable, but the list must not get other objects. */
+    @Test
+    public void testChangeOrderedListAfterFlush() {
+        create(directEmf, new Direct());
+        inTransaction(directEmf, em -> em.find(Direct.class, 1L).getInner().replace("a", "b"));
+        inTransaction(directEmf, em -> {
+            Inner inner = em.find(Direct.class, 1L).getInner();
+            inner.ordered.remove("a");
+            em.flush();
+            inner.ordered.add("c");
+        });
+        inTransaction(directEmf, em -> {
+            for (Object value : em.find(Direct.class, 1L).getInner().ordered) {
+                assertEquals(String.class, value.getClass());
+            }
+        });
+    }
+
+    @Test
+    public void testChangeLabelOfSwappedEmbeddables() {
+        verifyLabels(pair -> {
+            pair.swap();
+            pair.getFirst().setLabel("changed");
+        }, "changed", "label", "label");
+        verifyLabels(pair -> {
+            pair.swapWithNested();
+            pair.getFirst().setLabel("changed");
+            pair.holder.getGroup().setLabel("nested");
+        }, "changed", "label", "nested");
+    }
+
+    private void verifyLabels(Consumer<Pair> change, String... expected) {
+        create(pairEmf, new Pair());
+        inTransaction(pairEmf, em -> change.accept(em.find(Pair.class, 1L)));
+        pairEmf.getCache().evictAll();
+        inTransaction(pairEmf, em -> {
+            Pair pair = em.find(Pair.class, 1L);
+            assertEquals(List.of(expected), List.of(pair.getFirst().getLabel(), pair.second.getLabel(), pair.holder.getGroup().getLabel()));
+        });
+    }
+
+    /** The entity is not compared, so each change of the value has to be recorded. */
+    @Test
+    public void testObjectTrackedValue() {
+        verifyMixed(mixed -> {
+            mixed.holder.value.setText("new");
+            mixed.holder.value.setText("changed");
+        });
+        verifyMixed(mixed -> {
+            MixedHolder holder = new MixedHolder();
+            holder.value.setText("changed");
+            mixed.setHolder(holder);
+        });
+        verifyMixed(mixed -> {
+            MixedHolder holder = new MixedHolder();
+            holder.value.setText("new");
+            mixed.setHolder(holder);
+            holder.value.setText("changed");
+        });
+    }
+
+    @Test
+    public void testSetPreviousEmbeddableWithUntrackedOneAgain() {
+        Mixed created = new Mixed();
+        created.holder.notTracked.untrackedValues.add("a");
+        create(mixedEmf, created);
+        inTransaction(mixedEmf, em -> {
+            Mixed mixed = em.find(Mixed.class, 1L);
+            MixedHolder previous = mixed.holder;
+            mixed.setHolder(new MixedHolder());
+            mixed.setHolder(previous);
+        });
+        mixedEmf.getCache().evictAll();
+        inTransaction(mixedEmf, em -> assertEquals(List.of("a"), new ArrayList<>(em.find(Mixed.class, 1L).holder.notTracked.untrackedValues)));
+    }
+
+    /** The second value must be compared with the one in the database, not with the first one. */
+    @Test
+    public void testReplaceUntrackedEmbeddableTwice() {
+        Mixed created = new Mixed();
+        created.holder.notTracked.untrackedValues.add("a");
+        create(mixedEmf, created);
+        inTransaction(mixedEmf, em -> {
+            Mixed mixed = em.find(Mixed.class, 1L);
+            mixed.holder.setNotTracked("b", "c");
+            mixed.holder.setNotTracked("a", "c");
+        });
+        mixedEmf.getCache().evictAll();
+        inTransaction(mixedEmf, em -> assertEquals(Set.of("a", "c"), new HashSet<>(em.find(Mixed.class, 1L).holder.notTracked.untrackedValues)));
+        inTransaction(mixedEmf, em -> assertEquals("duplicate rows", 2, em.find(Mixed.class, 1L).holder.notTracked.untrackedValues.size()));
+    }
+
+    /** The list is the same again, but the flush had a change record for it. */
+    @Test
+    public void testReplaceEmbeddableAfterFlushWithoutChange() {
+        create(directEmf, new Direct());
+        inTransaction(directEmf, em -> em.find(Direct.class, 1L).getInner().add("a"));
+        inTransaction(directEmf, em -> {
+            Direct direct = em.find(Direct.class, 1L);
+            direct.getInner().insertAndRemove("b");
+            em.flush();
+            direct.setInner(new Inner());
+        });
+        inTransaction(directEmf, em -> assertEquals("cache", new Inner().toString(), em.find(Direct.class, 1L).getInner().toString()));
+    }
+
+    /** An embeddable with a collection must not be null, so the merge fails. The cache must not have the change. */
+    @Test
+    public void testMergeNullAfterChange() {
+        for (boolean refresh : List.of(false, true)) {
+            Direct created = new Direct();
+            created.setInner(Inner.of("a", "b"));
+            create(directEmf, created);
+            assertThrows(RollbackException.class, () -> inTransaction(directEmf, em -> {
+                Direct direct = em.find(Direct.class, 1L);
+                if (refresh) {
+                    em.refresh(direct);
+                }
+                direct.getInner().add("c");
+                Direct detached = new Direct();
+                detached.setInner(null);
+                em.merge(detached);
+            }));
+            String[] cached = new String[1];
+            inTransaction(directEmf, em -> cached[0] = String.valueOf(em.find(Direct.class, 1L).getInner()));
+            directEmf.getCache().evictAll();
+            inTransaction(directEmf, em -> assertEquals("refresh " + refresh,
+                    String.valueOf(em.find(Direct.class, 1L).getInner()), cached[0]));
+        }
+    }
+
+    /** A merge sets the nested embeddable to null without an event. The next one still has to replace the rows. */
+    @Test
+    public void testReplaceOuterEmbeddableAfterMergeOfNull() {
+        assumeTrue(new Nested() instanceof PersistenceWeaved);
+        Nested created = new Nested();
+        created.setNestedInner(Inner.of("a", "b"));
+        create(nestedEmf, created);
+        inTransaction(nestedEmf, em -> {
+            Nested nested = em.find(Nested.class, 1L);
+            nested.setNestedInner(Inner.of("c"));
+            Nested detached = new Nested();
+            detached.setNestedInner(null);
+            em.merge(detached);
+            Outer outer = new Outer();
+            outer.setInner(Inner.of("d"));
+            nested.setOuter(outer);
+        });
+        for (boolean evict : List.of(false, true)) {
+            if (evict) {
+                nestedEmf.getCache().evictAll();
+            }
+            inTransaction(nestedEmf, em -> assertEquals("evict " + evict,
+                    Inner.of("d").toString(), em.find(Nested.class, 1L).getInner().toString()));
+        }
+    }
+
+    /** The second merge fails, too. The previous embeddable is used again in between. */
+    @Test
+    public void testMergeNullTwice() {
+        Direct created = new Direct();
+        created.setInner(Inner.of("a", "b"));
+        create(directEmf, created);
+        assertThrows(RollbackException.class, () -> inTransaction(directEmf, em -> {
+            Direct direct = em.find(Direct.class, 1L);
+            Inner previous = direct.getInner();
+            Direct detached = new Direct();
+            detached.setInner(null);
+            em.merge(detached);
+            direct.setInner(previous);
+            previous.add("c");
+            em.merge(detached);
+        }));
+        String[] cached = new String[1];
+        inTransaction(directEmf, em -> cached[0] = String.valueOf(em.find(Direct.class, 1L).getInner()));
+        directEmf.getCache().evictAll();
+        inTransaction(directEmf, em -> assertEquals(String.valueOf(em.find(Direct.class, 1L).getInner()), cached[0]));
+    }
+
+    /** The same for an embeddable that has the collection in a nested one. */
+    @Test
+    public void testMergeNullAfterNestedChange() {
+        Nested created = new Nested();
+        created.setNestedInner(Inner.of("a", "b"));
+        create(nestedEmf, created);
+        assertThrows(RollbackException.class, () -> inTransaction(nestedEmf, em -> {
+            em.find(Nested.class, 1L).getInner().add("c");
+            Nested detached = new Nested();
+            detached.setOuter(null);
+            em.merge(detached);
+        }));
+        String[] cached = new String[1];
+        inTransaction(nestedEmf, em -> cached[0] = describeInner(em.find(Nested.class, 1L)));
+        nestedEmf.getCache().evictAll();
+        inTransaction(nestedEmf, em -> assertEquals(describeInner(em.find(Nested.class, 1L)), cached[0]));
+    }
+
+    private static String describeInner(Nested nested) {
+        return nested.getOuter() == null ? null : String.valueOf(nested.getInner());
+    }
+
+    /** The first entity takes the nested embeddable of the second one, before the outer embeddables are swapped. */
+    @Test
+    public void testSwapOuterAfterMoveOfNestedEmbeddable() {
+        assumeTrue(new Nested() instanceof PersistenceWeaved);
+        deleteAll();
+        inTransaction(nestedEmf, em -> {
+            for (long id = 1; id <= 2; id++) {
+                Nested nested = new Nested(id);
+                nested.setInner(id == 1 ? Inner.of("a", "b") : Inner.of("c"));
+                em.persist(nested);
+            }
+        });
+        inTransaction(nestedEmf, em -> {
+            Nested first = em.find(Nested.class, 1L);
+            Nested second = em.find(Nested.class, 2L);
+            first.setInner(second.getInner());
+            Outer previous = first.getOuter();
+            first.setOuter(second.getOuter());
+            second.setOuter(previous);
+            first.setNestedInner(Inner.of("d"));
+        });
+        for (boolean evict : List.of(false, true)) {
+            if (evict) {
+                nestedEmf.getCache().evictAll();
+            }
+            inTransaction(nestedEmf, em -> {
+                assertEquals(Inner.of("d").toString(), em.find(Nested.class, 1L).getInner().toString());
+                assertEquals(Inner.of("c").toString(), em.find(Nested.class, 2L).getInner().toString());
+            });
+        }
+    }
+
+    /** After the swap, both entities get a new outer embeddable, the first one with the inner one of the second. */
+    @Test
+    public void testReplaceSwappedOuterEmbeddables() {
+        assumeTrue(new Nested() instanceof PersistenceWeaved);
+        deleteAll();
+        inTransaction(nestedEmf, em -> {
+            for (long id = 1; id <= 2; id++) {
+                Nested nested = new Nested(id);
+                nested.setInner(id == 1 ? Inner.of("a", "b") : Inner.of("c"));
+                em.persist(nested);
+            }
+        });
+        inTransaction(nestedEmf, em -> {
+            Nested first = em.find(Nested.class, 1L);
+            Nested second = em.find(Nested.class, 2L);
+            Outer previous = first.getOuter();
+            first.setOuter(second.getOuter());
+            second.setOuter(previous);
+            first.setInner(second.getInner());
+            second.setInner(Inner.of("d"));
+        });
+        for (boolean evict : List.of(false, true)) {
+            if (evict) {
+                nestedEmf.getCache().evictAll();
+            }
+            inTransaction(nestedEmf, em -> {
+                assertEquals(Inner.of("a", "b").toString(), em.find(Nested.class, 1L).getInner().toString());
+                assertEquals(Inner.of("d").toString(), em.find(Nested.class, 2L).getInner().toString());
+            });
+        }
+    }
+
+    /** The database still has the first value, although the previous object has another one. */
+    @Test
+    public void testSetNestedEmbeddableToNullTwice() {
+        Mixed created = new Mixed();
+        created.holder.setFee(new Fee());
+        create(mixedEmf, created);
+        inTransaction(mixedEmf, em -> {
+            Mixed mixed = em.find(Mixed.class, 1L);
+            mixed.holder.setFee(null);
+            mixed.holder.setFee(Fee.withoutAmount());
+            mixed.setHolder(new MixedHolder());
+        });
+        mixedEmf.getCache().evictAll();
+        inTransaction(mixedEmf, em -> assertNull(em.find(Mixed.class, 1L).holder.fee));
+    }
+
+    /** The first entity must not compare with the embeddable that the other one has changed. */
+    @Test
+    public void testSwapChangedEmbeddableAndNewOne() {
+        createTwo();
+        Inner replacement = Inner.of("d");
+        replacement.setText(null);
+        inTransaction(directEmf, em -> {
+            Direct first = em.find(Direct.class, 1L);
+            Direct second = em.find(Direct.class, 2L);
+            Inner previous = first.getInner();
+            previous.add("e");
+            first.setInner(second.getInner());
+            second.setInner(previous);
+            first.setInner(replacement);
+        });
+        directEmf.getCache().evictAll();
+        inTransaction(directEmf, em -> assertEquals(replacement.toString(), em.find(Direct.class, 1L).getInner().toString()));
+    }
+
+    /** A merge sets the embeddable to null without an event. */
+    @Test
+    public void testMergeNullAndNewEmbeddable() {
+        verifyOwner((em, owner) -> {
+            if (owner instanceof Direct) {
+                owner.getInner().setText("changed");
+                Direct detached = new Direct();
+                detached.setInner(null);
+                em.merge(detached);
+            }
+            owner.setInner(Inner.of("c", "d"));
+        }, "text", "c", "d");
+    }
+
+    /** A listener can ask for the old value, also if another entity has it now. */
+    @Test
+    public void testOldValueOfSwappedEmbeddables() {
+        createTwo();
+        List<Object> oldValues = new ArrayList<>();
+        SessionEventAdapter listener = new SessionEventAdapter() {
+            @Override
+            public void postCalculateUnitOfWorkChangeSet(SessionEvent event) {
+                UnitOfWorkChangeSet changes = (UnitOfWorkChangeSet) event.getProperty("UnitOfWorkChangeSet");
+                changes.getAllChangeSets().values().stream().filter(change -> change.getClassName().equals(Direct.class.getName()))
+                        .forEach(change -> oldValues.add(change.getChangesForAttributeNamed("inner").getOldValue()));
+            }
+        };
+        ServerSession session = directEmf.unwrap(ServerSession.class);
+        session.getEventManager().addListener(listener);
+        try {
+            swap(1);
+        } finally {
+            session.getEventManager().removeListener(listener);
+        }
+        assertEquals(2, oldValues.size());
+        oldValues.forEach(value -> assertEquals(Inner.class, value == null ? null : value.getClass()));
+    }
+
+    @Test
+    public void testChangeClassOfEmbeddable() {
+        // Without weaving, it is compared.
+        assumeTrue(new ShapeOwner() instanceof PersistenceWeaved);
+        verifyShape((em, owner) -> owner.setShape(Shape.of(em, new NamedShape(), "b", "c")), "b", "c");
+        verifyShape((em, owner) -> owner.setShape(Shape.of(em, new NamedShape(), "a", "b")), "a", "b");
+        verifyShape((em, owner) -> {
+            Shape previous = owner.getShape();
+            owner.setShape(new NamedShape());
+            owner.setShape(previous);
+        }, "a", "b");
+        verifyShape((em, owner) -> {
+            Shape previous = owner.getShape();
+            owner.setShape(new ColoredShape());
+            owner.setShape(new NamedShape());
+            previous.getCorners().add(em.find(Item.class, "c"));
+            owner.setShape(previous);
+        }, "a", "b", "c");
+    }
+
+    @Test
+    public void testChangeClassOfEmbeddableAfterFlush() {
+        assumeTrue(new ShapeOwner() instanceof PersistenceWeaved);
+        verifyShape((em, owner) -> {
+            owner.getShape().getCorners().add(em.find(Item.class, "c"));
+            em.flush();
+            owner.setShape(Shape.of(em, new NamedShape(), "c"));
+        }, "c");
+        verifyShape((em, owner) -> {
+            owner.setShape(Shape.of(em, new NamedShape(), "b", "c"));
+            em.flush();
+            owner.setShape(Shape.of(em, new Shape(), "a", "c"));
+        }, "a", "c");
+    }
+
+    private void verifyShape(BiConsumer<EntityManager, ShapeOwner> change, String... expected) {
+        verifyShape(shapeEmf, change, expected);
+        verifyShape(trackedShapeEmf, change, expected);
+    }
+
+    private void verifyShape(EntityManagerFactory shapeEmf, BiConsumer<EntityManager, ShapeOwner> change, String... expected) {
+        deleteAll();
+        inTransaction(shapeEmf, em -> {
+            List.of("a", "b", "c").forEach(id -> em.persist(new Item(id)));
+            ShapeOwner created = new ShapeOwner();
+            created.shape = Shape.of(em, new ColoredShape(), "a", "b");
+            em.persist(created);
+        });
+        Class<?>[] type = new Class<?>[1];
+        inTransaction(shapeEmf, em -> {
+            ShapeOwner owner = em.find(ShapeOwner.class, 1L);
+            change.accept(em, owner);
+            type[0] = owner.getShape().getClass();
+        });
+        inTransaction(shapeEmf, em -> {
+            assertEquals("cache", Set.of(expected), em.find(ShapeOwner.class, 1L).getShape().getIds());
+            assertEquals("cache", type[0], em.find(ShapeOwner.class, 1L).getShape().getClass());
+        });
+        shapeEmf.getCache().evictAll();
+        inTransaction(shapeEmf, em -> assertEquals("database", Set.of(expected), em.find(ShapeOwner.class, 1L).getShape().getIds()));
+    }
+
+    /** Nothing has changed, but the commit failed after it had written to the database. */
+    @Test
+    public void testReplaceEmbeddableByCopyAfterRefresh() {
+        KeyedOwner created = new KeyedOwner();
+        inTransaction(keyedEmf, em -> {
+            Item item = new Item("a");
+            em.persist(item);
+            created.keyed.keyed.put("key", item);
+            em.persist(created);
+        });
+        keyedEmf.getCache().evictAll();
+        inTransaction(keyedEmf, em -> {
+            KeyedOwner owner = em.find(KeyedOwner.class, 1L);
+            em.refresh(owner);
+            owner.replaceKeyed();
+        });
+        inTransaction(keyedEmf, em -> assertEquals(Set.of("key"), em.find(KeyedOwner.class, 1L).keyed.keyed.keySet()));
+    }
+
+    /** The second change must not be reported to the listener of the first flush, too. */
+    @Test
+    public void testReplaceEmbeddableAfterSecondMapChange() {
+        KeyedOwner created = new KeyedOwner();
+        inTransaction(keyedEmf, em -> {
+            for (String id : List.of("a", "b")) {
+                em.persist(new Item(id));
+            }
+            created.keyed.keyed.put("key", em.find(Item.class, "a"));
+            em.persist(created);
+        });
+        inTransaction(keyedEmf, em -> {
+            KeyedOwner owner = em.find(KeyedOwner.class, 1L);
+            owner.keyed.keyed.put("other", em.find(Item.class, "b"));
+            em.flush();
+            owner.keyed.keyed.put("moved", owner.keyed.keyed.remove("key"));
+            owner.clearKeyed();
+        });
+        inTransaction(keyedEmf, em -> assertEquals("cache", Set.of(), em.find(KeyedOwner.class, 1L).keyed.keyed.keySet()));
+        keyedEmf.getCache().evictAll();
+        inTransaction(keyedEmf, em -> assertEquals("database", Set.of(), em.find(KeyedOwner.class, 1L).keyed.keyed.keySet()));
+    }
+
+    private void verifyMixed(Consumer<Mixed> change) {
+        create(mixedEmf, new Mixed());
+        inTransaction(mixedEmf, em -> change.accept(em.find(Mixed.class, 1L)));
+        mixedEmf.getCache().evictAll();
+        inTransaction(mixedEmf, em -> assertEquals("changed", em.find(Mixed.class, 1L).holder.value.text));
+    }
+
+    @Test
+    public void testNestedCollectionsOfObjectTrackedEntity() {
+        verify(objectEmf, ObjectOwner::new, (em, owner) -> owner.getInner().add("c"), Inner.of("a", "b", "c").toString());
+        verify(objectEmf, ObjectOwner::new, (em, owner) -> owner.setInner(Inner.of("c", "d")), Inner.of("c", "d").toString());
+    }
+
     private static Inner innerWithList(List<String> list) {
         Inner inner = new Inner();
         inner.list = list;
@@ -846,6 +1645,34 @@ public class TestEmbeddableCollectionChanges {
             first.setHolder(CodesHolder.of("c"));
             first.setHolder(CodesHolder.of("b", "d"));
         }, "b[b, d]b[b, d]", "a[a, b]a[a, b]");
+    }
+
+    /** The database still has the original record while the holder has none. */
+    @Test
+    public void testSetHolderWithoutRecordAndNewOne() {
+        for (Consumer<Coded> withoutRecord : List.<Consumer<Coded>>of(
+                coded -> coded.setHolder(new CodesHolder()),
+                coded -> coded.getHolder().setCodes(null))) {
+            verifyCoded((first, second) -> {
+                withoutRecord.accept(first);
+                first.setHolder(CodesHolder.of("c"));
+            }, "c[c]c[c]", "a[a, b]a[a, b]");
+            verifyCoded((first, second) -> {
+                withoutRecord.accept(first);
+                first.setHolder(CodesHolder.of("a", "b"));
+            }, "a[a, b]a[a, b]", "a[a, b]a[a, b]");
+        }
+    }
+
+    /** The database has null, but a new object has the same value as the replacement. */
+    @Test
+    public void testReplaceEmbeddableWithoutRecord() {
+        Coded created = new Coded();
+        created.setFee(Fee.withoutAmount());
+        create(codedEmf, created);
+        inTransaction(codedEmf, em -> em.find(Coded.class, 1L).setFee(new Fee()));
+        codedEmf.getCache().evictAll();
+        inTransaction(codedEmf, em -> assertEquals(new Amount("10"), em.find(Coded.class, 1L).fee.getAmount()));
     }
 
     /** An immutable value can be in several embeddables. */
@@ -1094,6 +1921,11 @@ public class TestEmbeddableCollectionChanges {
         delete(nestedEmf, "EmbColNested");
         delete(pairEmf, "EmbColPair");
         delete(codedEmf, "EmbColCoded");
+        delete(mixedEmf, "EmbColMixed");
+        delete(objectEmf, "EmbColObject");
+        delete(shapeEmf, "EmbColShape");
+        delete(trackedShapeEmf, "EmbColShape");
+        delete(keyedEmf, "EmbColKeyed");
         // A failed test can leave items without an owner.
         delete(directEmf, "EmbColItem");
     }
