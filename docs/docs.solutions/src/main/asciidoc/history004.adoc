@@ -173,8 +173,10 @@ Flashback.
 ==== Using the history.as-of Query Hint
 
 The `eclipselink.history.as-of` hint (`QueryHints.AS_OF`) makes a JPQL,
-Criteria or named query read as of a past time. The value is a `String`
-in the form `YYYY/MM/DD HH:MM:SS.n` or `YYYY-MM-DD HH:MM:SS.n`. Because
+Criteria or named query read as of a past time. The value is a date and
+time object, such as an `Instant` or a `LocalDateTime`, or a `String` such
+as `2026/01/31 17:00:00.0` or `2026-01-31T17:00:00Z`; the hint's reference
+lists every form, and `null` removes the time. Because
 the results must not be put in the shared cache, also set
 `eclipselink.maintain-cache` (`QueryHints.MAINTAIN_CACHE`) to `false`;
 without it the query fails with error 6101.
