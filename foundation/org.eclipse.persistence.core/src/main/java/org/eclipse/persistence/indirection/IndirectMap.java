@@ -272,20 +272,15 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
                     @Override
                     public Map.Entry<K, V> next() {
                         this.currentObject = this.delegateIterator.next();
-                        return new TrackedEntry(this.currentObject);
+                        return new TrackedEntry(iterated, this.currentObject);
                     }
 
                     @Override
                     public void remove() {
                         this.delegateIterator.remove();
                         if (currentObject != null) {
-                            raiseIteratorRemoveChangeEvent(iterated, currentObject.getKey(), currentObject.getValue());
+                            raiseIteratorChangeEvents(iterated, currentObject.getKey(), currentObject.getValue(), null);
                         }
-                    }
-
-                    @Override
-                    public void forEachRemaining(Consumer<? super java.util.Map.Entry<K, V>> action) {
-                        this.delegateIterator.forEachRemaining(entry -> action.accept(new TrackedEntry(entry)));
                     }
                 };
             }
@@ -298,10 +293,11 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             @SuppressWarnings("unchecked")
             public <T> T[] toArray(T[] a) {
-                T[] entries = this.delegateSet.toArray(a);
+                Hashtable<K, V> iterated = IndirectMap.this.getDelegate();
+                T[] entries = iterated.entrySet().toArray(a);
                 // A larger array has null after the last entry.
                 for (int i = 0; i < entries.length && entries[i] != null; i++) {
-                    entries[i] = (T) new TrackedEntry((Map.Entry<K, V>) entries[i]);
+                    entries[i] = (T) new TrackedEntry(iterated, (Map.Entry<K, V>) entries[i]);
                 }
                 return entries;
             }
@@ -389,7 +385,10 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
 
             @Override
             public void forEach(Consumer<? super java.util.Map.Entry<K, V>> action) {
-                this.delegateSet.forEach(entry -> action.accept(new TrackedEntry(entry)));
+                // Take the map lock before accessing the delegate, as get() and put() do.
+                synchronized (IndirectMap.this) {
+                    Set.super.forEach(action);
+                }
             }
         };
     }
@@ -399,9 +398,11 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
      */
     private final class TrackedEntry implements Map.Entry<K, V> {
 
+        private final Hashtable<K, V> iterated;
         private final Map.Entry<K, V> entry;
 
-        private TrackedEntry(Map.Entry<K, V> entry) {
+        private TrackedEntry(Hashtable<K, V> iterated, Map.Entry<K, V> entry) {
+            this.iterated = iterated;
             this.entry = entry;
         }
 
@@ -422,9 +423,8 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
                 // An entry that was removed from the map does not change the map.
                 boolean inMap = getValue() != null && IndirectMap.this.getDelegate().get(key) == getValue();
                 V oldValue = this.entry.setValue(value);
-                if (inMap) {
-                    raiseRemoveChangeEvent(key, oldValue);
-                    raiseAddChangeEvent(key, value);
+                if (inMap && IndirectMap.this.getDelegate().get(key) == value) {
+                    raiseIteratorChangeEvents(iterated, key, oldValue, value);
                 }
                 return oldValue;
             }
@@ -997,11 +997,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
     }
 
     /**
-     * Raise the event for an entry that an iterator removed from the map it goes over. Indirect maps that were nested
-     * after the iterator was created don't know about the removal, they have to report it too.
+     * Report an entry removal or replacement to this map and any delegates nested since iteration
+     * began. Hashtable disallows null values, so a null new value denotes removal.
      */
-    private void raiseIteratorRemoveChangeEvent(Hashtable<K, V> iterated, K key, V value) {
-        raiseRemoveChangeEvent(key, value);
+    private void raiseIteratorChangeEvents(Hashtable<K, V> iterated, K key, V oldValue, V newValue) {
+        raiseEntryChangeEvents(key, oldValue, newValue);
+        if (getDelegate() == iterated) {
+            return;
+        }
         List<IndirectMap<K, V>> nestedMaps = new ArrayList<>();
         Hashtable<K, V> current = getDelegate();
         while (current != iterated && current instanceof IndirectMap<K, V> nested) {
@@ -1010,7 +1013,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         }
         // It is a different map after a refresh.
         if (current == iterated) {
-            nestedMaps.forEach(nested -> nested.raiseRemoveChangeEvent(key, value));
+            nestedMaps.forEach(nested -> nested.raiseEntryChangeEvents(key, oldValue, newValue));
+        }
+    }
+
+    private void raiseEntryChangeEvents(K key, V oldValue, V newValue) {
+        raiseRemoveChangeEvent(key, oldValue);
+        if (newValue != null) {
+            raiseAddChangeEvent(key, newValue);
         }
     }
 

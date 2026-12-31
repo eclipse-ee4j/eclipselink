@@ -166,6 +166,19 @@ public class IndirectMapTest {
         }
     }
 
+    /** get() takes the map lock and then the delegate lock. setValue() must not take them in reverse. */
+    @Test
+    public void testEntrySetForEachLockOrder() {
+        Map<String, String> delegate = testMap.getDelegateObject();
+        testMap.entrySet().forEach(entry -> {
+            assertFalse("Holding only the delegate lock can deadlock setValue() against get()",
+                    Thread.holdsLock(delegate) && !Thread.holdsLock(testMap));
+            entry.setValue(entry.getValue() + "!");
+        });
+        assertEquals("111!", testMap.get("one"));
+        assertRemoveAddEvents(testMap.size());
+    }
+
     @Test
     public void testClear() {
         int originalSize = testMap.size();
