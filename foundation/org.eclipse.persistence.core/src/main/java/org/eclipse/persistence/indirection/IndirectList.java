@@ -29,11 +29,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Objects;
 import java.util.RandomAccess;
+import java.util.Set;
 import java.util.Spliterator;
 import java.util.Vector;
 import java.util.function.Consumer;
@@ -82,6 +84,9 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
 
     /** Store removed elements to avoid instantiation on remove. */
     private transient List<E> removedElements = null;
+
+    /** Elements of which only one is kept on instantiation, set by removeAll without instantiation. */
+    private transient Set<Object> reducedElements;
 
     /** Store initial size for lazy init. */
     protected int initialCapacity;
@@ -242,12 +247,12 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
      */
     @Override
     public boolean addAll(int index, Collection<? extends E> c) {
-        Iterator<? extends E> objects = c.iterator();
         // Must trigger add events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
             boolean hasChanged = false;
-            while (objects.hasNext()) {
-                this.add(index, objects.next());
+            // Use a copy, the collection can be this list.
+            for (E element : new ArrayList<E>(c)) {
+                this.add(index, element);
                 index++;
                 hasChanged = true;
             }
@@ -266,9 +271,9 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         // Must trigger add events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
             boolean hasChanged = false;
-            Iterator<? extends E> objects = c.iterator();
-            while (objects.hasNext()) {
-                hasChanged |= this.add(objects.next());
+            // Use a copy, the collection can be this list.
+            for (E element : new ArrayList<E>(c)) {
+                hasChanged |= this.add(element);
             }
             return hasChanged;
         }
@@ -301,6 +306,12 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
                 this.isListOrderBrokenInDb = true;
             }
             newDelegate = ((IndirectList<E>) newDelegate).getDelegate();
+        }
+        if (this.reducedElements != null) {
+            // The remaining one is removed below, unless the element was added again.
+            Set<Object> found = new HashSet<>();
+            newDelegate.removeIf(element -> this.reducedElements.contains(element) && !found.add(element));
+            this.reducedElements = null;
         }
         // First add/remove any cached changes.
         if (hasAddedElements()) {
@@ -346,6 +357,7 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     public void clearDeferredChanges(){
         addedElements = null;
         removedElements = null;
+        reducedElements = null;
     }
 
     /**
@@ -743,10 +755,30 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     public boolean removeAll(Collection<?> c) {
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            if (c.isEmpty()) {
+                return false;
+            }
             boolean hasChanged = false;
-            Iterator<?> objects = c.iterator();
-            while (objects.hasNext()) {
-                hasChanged |= remove(objects.next());
+            if (shouldAvoidInstantiation()) {
+                for (Object element : c) {
+                    hasChanged |= remove(element);
+                    // The listener may have instantiated the list.
+                    if (!isInstantiated()) {
+                        if (this.reducedElements == null) {
+                            this.reducedElements = new HashSet<>();
+                        }
+                        hasChanged |= this.reducedElements.add(element);
+                    }
+                }
+                if (!isInstantiated()) {
+                    return hasChanged;
+                }
+            }
+            // Relationship maintenance may remove elements too, so do not iterate over the list itself.
+            for (Object element : getDelegate().toArray()) {
+                if (c.contains(element)) {
+                    hasChanged |= remove(element);
+                }
             }
             return hasChanged;
         }

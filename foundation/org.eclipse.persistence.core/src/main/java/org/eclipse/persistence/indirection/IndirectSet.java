@@ -28,6 +28,7 @@ import java.beans.PropertyChangeListener;
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -553,9 +554,9 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
             boolean hasChanged = false;
-            Iterator<?> objects = c.iterator();
-            while (objects.hasNext()) {
-                hasChanged |= this.remove(objects.next());
+            // Use a copy, the collection can be this set.
+            for (Object element : new ArrayList<Object>(c)) {
+                hasChanged |= this.remove(element);
             }
             return hasChanged;
         }

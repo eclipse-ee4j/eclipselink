@@ -197,6 +197,22 @@ public class IndirectListTest {
     }
 
     @Test
+    public void testAddAllSelf() {
+        list.addAll(list);
+        assertTrue(testList.addAll(testList));
+        assertEquals(list, testList);
+        assertAddEvents(10);
+    }
+
+    @Test
+    public void testAddAllSelfAtIndex() {
+        list.addAll(3, list);
+        assertTrue(testList.addAll(3, testList));
+        assertEquals(list, testList);
+        assertAddEvents(10);
+    }
+
+    @Test
     public void testAddElement() {
         String temp = "foo";
         list.addElement(temp);
@@ -397,6 +413,33 @@ public class IndirectListTest {
         assertTrue(testList.removeAll(temp));
         assertEquals(list, testList);
         assertRemoveEvents(1);
+    }
+
+    @Test
+    public void testRemoveAllDuplicates() {
+        List<String> duplicates = List.of("one", "two", "one");
+        list.addAll(duplicates);
+        testList.addAll(duplicates);
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+
+        List<String> temp = List.of("one", "foo");
+        assertTrue(list.removeAll(temp));
+        assertTrue(testList.removeAll(temp));
+        assertEquals(list, testList);
+        assertRemoveEvents(3);
+    }
+
+    @Test
+    public void testRemoveAllSelf() {
+        testList.add("one");
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+        assertTrue(testList.removeAll(testList));
+        assertTrue(testList.isEmpty());
+        assertRemoveEvents(11);
     }
 
     @Test
@@ -629,6 +672,32 @@ public class IndirectListTest {
 
         list.add("foo");
         assertEquals(list, testList);
+    }
+
+    /**
+     * The duplicates are only known when the collection is read.
+     */
+    @Test
+    public void testRemoveAllDuplicatesWithoutInstantiation() {
+        list.addAll(List.of("one", "two", "one", "two", "three"));
+        testList.setValueHolder(new QueryBasedValueHolder(new ReadAllQuery(), new DatabaseRecord(), new TestSession(new Vector<>(list))));
+        testList._persistence_setPropertyChangeListener(new AttributeChangeListener(null, null, null) {
+            @Override
+            public void propertyChange(PropertyChangeEvent evt) {
+            }
+        });
+
+        assertTrue(testList.removeAll(List.of("one", "two")));
+        // added again after all of them were removed
+        assertTrue(testList.add("two"));
+        // removes one of them only
+        assertTrue(testList.remove("three"));
+        assertFalse(testList.isInstantiated());
+
+        list.removeAll(List.of("one", "two"));
+        list.add("two");
+        list.remove("three");
+        assertEquals(list.stream().sorted().toList(), testList.stream().sorted().toList());
     }
 
     @Test

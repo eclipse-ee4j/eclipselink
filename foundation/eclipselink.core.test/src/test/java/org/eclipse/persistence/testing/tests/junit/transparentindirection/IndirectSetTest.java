@@ -251,6 +251,13 @@ public class IndirectSetTest {
     }
 
     @Test
+    public void testRemoveAllSelf() {
+        assertTrue(testList.removeAll(testList));
+        assertTrue(testList.isEmpty());
+        assertRemoveEvents(10);
+    }
+
+    @Test
     public void testRetainAll() {
         int originalSize = testList.size();
         Vector<String> temp = new Vector<>();
