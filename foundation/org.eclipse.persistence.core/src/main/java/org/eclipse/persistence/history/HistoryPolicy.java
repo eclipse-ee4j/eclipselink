@@ -90,6 +90,9 @@ import java.util.function.Supplier;
  * @since 10
  */
 public class HistoryPolicy implements Cloneable, Serializable {
+
+    /** The value computed for the class before #3454 added methods, so that serialized forms stay compatible. */
+    private static final long serialVersionUID = -7621381577313013479L;
     protected ClassDescriptor descriptor;
     protected DatabaseMapping mapping;
     protected List<DatabaseTable> historicalTables;
@@ -496,7 +499,9 @@ public class HistoryPolicy implements Cloneable, Serializable {
             this.subclassHistoricalTables = otherTables.isEmpty() ? null : otherTables;
             this.subclassStartFields = universalStartField ? null : new ArrayList<>(getStartFields());
             this.subclassEndFields = universalEndField ? null : new ArrayList<>(getEndFields());
-            for (int i = Math.max(offset, 0); i < descriptorTables.size(); i++) {
+            // Every table of the descriptor is looked up: the offset counts tables without history, which are
+            // not always the first, for example a secondary table without history after the primary table.
+            for (int i = 0; i < descriptorTables.size(); i++) {
                 DatabaseTable descriptorTable = descriptorTables.get(i);
 
                 int index = unsortedTables.indexOf(descriptorTable);
@@ -853,6 +858,19 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * is an update of a version the transaction started.
      */
     public void postUpdate(ObjectLevelModifyQuery writeQuery, boolean isShallow) {
+        updateVersions(writeQuery);
+    }
+
+    /**
+     * INTERNAL:
+     * Record an update of an object, see {@link #postUpdate(ObjectLevelModifyQuery, boolean)}.
+     * <p>
+     * {@code logicalDelete} and {@code logicalInsert} with {@code isUpdate} true call this method, not
+     * {@code postUpdate}, so a subclass whose {@code postUpdate} calls them, as {@code postUpdate} did in
+     * earlier releases, does not call itself. Called again for the same row in a transaction, it updates
+     * the version the transaction started.
+     */
+    protected void updateVersions(ObjectLevelModifyQuery writeQuery) {
         AbstractSession session = writeQuery.getSession();
         AbstractRecord originalModifyRow = writeQuery.getModifyRow();
         // The time is read when a table first writes history, so an update that writes none, such as one
@@ -924,11 +942,11 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * INTERNAL:
      * Insert a new version of each of the object's rows, starting at the transaction's time.
      * <p>Called by postInsert(). With {@code isUpdate} true this does the same as
-     * {@link #postUpdate(ObjectLevelModifyQuery)}, which no longer calls it.
+     * {@link #postUpdate(ObjectLevelModifyQuery)}, which no longer calls it; see {@link #updateVersions(ObjectLevelModifyQuery)}.
      */
     public void logicalInsert(ObjectLevelModifyQuery writeQuery, boolean isUpdate) {
         if (isUpdate) {
-            postUpdate(writeQuery);
+            updateVersions(writeQuery);
             return;
         }
         AbstractSession session = writeQuery.getSession();
@@ -1003,7 +1021,8 @@ public class HistoryPolicy implements Cloneable, Serializable {
     /**
      * INTERNAL:
      * Return the fields that identify a join or collection table row (the source and target keys,
-     * or the source key and the value), or null if this policy is not a mapping's.
+     * the source key and the value, or for a map the source key and the map key), or null if this
+     * policy is not a mapping's.
      */
     protected List<DatabaseField> mappingRowFields() {
         List<DatabaseField> fields = new ArrayList<>();
@@ -1013,7 +1032,12 @@ public class HistoryPolicy implements Cloneable, Serializable {
             fields.addAll(manyToMany.getTargetRelationKeyFields());
         } else if (mapping instanceof DirectCollectionMapping directCollection) {
             fields.addAll(directCollection.getReferenceKeyFields());
-            fields.add(directCollection.getDirectField());
+            if (directCollection.isDirectMapMapping()) {
+                // a map entry is identified by its key, not its value
+                fields.addAll(directCollection.getContainerPolicy().getIdentityFieldsForMapKey());
+            } else {
+                fields.add(directCollection.getDirectField());
+            }
         } else {
             return null;
         }
@@ -1153,11 +1177,11 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * A version this transaction started is removed instead.
      * If a row had no open version, the version it is missing is inserted, ending at that time.
      * <p>With {@code isUpdate} true this does the same as {@link #postUpdate(ObjectLevelModifyQuery, boolean)},
-     * which no longer calls it.
+     * which no longer calls it; see {@link #updateVersions(ObjectLevelModifyQuery)}.
      */
     public void logicalDelete(ModifyQuery writeQuery, boolean isUpdate, boolean isShallow) {
         if (isUpdate) {
-            postUpdate((ObjectLevelModifyQuery) writeQuery, isShallow);
+            updateVersions((ObjectLevelModifyQuery) writeQuery);
             return;
         }
         AbstractSession session = writeQuery.getSession();
@@ -1319,6 +1343,13 @@ public class HistoryPolicy implements Cloneable, Serializable {
             }
             return true;
         } else if (mapping instanceof DirectCollectionMapping directCollection) {
+            if (directCollection.isDirectMapMapping()) {
+                for (DatabaseField field : directCollection.getContainerPolicy().getIdentityFieldsForMapKey()) {
+                    if (!arguments.containsKey(field)) {
+                        return false;
+                    }
+                }
+            }
             return arguments.containsKey(directCollection.getDirectField());
         }
         return false;
