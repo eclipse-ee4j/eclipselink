@@ -19,6 +19,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
+import java.io.ObjectStreamClass;
+
 import org.eclipse.persistence.internal.helper.ConcurrencyManager;
 import org.eclipse.persistence.internal.helper.DeferredLockManager;
 import org.eclipse.persistence.internal.helper.WriteLockManager;
@@ -36,6 +38,12 @@ import org.junit.Test;
 public class ReleaseAllAcquiredLocksTest {
 
     private final WriteLockManager writeLockManager = new WriteLockManager();
+
+    @Test
+    public void concurrencyManagerRetainsThe40StreamIdentifier() {
+        // A serialized RemoteUnitOfWork can contain CacheKeys, which extend ConcurrencyManager.
+        assertEquals(6718740198584982915L, ObjectStreamClass.lookup(ConcurrencyManager.class).getSerialVersionUID());
+    }
 
     @After
     public void cleanUp() {
@@ -138,6 +146,24 @@ public class ReleaseAllAcquiredLocksTest {
         // for a merge that never switched.
         assertFalse(other.isAcquired());
         assertNull(other.getActiveThread());
+    }
+
+    @Test
+    public void copiedKeyListedAfterTransition_isNotReleasedTwice() {
+        MergeManager mergeManager = new MergeManager(null);
+        CacheKey first = acquiredKey(11L);
+        CacheKey second = acquiredKey(12L);
+        mergeManager.getAcquiredLocks().add(first);
+        mergeManager.getAcquiredLocks().add(second);
+        writeLockManager.transitionToDeferredLocks(mergeManager);
+        mergeManager.getAcquiredLocks().add(first);
+
+        writeLockManager.releaseAllAcquiredLocks(mergeManager);
+
+        assertFree(first);
+        assertFree(second);
+        assertEquals(0, first.getDepth());
+        assertEquals(0, second.getDepth());
     }
 
     private static CacheKey acquiredKey(Object primaryKey) {

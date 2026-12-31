@@ -649,7 +649,7 @@ public class WriteLockManager {
                 }
                 if (mergeManager.isTransitionedToDeferredLocks() && position < deferredPrefix) {
                     cacheKeyToRemove.releaseDeferredLock();
-                } else {
+                } else if (cacheKeyToRemove.isAcquired()) {
                     cacheKeyToRemove.release();
                 }
             } catch (RuntimeException e){

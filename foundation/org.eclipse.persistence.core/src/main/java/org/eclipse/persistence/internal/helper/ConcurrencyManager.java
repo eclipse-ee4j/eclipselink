@@ -58,6 +58,8 @@ import org.eclipse.persistence.logging.SessionLog;
  */
 public class ConcurrencyManager implements Serializable {
 
+    private static final long serialVersionUID = 6718740198584982915L;
+
     public static final Map<Thread, DeferredLockManager> DEFERRED_LOCK_MANAGERS = initializeDeferredLockManagers();
     // Used for logging in case of dead-lock detection. Unique instance id.
     private static final AtomicLong CONCURRENCY_MANAGER_ID = new AtomicLong(0);
@@ -738,6 +740,40 @@ public class ConcurrencyManager implements Serializable {
                 }
                 throw error;
             }
+        }
+    }
+
+    /**
+     * Release the deferred lock at the end of a block. If the block failed with
+     * {@code blockFailure}, a failure from the release is added to it as suppressed,
+     * so the block's failure stays the one reported. With no block failure this is
+     * the same as {@link #releaseDeferredLock()}.
+     */
+    public void releaseDeferredLockAfter(Throwable blockFailure) throws ConcurrencyException {
+        if (blockFailure == null) {
+            releaseDeferredLock();
+            return;
+        }
+        try {
+            releaseDeferredLock();
+        } catch (RuntimeException | Error releaseFailure) {
+            blockFailure.addSuppressed(releaseFailure);
+        }
+    }
+
+    /**
+     * Release the read lock at the end of a block, keeping the block's failure as the
+     * one reported. See {@link #releaseDeferredLockAfter(Throwable)}.
+     */
+    public void releaseReadLockAfter(Throwable blockFailure) throws ConcurrencyException {
+        if (blockFailure == null) {
+            releaseReadLock();
+            return;
+        }
+        try {
+            releaseReadLock();
+        } catch (RuntimeException | Error releaseFailure) {
+            blockFailure.addSuppressed(releaseFailure);
         }
     }
 
