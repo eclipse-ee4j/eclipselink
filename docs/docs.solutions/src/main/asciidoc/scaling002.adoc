@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,11 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - cache coordination fixes and native API pointer, written
+        with assistance from Claude Code (Anthropic), per the Eclipse
+        Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 [[SCALING002]]
@@ -225,11 +231,12 @@ effective locking policy. To ensure the most current data, use cache
 coordination with optimistic or pessimistic locking; optimistic locking
 is preferred.
 
-Cache coordination is supported over the Remote Method Invocation (RMI)
-and Java Message Service (JMS) protocols and is configured either
-declaratively by using persistence properties in a `persistence.xml`
-file or by using the cache coordination API. System properties that
-match the persistence properties are available as well.
+Cache coordination is supported over the Remote Method Invocation (RMI),
+Java Message Service (JMS) and JGroups protocols, and over a custom
+transport that you provide. It is configured either declaratively by
+using persistence properties in a `persistence.xml` file or by using the
+cache coordination API. System properties that match the persistence
+properties are available as well.
 
 For additional details on cache coordination see:
 
@@ -260,7 +267,7 @@ synchronization. For example:
 [source,oac_no_warn]
 ----
 @Entity
-@Cache(CacheCoordinationType.SEND_NEW_OBJECTS_CHANGES)
+@Cache(coordinationType = CacheCoordinationType.SEND_NEW_OBJECTS_WITH_CHANGES)
 public class Employee {
 }
 ----
@@ -331,7 +338,7 @@ system property:
 
 [source,oac_no_warn]
 ----
--Declipselink.cache.coordination.jms.host=t3://myserver:7001/
+-Declipselink.cache.coordination.rmi.url=t3://myserver:7001/
 ----
 
 A user name and password for accessing the servers can also be set if
@@ -375,7 +382,37 @@ configures the multicast settings:
    value="239.192.0.0" />
 <property name="eclipselink.cache.coordination.rmi.multicast-group.port"
    value="3121" />
-<property name="eclipselink.cache.coordination.packet-time-to-live" value="2" />
+<property name="eclipselink.cache.coordination.rmi.packet-time-to-live" value="2" />
+----
+
+====== Configuring JGroups Cache Coordination Using Persistence Properties
+
+JGroups cache coordination needs the `org.eclipse.persistence.extension`
+module and the JGroups library (`org.jgroups:jgroups`) on the class path.
+Each persistence unit joins the JGroups cluster named after the cache
+coordination channel:
+
+[source,oac_no_warn]
+----
+<property name="eclipselink.cache.coordination.protocol" value="jgroups" />
+<property name="eclipselink.cache.coordination.channel" value="EmployeeChannel" />
+----
+
+Without further settings, JGroups uses its default configuration, which
+finds the other members over UDP multicast. Where multicast is not
+available, set `eclipselink.cache.coordination.jgroups.config` to a
+JGroups configuration file on the class path. The JGroups JAR file
+includes `tcp.xml`, which uses TCP and lists the members to contact in
+the `jgroups.tcpping.initial_hosts` system property:
+
+[source,oac_no_warn]
+----
+<property name="eclipselink.cache.coordination.jgroups.config" value="tcp.xml" />
+----
+
+[source,oac_no_warn]
+----
+-Djgroups.bind_addr=192.0.2.10 -Djgroups.tcpping.initial_hosts=192.0.2.10[7800],192.0.2.11[7800]
 ----
 
 ====== Cache Coordination and Oracle WebLogic
@@ -421,7 +458,13 @@ processes cache coordination messages in its EAR file.
 
 The `CommandManager` interface allows you to programmatically configure
 cache coordination for a session. The interface is accessed using the
-`getCommandManager` method from the `DatabaseSession` interface.
+`getCommandManager` method from the `DatabaseSession` interface. Its
+implementation, `RemoteCommandManager`, holds the channel, the transport
+and, for RMI, the discovery settings. For examples in Java and in
+`sessions.xml`, how RMI discovery works, and how to write a custom
+transport, see
+xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS003["Coordinating
+the Caches of Native Sessions"].
 
 [[CEGEHGCF]]
 

@@ -1,0 +1,72 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the native sessions chapter, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVESESSIONS]]
+== Using EclipseLink Native Sessions
+
+This chapter describes how to configure, acquire and use EclipseLink
+sessions directly, without the Jakarta Persistence API (JPA), and how
+to coordinate the caches of those sessions across a cluster. It covers
+the `sessions.xml` file, the `SessionManager`, server and client
+sessions, session events, and the `RemoteCommandManager` that carries
+cache coordination messages, including how to plug in your own
+transport.
+
+This chapter includes the following sections:
+
+* xref:{relativedir}/nativesessions001.adoc#NATIVESESSIONS001[Introduction to the Solution]
+* xref:{relativedir}/nativesessions002.adoc#NATIVESESSIONS002[Implementing the Solution]
+* xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS003[Coordinating the Caches of Native Sessions]
+* xref:{relativedir}/nativesessions004.adoc#NATIVESESSIONS004[Additional Resources]
+
+*Use Case*
+
+An application maps its classes with an EclipseLink `Project` (built in
+Java or read from a `project.xml` file) rather than with JPA, or it
+needs session features that JPA does not expose, such as named
+connection pools per request, exclusive connection events, or a custom
+cache coordination transport.
+
+*Solution*
+
+Define the sessions in a `sessions.xml` file or build them in Java,
+load them with the `SessionManager`, acquire a client session for each
+request or transaction, and configure a `RemoteCommandManager` on each
+session that takes part in cache coordination.
+
+*Components*
+
+* EclipseLink 6.0 or later: `org.eclipse.persistence.core`.
+* The `org.eclipse.persistence.extension` module and the JGroups
+library, only for JGroups cache coordination.
+* Any JDBC database that EclipseLink supports.
+
+//Introduction to the Solution
+include::{rootdir}/nativesessions001.adoc[]
+
+//Implementing the Solution
+include::{rootdir}/nativesessions002.adoc[]
+
+//Coordinating the Caches of Native Sessions
+include::{rootdir}/nativesessions003.adoc[]
+
+//Additional Resources
+include::{rootdir}/nativesessions004.adoc[]

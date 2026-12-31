@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/29/2026-6.0 Doug Clarke
+//       - documented the discovery protocol and settings, written with assistance from
+//         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy
 package org.eclipse.persistence.sessions.coordination;
 
 import org.eclipse.persistence.internal.sessions.coordination.ServiceAnnouncement;
@@ -35,6 +38,38 @@ import java.net.MulticastSocket;
  * joins the multicast group and announces itself to the group. As it receives
  * service announcements from other discovery managers it notifies the RCM to
  * establish connections to and from the new service.
+ * <p>
+ * Only the RMI transport uses discovery; the JMS, JGroups and broadcast transports
+ * reach the other members through their messaging system. With RMI:
+ * <ol>
+ * <li>At login the session binds its RMI connection object under its URL
+ * ({@link RemoteCommandManager#setUrl(String)}), in JNDI or in the RMI registry.
+ * <li>After the announcement delay, the discovery manager sends one announcement with
+ * the channel and URL to the multicast group.
+ * <li>Each session on the same channel that receives it looks the new session up by its URL,
+ * connects to it, and asks it to connect back. Announcements for other channels are ignored.
+ * <li>When sending to a session fails, its connection is dropped unless
+ * {@link TransportManager#setShouldRemoveConnectionOnError(boolean)} is {@code false}.
+ * A session announces itself only at login, so a dropped connection comes back only when
+ * that session logs in again.
+ * </ol>
+ * <p>
+ * The settings, with their {@code sessions.xml} elements and persistence unit properties:
+ * <table>
+ * <caption>Discovery settings</caption>
+ * <tr><th>Method</th><th>sessions.xml</th><th>Persistence unit property</th><th>Default</th></tr>
+ * <tr><td>{@link #setMulticastGroupAddress(String)}</td><td>{@code multicast-group-address}</td>
+ *     <td>{@code eclipselink.cache.coordination.rmi.multicast-group}</td><td>{@value #DEFAULT_MULTICAST_GROUP}</td></tr>
+ * <tr><td>{@link #setMulticastPort(int)}</td><td>{@code multicast-port}</td>
+ *     <td>{@code eclipselink.cache.coordination.rmi.multicast-group.port}</td><td>{@value #DEFAULT_MULTICAST_PORT}</td></tr>
+ * <tr><td>{@link #setAnnouncementDelay(int)}</td><td>{@code announcement-delay}</td>
+ *     <td>{@code eclipselink.cache.coordination.rmi.announcement-delay}</td><td>{@value #DEFAULT_ANNOUNCEMENT_DELAY} ms</td></tr>
+ * <tr><td>{@link #setPacketTimeToLive(int)}</td><td>{@code packet-time-to-live}</td>
+ *     <td>{@code eclipselink.cache.coordination.rmi.packet-time-to-live}</td><td>{@value #DEFAULT_PACKET_TIME_TO_LIVE}</td></tr>
+ * </table>
+ * Change the settings before the session logs in, through
+ * {@link RemoteCommandManager#getDiscoveryManager()}. Multicast must be allowed between
+ * the hosts; where it is not, use another transport.
  *
  * @see RemoteCommandManager
  * @see java.net.MulticastSocket
