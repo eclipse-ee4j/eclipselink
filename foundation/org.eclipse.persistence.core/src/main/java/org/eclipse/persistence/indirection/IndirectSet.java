@@ -99,11 +99,8 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     /** The mapping attribute name, used to raise change events. */
     private transient String attributeName = null;
 
-    /** Store added elements to avoid instantiation on add. */
-    private transient Set<E> addedElements = null;
-
-    /** Store removed elements to avoid instantiation on remove. */
-    private transient Set<E> removedElements = null;
+    /** PERF: created by the first add or remove before instantiation, as most sets never need it. */
+    private transient DeferredChanges<E> deferredChanges = null;
 
     /** Store initial size for lazy init. */
     protected int initialCapacity = 10;
@@ -237,14 +234,13 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
             for (Iterator<E> iterator = getAddedElements().iterator(); iterator.hasNext(); ) {
                 newDelegate.add(iterator.next());
             }
-            this.addedElements = null;
         }
         if (hasRemovedElements()) {
             for (Iterator<E> iterator = getRemovedElements().iterator(); iterator.hasNext(); ) {
                 newDelegate.remove(iterator.next());
             }
-            this.removedElements = null;
         }
+        clearDeferredChanges();
         return newDelegate;
     }
 
@@ -271,8 +267,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public void clearDeferredChanges(){
-        addedElements = null;
-        removedElements = null;
+        this.deferredChanges = null;
     }
 
     /**
@@ -731,10 +726,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public Collection<E> getRemovedElements() {
-        if (removedElements == null) {
-            removedElements = new HashSet<>();
-        }
-        return removedElements;
+        return getOrCreateDeferredChanges().removed;
     }
 
     /**
@@ -743,10 +735,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public Collection<E> getAddedElements() {
-        if (addedElements == null) {
-            addedElements = new HashSet<>();
-        }
-        return addedElements;
+        return getOrCreateDeferredChanges().added;
     }
 
     /**
@@ -754,7 +743,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      * Return if any elements that have been added before instantiation.
      */
     public boolean hasAddedElements() {
-        return (addedElements != null) && (!addedElements.isEmpty());
+        return (this.deferredChanges != null) && (!this.deferredChanges.added.isEmpty());
     }
 
     /**
@@ -762,7 +751,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      * Return if any elements that have been removed before instantiation.
      */
     public boolean hasRemovedElements() {
-        return (removedElements != null) && (!removedElements.isEmpty());
+        return (this.deferredChanges != null) && (!this.deferredChanges.removed.isEmpty());
     }
 
     /**
@@ -781,5 +770,18 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     protected boolean shouldAvoidInstantiation() {
         return (!isInstantiated()) && (shouldUseLazyInstantiation()) && (_persistence_getPropertyChangeListener() instanceof AttributeChangeListener) && ((WeavedAttributeValueHolderInterface)getValueHolder()).shouldAllowInstantiationDeferral();
+    }
+
+    private DeferredChanges<E> getOrCreateDeferredChanges() {
+        if (this.deferredChanges == null) {
+            this.deferredChanges = new DeferredChanges<>();
+        }
+        return this.deferredChanges;
+    }
+
+    /** Elements added or removed before instantiation. */
+    private static final class DeferredChanges<E> {
+        private final Set<E> added = new HashSet<>();
+        private final Set<E> removed = new HashSet<>();
     }
 }

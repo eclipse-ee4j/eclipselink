@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -24,6 +25,10 @@ import org.eclipse.persistence.internal.sessions.remote.RemoteValueHolder;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
 import java.rmi.server.ObjID;
 
 /**
@@ -39,6 +44,15 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
 
     private static final long serialVersionUID = 6086201304795370423L;
 
+    /** The serialized form does not depend on where the values for a remote unit of work are kept. */
+    private static final ObjectStreamField[] serialPersistentFields = {
+            new ObjectStreamField("backupValueHolder", ValueHolderInterface.class),
+            new ObjectStreamField("remoteUnitOfWork", UnitOfWorkImpl.class),
+            new ObjectStreamField("sourceObject", Object.class),
+            new ObjectStreamField("sourceAttributeName", String.class),
+            new ObjectStreamField("wrappedValueHolderRemoteID", ObjID.class)
+    };
+
     /** The value holder in the original object. */
     protected transient ValueHolderInterface<T> wrappedValueHolder;
 
@@ -48,19 +62,27 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
     /** The value holder stored in the backup copy, should not be transient. */
     protected ValueHolderInterface<T> backupValueHolder;
 
-    /** These cannot be transient because they are required for a remote unit of work.
-    When the remote uow is serialized to the server to be committed, these
-    are used to reconstruct the value holder on the server.
-    They should be null for non-remote sessions. */
-    protected UnitOfWorkImpl remoteUnitOfWork;
-    protected Object sourceObject;
+    /**
+     * What only a remote unit of work needs, null for all other sessions.
+     * PERF: there is a value holder for every lazy relationship of every managed object, so these are not fields of its own.
+     */
+    private transient RemoteSource remoteSource;
 
     /** This attribute is used specifically for relationship support.  It mimics the
-     * sourceObject attribute which is used for RemoteValueholder
+     * source object which is used for RemoteValueholder
      */
     protected transient Object relationshipSourceObject;
-    protected String sourceAttributeName;
-    protected ObjID wrappedValueHolderRemoteID;
+
+    /**
+     * When the remote uow is serialized to the server to be committed, these
+     * are used to reconstruct the value holder on the server.
+     */
+    private static final class RemoteSource {
+        private UnitOfWorkImpl unitOfWork;
+        private Object object;
+        private String attributeName;
+        private ObjID wrappedValueHolderID;
+    }
 
     protected UnitOfWorkValueHolder() {
         super();
@@ -70,15 +92,16 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
         this.wrappedValueHolder = attributeValue;
         this.mapping = mapping;
         this.session = unitOfWork;
-        this.sourceAttributeName = mapping.getAttributeName();
         this.relationshipSourceObject = clone;
 
         if (unitOfWork.isRemoteUnitOfWork()) {
+            RemoteSource source = getOrCreateRemoteSource();
             if (attributeValue instanceof RemoteValueHolder) {
-                this.wrappedValueHolderRemoteID = ((RemoteValueHolder<T>)attributeValue).getID();
+                source.wrappedValueHolderID = ((RemoteValueHolder<T>)attributeValue).getID();
             }
-            this.remoteUnitOfWork = unitOfWork;
-            this.sourceObject = clone;
+            source.unitOfWork = unitOfWork;
+            source.object = clone;
+            source.attributeName = mapping.getAttributeName();
         }
     }
 
@@ -101,15 +124,18 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
     }
 
     protected UnitOfWorkImpl getRemoteUnitOfWork() {
-        return remoteUnitOfWork;
+        return this.remoteSource == null ? null : this.remoteSource.unitOfWork;
     }
 
     protected String getSourceAttributeName() {
-        return sourceAttributeName;
+        if (this.remoteSource != null && this.remoteSource.attributeName != null) {
+            return this.remoteSource.attributeName;
+        }
+        return this.mapping == null ? null : this.mapping.getAttributeName();
     }
 
     protected Object getSourceObject() {
-        return sourceObject;
+        return this.remoteSource == null ? null : this.remoteSource.object;
     }
 
     protected Object getRelationshipSourceObject() {
@@ -215,7 +241,7 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
      * returns wrapped ValueHolder ObjID if available
      */
     public ObjID getWrappedValueHolderRemoteID() {
-        return this.wrappedValueHolderRemoteID;
+        return this.remoteSource == null ? null : this.remoteSource.wrappedValueHolderID;
     }
 
     /**
@@ -224,7 +250,8 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
      */
     @Override
     public boolean isSerializedRemoteUnitOfWorkValueHolder() {
-        return (this.remoteUnitOfWork != null) && (this.remoteUnitOfWork.getParent() != null) && (this.wrappedValueHolder == null);
+        UnitOfWorkImpl remoteUnitOfWork = getRemoteUnitOfWork();
+        return (remoteUnitOfWork != null) && (remoteUnitOfWork.getParent() != null) && (this.wrappedValueHolder == null);
     }
 
     /**
@@ -322,15 +349,15 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
     }
 
     protected void setRemoteUnitOfWork(UnitOfWorkImpl remoteUnitOfWork) {
-        this.remoteUnitOfWork = remoteUnitOfWork;
+        getOrCreateRemoteSource().unitOfWork = remoteUnitOfWork;
     }
 
     protected void setSourceAttributeName(String name) {
-        sourceAttributeName = name;
+        getOrCreateRemoteSource().attributeName = name;
     }
 
     protected void setSourceObject(Object sourceObject) {
-        this.sourceObject = sourceObject;
+        getOrCreateRemoteSource().object = sourceObject;
     }
 
     protected void setRelationshipSourceObject(Object relationshipSourceObject) {
@@ -351,4 +378,35 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
         return ((WeavedAttributeValueHolderInterface)this.wrappedValueHolder).shouldAllowInstantiationDeferral();
     }
 
+    private RemoteSource getOrCreateRemoteSource() {
+        if (this.remoteSource == null) {
+            this.remoteSource = new RemoteSource();
+        }
+        return this.remoteSource;
+    }
+
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        ObjectOutputStream.PutField fields = out.putFields();
+        fields.put("backupValueHolder", this.backupValueHolder);
+        fields.put("remoteUnitOfWork", getRemoteUnitOfWork());
+        fields.put("sourceObject", getSourceObject());
+        fields.put("sourceAttributeName", getSourceAttributeName());
+        fields.put("wrappedValueHolderRemoteID", getWrappedValueHolderRemoteID());
+        out.writeFields();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = in.readFields();
+        this.backupValueHolder = (ValueHolderInterface<T>) fields.get("backupValueHolder", null);
+        UnitOfWorkImpl unitOfWork = (UnitOfWorkImpl) fields.get("remoteUnitOfWork", null);
+        // The attribute name is always written, but only a remote unit of work reads it.
+        if (unitOfWork != null) {
+            RemoteSource source = getOrCreateRemoteSource();
+            source.unitOfWork = unitOfWork;
+            source.object = fields.get("sourceObject", null);
+            source.attributeName = (String) fields.get("sourceAttributeName", null);
+            source.wrappedValueHolderID = (ObjID) fields.get("wrappedValueHolderRemoteID", null);
+        }
+    }
 }
