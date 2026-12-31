@@ -19,12 +19,15 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.BiPredicate;
+import java.util.function.Function;
 
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Embeddable;
@@ -356,6 +359,10 @@ public class TestEntityMapFlush {
 
         void shareFirst() {
             second = first;
+        }
+
+        void setFirst(Map<String, Item> items) {
+            first = items;
         }
     }
 
@@ -891,6 +898,102 @@ public class TestEntityMapFlush {
         }
     }
 
+    /** All attributes that still have the map get its changes. */
+    @Test
+    public void testSameMapInThreeAttributes() {
+        for (boolean replace : new boolean[] {false, true}) {
+            long base = nextIds();
+            emf.runInTransaction(em -> {
+                for (int i = 0; i < 2; i++) {
+                    em.persist(new Item(base + i));
+                    TwoMapsOwner owner = new TwoMapsOwner();
+                    owner.id = base + i;
+                    em.persist(owner);
+                }
+                em.find(TwoMapsOwner.class, base).first.put("a", em.find(Item.class, base));
+            });
+            emf.runInTransaction(em -> {
+                TwoMapsOwner owner = em.find(TwoMapsOwner.class, base);
+                TwoMapsOwner other = em.find(TwoMapsOwner.class, base + 1);
+                assertEquals(1, owner.first.size() + other.first.size());
+                owner.shareFirst();
+                other.setFirst(owner.first);
+                em.flush();
+                owner.first.put("b", em.find(Item.class, base + 1));
+                em.flush();
+                if (replace) {
+                    other.setFirst(new HashMap<>());
+                    em.flush();
+                }
+                owner.first.remove("a");
+            });
+            for (String name : List.of("shared cache", "database")) {
+                emf.runInTransaction(em -> {
+                    TwoMapsOwner owner = em.find(TwoMapsOwner.class, base);
+                    assertEquals(name, Set.of("b"), Set.copyOf(owner.first.keySet()));
+                    assertEquals(name, Set.of("b"), Set.copyOf(owner.second.keySet()));
+                    assertEquals(name, replace ? Set.of() : Set.of("b"), Set.copyOf(em.find(TwoMapsOwner.class, base + 1).first.keySet()));
+                });
+                emf.getCache().evictAll();
+            }
+        }
+    }
+
+    /** The view of the map and its iterator are older than its use in the second attribute. */
+    @Test
+    public void testRemoveWithOlderViewOfSharedMap() {
+        checkOlderViews(true);
+    }
+
+    @Test
+    public void testRemoveWithOlderView() {
+        checkOlderViews(false);
+    }
+
+    private void checkOlderViews(boolean share) {
+        List<Function<Map<String, Item>, Collection<?>>> views = List.of(Map::entrySet, Map::keySet, Map::values);
+        List<BiPredicate<Collection<?>, Iterator<?>>> removals = List.of(
+                (view, iterator) -> view.removeIf(value -> true),
+                (view, iterator) -> view.retainAll(Set.of()),
+                (view, iterator) -> {
+                    iterator.next();
+                    iterator.remove();
+                    return !iterator.hasNext();
+                });
+        for (Function<Map<String, Item>, Collection<?>> view : views) {
+            for (BiPredicate<Collection<?>, Iterator<?>> removal : removals) {
+                long id = nextIds();
+                emf.runInTransaction(em -> {
+                    TwoMapsOwner owner = new TwoMapsOwner();
+                    owner.id = id;
+                    em.persist(new Item(id));
+                    owner.first.put("a", em.find(Item.class, id));
+                    em.persist(owner);
+                });
+                emf.runInTransaction(em -> {
+                    TwoMapsOwner owner = em.find(TwoMapsOwner.class, id);
+                    Collection<?> older = view.apply(owner.first);
+                    Iterator<?> olderIterator = older.iterator();
+                    if (share) {
+                        owner.shareFirst();
+                    }
+                    em.flush();
+                    assertTrue(removal.test(older, olderIterator));
+                    assertEquals(Map.of(), owner.first);
+                    assertEquals(Map.of(), owner.second);
+                });
+                for (String name : List.of("shared cache", "database")) {
+                    emf.runInTransaction(em -> {
+                        TwoMapsOwner owner = em.find(TwoMapsOwner.class, id);
+                        assertEquals(name, Set.of(), Set.copyOf(owner.first.keySet()));
+                        assertEquals(name, Set.of(), Set.copyOf(owner.second.keySet()));
+                    });
+                    emf.getCache().evictAll();
+                }
+            }
+        }
+    }
+
     /** Two owners use the same map after a flush, its changes have to be saved for both. */
     @Test
     public void testSameMapInTwoOwners() {
@@ -988,7 +1091,6 @@ public class TestEntityMapFlush {
         assertTwoOwners(type, base, Map.of("a", 0), Map.of("b", 0));
     }
 
-    /** The key of a value in the map must not have an effect on the list. */
     /** The merge replaces the detached item, the managed one gets its key too. */
     @Test
     public void testMergeManagedAndDetachedValue() {
@@ -1006,6 +1108,7 @@ public class TestEntityMapFlush {
         assertResult(type, id, Map.of("a", 0, "b", 0));
     }
 
+    /** The key of a value in the map must not have an effect on the list. */
     @Test
     public void testSameValueInMapAndList() {
         long base = nextIds();

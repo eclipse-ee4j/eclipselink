@@ -14,10 +14,12 @@ package org.eclipse.persistence.indirection;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 import org.eclipse.persistence.descriptors.changetracking.MapChangeEvent;
 import org.junit.jupiter.api.Test;
@@ -141,6 +143,68 @@ class IndirectMapChangeEventTest {
         assertEquals(Set.of("first add c 3", "second add c 3"), Set.copyOf(events));
         assertEquals(2, events.size());
         assertEquals(Map.of("a", "1", "b", "2", "c", "3"), map);
+    }
+
+    /** The views are older than the second listener. */
+    @Test
+    void removalsWithOlderViewsAreReportedToBothListeners() {
+        List<Consumer<Collection<?>>> removals = List.of(view -> view.removeIf(value -> true), view -> view.retainAll(Set.of()),
+                Collection::clear, view -> view.remove(view.iterator().next()));
+        for (Consumer<Collection<?>> removal : removals) {
+            for (int view = 0; view < 3; view++) {
+                List<String> events = new ArrayList<>();
+                PropertyChangeListener first = event -> events.add("first " + text(event));
+                PropertyChangeListener second = event -> events.add("second " + text(event));
+                IndirectMap<String, String> map = new IndirectMap<>();
+                map.setValueHolder(new ValueHolder<>(track(new IndirectMap<>(Map.of("a", "1")), first)));
+                track(map, first);
+                Collection<?> older = List.of(map.entrySet(), map.keySet(), map.values()).get(view);
+
+                track(map, second);
+                removal.accept(older);
+
+                assertEquals(Map.of(), map);
+                assertEquals(Set.of("first remove a 1", "second remove a 1"), Set.copyOf(events));
+                assertEquals(2, events.size());
+            }
+        }
+    }
+
+    /** The iterators are older than the second listener. */
+    @Test
+    void removalsWithOlderIteratorsAreReportedToBothListeners() {
+        for (int view = 0; view < 3; view++) {
+            List<String> events = new ArrayList<>();
+            PropertyChangeListener first = event -> events.add("first " + text(event));
+            PropertyChangeListener second = event -> events.add("second " + text(event));
+            IndirectMap<String, String> map = new IndirectMap<>();
+            map.setValueHolder(new ValueHolder<>(track(new IndirectMap<>(Map.of("a", "1")), first)));
+            track(map, first);
+            Iterator<?> older = List.of(map.entrySet(), map.keySet(), map.values()).get(view).iterator();
+
+            track(map, second);
+            older.next();
+            older.remove();
+
+            assertEquals(Map.of(), map);
+            assertEquals(Set.of("first remove a 1", "second remove a 1"), Set.copyOf(events));
+            assertEquals(2, events.size());
+        }
+    }
+
+    /** The iterator goes over a map that was replaced. */
+    @Test
+    void olderIteratorDoesNotReportToNewNestedMap() {
+        List<String> events = new ArrayList<>();
+        IndirectMap<String, String> map = track(new IndirectMap<>(Map.of("a", "1")), event -> { });
+        Iterator<String> older = map.keySet().iterator();
+
+        map.setValueHolder(new ValueHolder<>(track(new IndirectMap<>(Map.of("a", "1")), event -> events.add(text(event)))));
+        older.next();
+        older.remove();
+
+        assertEquals(Map.of("a", "1"), map);
+        assertEquals(List.of(), events);
     }
 
     private static IndirectMap<String, String> track(IndirectMap<String, String> map, PropertyChangeListener listener) {
