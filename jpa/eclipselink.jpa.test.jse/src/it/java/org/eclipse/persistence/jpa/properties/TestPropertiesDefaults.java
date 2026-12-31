@@ -11,8 +11,11 @@
  */
 package org.eclipse.persistence.jpa.properties;
 
+import java.io.StringWriter;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -36,13 +39,16 @@ import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.JpaEntityManager;
+import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.PersistenceProvider;
+import org.eclipse.persistence.logging.SessionLog;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Entity managers, entity agents and their operations use the defaults of {@link Properties}, which are not entries of
@@ -157,23 +163,87 @@ public class TestPropertiesDefaults {
         assertDatabase(databaseProperties(), otherDatabase());
     }
 
+    @Test
+    public void findLogsOldNameInDefaults() {
+        var session = JpaHelper.getEntityManagerFactory(emf).getDatabaseSession();
+        var writer = new StringWriter();
+        session.setLog(writer);
+        session.setLogLevel(SessionLog.INFO);
+        try (EntityManager em = emf.createEntityManager()) {
+            em.find(Value.class, 1, hints("jakarta.persistence.cacheStoreMode", "BYPASS"));
+        }
+        assertTrue(writer.toString(), writer.toString().contains("jakarta.persistence.cacheStoreMode"));
+    }
+
+    /** A factory with another database in the defaults must not share its session with the other factories. */
+    @Test
+    public void secondFactoryDoesNotUseDefaultsOfFirst() throws SQLException {
+        try (Connection other = createOtherDatabase()) {
+            SEPersistenceUnitInfo info = unitInfo(databaseProperties());
+            try (EntityManagerFactory first = createFactory(info, new Properties(otherDatabase()))) {
+                assertEquals("other", valueName(first));
+                try (EntityManagerFactory second = createFactory(info, new Properties())) {
+                    assertEquals("old", valueName(second));
+                }
+                assertEquals("other", valueName(first));
+            }
+        }
+    }
+
+    @Test
+    public void refreshMetadataOverridesDefaultsWithOldNames() throws SQLException {
+        try (Connection other = createOtherDatabase()) {
+            SEPersistenceUnitInfo info = unitInfo(databaseProperties());
+            try (EntityManagerFactory factory = createFactory(info, new Properties(otherDatabase()))) {
+                assertEquals("other", valueName(factory));
+                Map<String, Object> explicit = new HashMap<>();
+                databaseProperties().forEach((key, value) -> explicit.put((String) key, value));
+                JpaHelper.getEntityManagerFactory(factory).refreshMetadata(explicit);
+                assertEquals("old", valueName(factory));
+            }
+        }
+    }
+
+    private Connection createOtherDatabase() throws SQLException {
+        Properties properties = otherDatabase();
+        Connection connection = DriverManager.getConnection(properties.getProperty("eclipselink.jdbc.url"),
+                properties.getProperty("eclipselink.jdbc.user"), properties.getProperty("eclipselink.jdbc.password"));
+        try (var statement = connection.createStatement()) {
+            statement.execute("create table PROPERTIES_DEFAULTS (ID integer primary key, NAME varchar(255))");
+            statement.execute("insert into PROPERTIES_DEFAULTS values (1, 'other')");
+        }
+        return connection;
+    }
+
     private void assertDatabase(Properties map, Properties unitProperties) {
-        String name = "properties-defaults-" + UUID.randomUUID();
+        try (EntityManagerFactory factory = createFactory(unitInfo(unitProperties), map)) {
+            assertEquals("old", valueName(factory));
+        }
+    }
+
+    private static String valueName(EntityManagerFactory factory) {
+        try (EntityManager em = factory.createEntityManager()) {
+            return em.find(Value.class, 1).name;
+        }
+    }
+
+    private static SEPersistenceUnitInfo unitInfo(Properties unitProperties) {
         SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
-        info.setPersistenceUnitName(name);
+        info.setPersistenceUnitName("properties-defaults-" + UUID.randomUUID());
         info.setPersistenceProviderClassName(PersistenceProvider.class.getName());
         info.setClassLoader(Value.class.getClassLoader());
         info.setNewTempClassLoader(Value.class.getClassLoader());
         info.setPersistenceUnitRootUrl(Value.class.getProtectionDomain().getCodeSource().getLocation());
         info.setManagedClassNames(List.of(Value.class.getName()));
         info.setProperties(unitProperties);
+        return info;
+    }
+
+    private static EntityManagerFactory createFactory(SEPersistenceUnitInfo info, Properties map) {
         map.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);
         map.setProperty(PersistenceUnitProperties.WEAVING, "false");
         map.setProperty(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
-        try (EntityManagerFactory factory = new PersistenceProvider().createEntityManagerFactory(name, map);
-                EntityManager em = factory.createEntityManager()) {
-            assertEquals("old", em.find(Value.class, 1).name);
-        }
+        return new PersistenceProvider().createEntityManagerFactory(info.getPersistenceUnitName(), map);
     }
 
     private Properties databaseProperties() {
@@ -185,9 +255,9 @@ public class TestPropertiesDefaults {
         return properties;
     }
 
-    private static Properties otherDatabase() {
+    private Properties otherDatabase() {
         Properties properties = new Properties();
-        properties.setProperty("eclipselink.jdbc.url", "jdbc:h2:mem:properties-defaults-other");
+        properties.setProperty("eclipselink.jdbc.url", url + "-other");
         properties.setProperty("eclipselink.jdbc.user", "other");
         properties.setProperty("eclipselink.jdbc.password", "other");
         return properties;

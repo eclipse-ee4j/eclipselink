@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManagerFactory;
@@ -29,6 +30,8 @@ import org.eclipse.persistence.internal.jpa.deployment.JavaSECMPInitializer;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.jpa.PersistenceProvider;
+import org.eclipse.persistence.logging.DefaultSessionLog;
+import org.eclipse.persistence.logging.SessionLogEntry;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.junit.jupiter.api.AfterEach;
@@ -49,6 +52,7 @@ public class PropertiesDefaultsTest {
     private static final String CUSTOMIZED = "customized";
 
     private static final String OLD_URL = "eclipselink.jdbc.url";
+    private static final String OLD_BINDING = "eclipselink.bind-all-parameters";
     private static final String OLD_USER = "eclipselink.jdbc.user";
 
     private final String name = "properties-defaults-" + UUID.randomUUID();
@@ -112,7 +116,7 @@ public class PropertiesDefaultsTest {
         Properties map = withDefaults(OLD_URL, "default", OLD_USER, "default");
         map.setProperty(PersistenceUnitProperties.JDBC_URL, "own");
 
-        assertEquals(Map.of(PersistenceUnitProperties.JDBC_URL, "own", OLD_USER, "default"),
+        assertEquals(Map.of(PersistenceUnitProperties.JDBC_URL, "own", PersistenceUnitProperties.JDBC_USER, "default"),
                 EntityManagerFactoryProvider.withDefaults(map));
     }
 
@@ -131,6 +135,13 @@ public class PropertiesDefaultsTest {
 
         assertEquals(Map.of(PersistenceUnitProperties.JDBC_URL, "middle"),
                 EntityManagerFactoryProvider.withDefaults(new Properties(middle)));
+    }
+
+    @Test
+    public void lastOldNameOfDefaultsWins() {
+        assertEquals(Map.of(PersistenceUnitProperties.CONNECTION_POOL_MAX, "2"),
+                EntityManagerFactoryProvider.withDefaults(withDefaults(
+                        "eclipselink.read-connections.max", "2", "eclipselink.max-write-connections", "1")));
     }
 
     @Test
@@ -254,6 +265,15 @@ public class PropertiesDefaultsTest {
         // The only default is overridden, so there is nothing to copy before the target server is removed.
         Properties map = withDefaults(PersistenceUnitProperties.TARGET_SERVER, "org.example.DefaultPlatform");
         map.setProperty(PersistenceUnitProperties.TARGET_SERVER, "org.example.OwnPlatform");
+        assertTargetServerIgnored(map);
+    }
+
+    @Test
+    public void enforcedTargetServerIgnoresDefaultWithOldName() {
+        assertTargetServerIgnored(withDefaults("eclipselink.server.platform.class.name", "org.example.DefaultPlatform"));
+    }
+
+    private void assertTargetServerIgnored(Properties map) {
         String previous = System.getProperty(SystemProperties.ENFORCE_TARGET_SERVER);
         System.setProperty(SystemProperties.ENFORCE_TARGET_SERVER, "true");
         try (EntityManagerFactory factory =
@@ -266,6 +286,73 @@ public class PropertiesDefaultsTest {
                 System.setProperty(SystemProperties.ENFORCE_TARGET_SERVER, previous);
             }
         }
+    }
+
+    @Test
+    public void oldNameInDefaultsOfStandaloneMapIsLogged() {
+        Properties map = withDefaults(OLD_BINDING, "true");
+        map.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, unitInfo(loggedUnit()));
+        try (EntityManagerFactory factory = new PersistenceProvider().createEntityManagerFactory(name, map)) {
+            assertOldNameLogged(factory);
+        }
+    }
+
+    @Test
+    public void oldNameInDefaultsOfContainerMapIsLogged() {
+        try (EntityManagerFactory factory = new PersistenceProvider().createContainerEntityManagerFactory(
+                unitInfo(loggedUnit()), withDefaults(OLD_BINDING, "true"))) {
+            assertOldNameLogged(factory);
+        }
+    }
+
+    @Test
+    public void oldNameInDefaultsOfUnitInfoIsLogged() {
+        Properties defaults = loggedUnit();
+        defaults.setProperty(OLD_BINDING, "true");
+        try (EntityManagerFactory factory = new PersistenceProvider().createContainerEntityManagerFactory(
+                unitInfo(new Properties(defaults)), Map.of())) {
+            assertOldNameLogged(factory);
+        }
+    }
+
+    @Test
+    public void oldNameInDefaultsOfRefreshIsLogged() {
+        try (EntityManagerFactory factory = new PersistenceProvider().createContainerEntityManagerFactory(
+                unitInfo(loggedUnit()), Map.of())) {
+            JpaHelper.getEntityManagerFactory(factory).getDatabaseSession();
+            assertEquals(List.of(), Log.MESSAGES);
+            @SuppressWarnings({"unchecked", "rawtypes"})
+            Map<String, Object> map = (Map) withDefaults(OLD_BINDING, "true");
+            JpaHelper.getEntityManagerFactory(factory).refreshMetadata(map);
+            assertOldNameLogged(factory);
+        }
+    }
+
+    @Test
+    public void overriddenOldNameInDefaultsIsNotLogged() {
+        Properties map = withDefaults(OLD_BINDING, "true");
+        map.setProperty(PersistenceUnitProperties.JDBC_BIND_PARAMETERS, "true");
+        try (EntityManagerFactory factory = new PersistenceProvider().createContainerEntityManagerFactory(
+                unitInfo(loggedUnit()), map)) {
+            JpaHelper.getEntityManagerFactory(factory).getDatabaseSession();
+            assertEquals(List.of(), Log.MESSAGES);
+        }
+    }
+
+    private Properties loggedUnit() {
+        Log.MESSAGES.clear();
+        Properties unit = new Properties();
+        unitDefaults().stringPropertyNames().forEach(key -> unit.setProperty(key, unitDefaults().getProperty(key)));
+        unit.setProperty(PersistenceUnitProperties.LOGGING_LOGGER, Log.class.getName());
+        unit.setProperty(PersistenceUnitProperties.LOGGING_LEVEL, "INFO");
+        return unit;
+    }
+
+    /** Once for each of predeploy and deploy, as for a direct entry. */
+    private static void assertOldNameLogged(EntityManagerFactory factory) {
+        JpaHelper.getEntityManagerFactory(factory).getDatabaseSession();
+        String message = PersistenceUnitProperties.JDBC_BIND_PARAMETERS + " " + OLD_BINDING;
+        assertEquals(List.of(message, message), Log.MESSAGES);
     }
 
     /** Scripts do not need a database. */
@@ -322,6 +409,18 @@ public class PropertiesDefaultsTest {
         @Override
         public void customize(Session session) {
             session.setProperty(CUSTOMIZED, "true");
+        }
+    }
+
+    /** Keeps the names in the messages about old property names. */
+    public static class Log extends DefaultSessionLog {
+        static final List<String> MESSAGES = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void log(SessionLogEntry entry) {
+            if ("deprecated_property".equals(entry.getMessage())) {
+                MESSAGES.add(entry.getParameters()[0] + " " + entry.getParameters()[1]);
+            }
         }
     }
 

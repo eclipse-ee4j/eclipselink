@@ -568,7 +568,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         // bug 236249: In JPA session.setProperty() throws
         // UnsupportedOperationException.
         if (properties != null) {
-            this.properties = new HashMap<>(EntityManagerFactoryProvider.withDefaults(properties));
+            this.properties = EntityManagerFactoryProvider.copyWithDefaults(properties);
             copyLegacyConnectionProperties(this.properties);
             if(!this.properties.isEmpty()) {
                 processProperties();

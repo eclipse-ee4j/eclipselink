@@ -479,7 +479,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         properties = EntityManagerFactoryProvider.withDefaults(properties);
         String sessionName = setupImpl.getSessionName();
         Map<String, Object> existingProperties = delegate.getProperties();
-        Map<String, Object> deployProperties = new HashMap<>(existingProperties);
+        Map<String, Object> deployProperties = EntityManagerFactoryProvider.copyWithDefaults(existingProperties);
         if (properties != null){
             deployProperties.putAll(properties);
         }
@@ -493,7 +493,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                 ServerSession session = getServerSession();
                 CommandManager rcm = session.getCommandManager();
                 if (rcm != null && newSetupImpl.shouldSendMetadataRefreshCommand(deployProperties)) {
-                    MetadataRefreshCommand command = new MetadataRefreshCommand(properties);
+                    MetadataRefreshCommand command = new MetadataRefreshCommand(properties == null ? null : new HashMap<>(properties));
                     rcm.propagateCommand(command);
                 }
                 session.setRefreshMetadataListener(newSetupImpl);

@@ -4889,7 +4889,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 newCompositeMemberProperties = new HashMap<>();
             } else {
                 // Don't alter user-supplied properties - create a copy instead
-                newCompositeMemberProperties = new HashMap<>(withDefaults(compositeMemberProperties));
+                newCompositeMemberProperties = EntityManagerFactoryProvider.copyWithDefaults(compositeMemberProperties);
             }
             overrideMemberProperties(newCompositeMemberProperties, compositeProperties);
             newCompositeMemberProperties = mergeMaps(newCompositeMemberProperties, compositePuInfo.getProperties());
@@ -5003,7 +5003,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         EntityManagerSetupImpl newSetupImpl = new EntityManagerSetupImpl(uniqueName, sessionName);
         newSetupImpl.setIsInContainerMode(isInContainerMode);
         newSetupImpl.enableWeaving = enableWeaving;
-        Map<Object, Object> refreshProperties = new HashMap<>(getSession().getProperties());
+        Map<Object, Object> refreshProperties = EntityManagerFactoryProvider.copyWithDefaults(getSession().getProperties());
         if (properties != null){
             refreshProperties.putAll(properties);
         }

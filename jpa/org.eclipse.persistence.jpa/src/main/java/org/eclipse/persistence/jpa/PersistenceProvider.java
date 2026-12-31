@@ -447,7 +447,7 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
         String forceTargetServer = EntityManagerFactoryProvider.getConfigPropertyAsString(SystemProperties.ENFORCE_TARGET_SERVER, null);
         if ("true".equalsIgnoreCase(forceTargetServer)) {
             // A plain copy, because removing a property from Properties would uncover its default.
-            nonNullProperties = new HashMap<>(nonNullProperties);
+            nonNullProperties = EntityManagerFactoryProvider.mergeMaps(nonNullProperties, null);
             nonNullProperties.remove(PersistenceUnitProperties.TARGET_SERVER);
         }
 
