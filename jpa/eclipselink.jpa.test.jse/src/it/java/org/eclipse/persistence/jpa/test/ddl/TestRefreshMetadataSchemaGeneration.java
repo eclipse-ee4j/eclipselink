@@ -1159,6 +1159,31 @@ public class TestRefreshMetadataSchemaGeneration {
         }
     }
 
+    /** The metadata source or the refresh supplies the drop script only as a default, which the map itself does not contain. */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void factoryKeepsTheDefaultsOfItsProperties() throws Exception {
+        Properties defaults = new Properties();
+        defaults.setProperty(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Properties properties = new Properties(defaults);
+        properties.putAll(DROP_AND_CREATE);
+        Map<String, Object> dropScript = (Map) properties;
+        for (Map<String, Object> refreshProperties : List.of(metadataSource(dropScript), dropScript)) {
+            try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                factory.createEntityManager().close();
+                second.createEntityManager().close();
+                factory.refreshMetadata(refreshProperties);
+                second.createEntityManager().close();
+                insertRow(factory);
+                factory.refreshMetadata(null);
+                factory.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
     private static Map<String, Object> metadataSource(Map<String, Object> overrides) {
         return Map.of(PersistenceUnitProperties.METADATA_SOURCE, new MetadataSourceAdapter() {
             @Override

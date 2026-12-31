@@ -1195,7 +1195,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Return only the schema generation properties of the given ones.
      */
     static Map<String, Object> keepSchemaGenerationProperties(Map<String, Object> properties) {
-        Map<String, Object> schemaGenerationProperties = new HashMap<>(properties);
+        Map<String, Object> schemaGenerationProperties = new HashMap<>(withDefaults(properties));
         schemaGenerationProperties.keySet().retainAll(SCHEMA_GENERATION_PROPERTIES);
         return schemaGenerationProperties;
     }
@@ -1206,8 +1206,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     @SuppressWarnings("unchecked")
     static Map<String, Object> overrideProperties(Map<String, Object> properties, Map<String, Object> overrides) {
-        Map<String, Object> newProperties = new HashMap<>(properties);
-        newProperties.putAll(overrides);
+        Map<String, Object> newProperties = mergeMaps(overrides, properties);
         newProperties.computeIfPresent(REPLACED_SCHEMA_GENERATION, (name, replacedProperties) ->
                 overrideProperties((Map<String, Object>) replacedProperties, keepSchemaGenerationProperties(overrides)));
         return newProperties;
@@ -1227,7 +1226,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      */
     @SuppressWarnings("unchecked")
     static Map<String, Object> restoreSchemaGeneration(Map<String, Object> sessionProperties) {
-        Map<String, Object> inheritedProperties = new HashMap<>(sessionProperties);
+        Map<String, Object> inheritedProperties = EntityManagerFactoryProvider.copyWithDefaults(sessionProperties);
         Map<String, Object> replacedProperties = (Map<String, Object>) inheritedProperties.remove(REPLACED_SCHEMA_GENERATION);
         if (replacedProperties != null) {
             inheritedProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
@@ -1251,7 +1250,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         if (!replacesSchemaGeneration(ownProperties, inheritedProperties)) {
             return inheritedProperties;
         }
-        Map<String, Object> newProperties = new HashMap<>(inheritedProperties);
+        Map<String, Object> newProperties = EntityManagerFactoryProvider.copyWithDefaults(inheritedProperties);
         newProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
         newProperties.putAll(keepSchemaGenerationProperties(ownProperties));
         newProperties.put(REPLACED_SCHEMA_GENERATION, keepSchemaGenerationProperties(inheritedProperties));
