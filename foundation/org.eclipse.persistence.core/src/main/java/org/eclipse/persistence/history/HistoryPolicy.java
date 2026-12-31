@@ -30,6 +30,7 @@ import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform;
 import org.eclipse.persistence.internal.databaseaccess.Platform;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
+import org.eclipse.persistence.internal.expressions.ExpressionIterator;
 import org.eclipse.persistence.internal.expressions.ForUpdateClause;
 import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.SQLDeleteStatement;
@@ -44,6 +45,7 @@ import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.history.HistoricalDatabaseTable;
 import org.eclipse.persistence.internal.history.HistoryTransaction;
+import org.eclipse.persistence.internal.queries.DatasourceCallQueryMechanism;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
@@ -61,6 +63,7 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.ReportQueryResult;
+import org.eclipse.persistence.queries.UpdateAllQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.io.Serializable;
@@ -106,9 +109,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
     protected transient volatile boolean hasLoggedMissingVersion;
     /** Whether a bulk query that writes no history, as it has custom SQL, has been logged. */
     protected transient volatile boolean hasLoggedCustomModifyAll;
-
-    /** The prefix of the arguments that give the primary key of the row a bulk query changes. */
-    protected static final String MODIFY_ALL_KEY_ARGUMENT = "ECLIPSELINK_HISTORY_KEY_";
 
     public HistoryPolicy() {
     }
@@ -1815,15 +1815,20 @@ public class HistoryPolicy implements Cloneable, Serializable {
 
     /**
      * INTERNAL:
-     * Run a bulk update or delete of the policy's class and write its history, in place of the query's
-     * statements. Return the number of rows the query changed.
+     * Run a bulk update or delete of the policy's class and write its history. Return the number of rows the
+     * query changed.
      * <p>
-     * The primary keys of the rows the query selects are read first. Then, for each row, its values are
-     * read, the query's statements run for that row alone (the query's selection criteria and the row's
-     * primary key), and the history of the row is written if the statements changed it:
+     * The primary keys of the rows the query selects are read first, and the rows are locked and read, in
+     * primary key order, in every table of the class with history. Then the query's own statements run, with
+     * its selection criteria, new values and arguments, restricted to the locked rows' primary keys: once for
+     * up to {@link #KEY_VALUES_PER_STATEMENT} key values, or once in all if the query has a subquery. Its
+     * selection criteria and new values, subqueries of its own table included, therefore see the rows as they
+     * were before the query, as without history. Then
+     * each locked row is read again and its history is written:
      * <ul>
      * <li>update: for each table whose values changed, the open version is closed and a version with the
-     * new values starts, or the version this transaction started is updated in place;</li>
+     * new values starts, or the version this transaction started is updated in place; an update of the
+     * primary key ends the versions of the old key and starts those of the new key;</li>
      * <li>delete: the open versions are closed in every table of the class and its subclasses, and those
      * of the row's join and collection table rows; versions this transaction started are removed.</li>
      * </ul>
@@ -1834,8 +1839,6 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * <p>
      * A query with custom SQL, a stored procedure or an SQL statement of its own runs as it is and writes
      * no history, as the rows it changes are not known; a warning is logged.
-     * <p>
-     * A bulk query therefore runs its statements, and reads and writes history, for each row it changes.
      *
      * @param query the bulk query, prepared for its execution
      * @param statements runs the query's own statements, and returns the number of rows they changed
@@ -1854,54 +1857,41 @@ public class HistoryPolicy implements Cloneable, Serializable {
             }
             return statements.get();
         }
-        if (session.isInTransaction()) {
-            return modifyAllWithHistory(query, session);
-        }
-        try {
-            session.beginTransaction();
-            // The query may hold the execution session it had before the transaction, for instance the
-            // parent of a client session, whose connection does not take part in the transaction.
-            query.setSession(session);
-            Integer result = modifyAllWithHistory(query, session);
-            session.commitTransaction();
-            return result;
-        } catch (RuntimeException | Error exception) {
-            if (session.isInTransaction()) {
-                try {
-                    session.rollbackTransaction();
-                } catch (RuntimeException | Error rollbackException) {
-                    if (rollbackException != exception) {
-                        exception.addSuppressed(rollbackException);
-                    }
-                }
-            }
-            throw exception;
-        }
+        // in the session's transaction, or one of a client session of a server session, see executeInTransaction
+        return ((DatasourceCallQueryMechanism) query.getQueryMechanism()).executeInTransaction(
+                () -> modifyAllWithHistory(query, query.getSession()));
     }
 
     /**
      * INTERNAL:
-     * Run the bulk query for each row it selects, and write the rows' history. See {@link #executeModifyAll}.
+     * Run the bulk query's statements for the rows it selects and write their history, in the session's
+     * transaction. See {@link #executeModifyAll}.
      */
     protected Integer modifyAllWithHistory(ModifyAllQuery query, AbstractSession session) {
-        List<Object> keys = readModifyAllKeys(query);
-        if (keys.isEmpty()) {
-            return 0;
-        }
         boolean isDelete = query.isDeleteAllQuery();
+        List<Object> keys = readModifyAllKeys(query);
+        // the new primary keys of the rows, if the query sets primary key fields
+        List<Object> newKeys = isDelete ? null : readNewKeys(query, keys);
         List<BulkTable> tables = buildBulkTables();
         List<DatabaseMapping> mappings = isDelete ? buildBulkMappings() : null;
-        List<DatabaseField> keyArguments = new ArrayList<>();
-        for (int i = 0; i < getDescriptor().getPrimaryKeyFields().size(); i++) {
-            keyArguments.add(new DatabaseField(MODIFY_ALL_KEY_ARGUMENT + i));
+        DatabaseTable firstTable = getDescriptor().getTables().get(0);
+        List<AbstractRecord[]> before = new ArrayList<>(keys.size());
+        List<Object> lockedKeys = new ArrayList<>(keys.size());
+        for (Object key : keys) {
+            AbstractRecord[] rows = new AbstractRecord[tables.size()];
+            for (int i = 0; i < tables.size(); i++) {
+                BulkTable table = tables.get(i);
+                // locked, so that the statements change the row as read, and another transaction that changes
+                // it waits for this one
+                rows[i] = table.policy().readSourceRow(key, table.index(), true, session);
+            }
+            // the row may be gone: another transaction deleted it after the keys were read
+            if (readRow(getDescriptor(), firstTable, key, true, session) != null) {
+                lockedKeys.add(key);
+            }
+            before.add(rows);
         }
-        ModifyAllQuery rowQuery = query.copyForPrimaryKey(getDescriptor().getPrimaryKeyFields(), keyArguments);
-        // Its row count and the row's values after it are needed at once: a batched statement would run later.
-        rowQuery.setIsBatchExecutionSupported(false);
-        AbstractRecord arguments = (query.getTranslationRow() == null) ? new DatabaseRecord() : query.getTranslationRow();
-        rowQuery.checkPrepare(session, arguments, true);
-        // preparing a query does not keep its session
-        rowQuery.setSession(session);
+        int result = runForKeys(query, lockedKeys, session);
         // read when the first history row is written: a statement that changes no table with history, for
         // example one of a subclass table without one, leaves the transaction's time unread
         Object[] time = new Object[1];
@@ -1912,37 +1902,20 @@ public class HistoryPolicy implements Cloneable, Serializable {
             return time[0];
         };
         HistoryTransaction transaction = getHistoryTransaction(session);
-        int total = 0;
-        for (Object key : keys) {
-            AbstractRecord[] before = new AbstractRecord[tables.size()];
-            for (int i = 0; i < tables.size(); i++) {
-                BulkTable table = tables.get(i);
-                // locked, so that the statements change the row as read, and another transaction that changes
-                // it waits for this one
-                before[i] = table.policy().readSourceRow(key, table.index(), true, session);
-            }
-            AbstractRecord rowArguments = arguments.clone();
-            List<DatabaseField> keyFields = getDescriptor().getPrimaryKeyFields();
-            AbstractRecord keyRow = getDescriptor().getObjectBuilder().buildRowFromPrimaryKeyValues(key, session);
-            for (int i = 0; i < keyFields.size(); i++) {
-                rowArguments.put(keyArguments.get(i), keyRow.get(keyFields.get(i)));
-            }
-            rowQuery.setTranslationRow(rowArguments);
-            Integer count = isDelete ? rowQuery.getQueryMechanism().deleteAll() : rowQuery.getQueryMechanism().updateAll();
-            if (count != null) {
-                total += count;
-            }
+        for (int k = 0; k < keys.size(); k++) {
+            Object key = keys.get(k);
+            AbstractRecord[] rows = before.get(k);
             if (isDelete) {
-                if ((count == null) || (count == 0)) {
-                    // the row no longer matches, or another transaction removed it
+                if (readRow(getDescriptor(), firstTable, key, false, session) != null) {
+                    // the row no longer matches: another transaction changed it before it was locked
                     continue;
                 }
-                AbstractRecord sourceRow = keyRow.clone();
+                AbstractRecord sourceRow = getDescriptor().getObjectBuilder().buildRowFromPrimaryKeyValues(key, session);
                 for (int i = 0; i < tables.size(); i++) {
                     BulkTable table = tables.get(i);
-                    if (before[i] != null) {
-                        sourceRow.putAll(before[i]);
-                        table.policy().bulkDeleteVersion(key, table.index(), before[i], transactionTime.get(),
+                    if (rows[i] != null) {
+                        sourceRow.putAll(rows[i]);
+                        table.policy().bulkDeleteVersion(key, table.index(), rows[i], transactionTime.get(),
                                 transaction, session);
                     }
                 }
@@ -1951,23 +1924,127 @@ public class HistoryPolicy implements Cloneable, Serializable {
                 }
                 continue;
             }
-            // The count can't tell which rows changed: a statement for a table the row has no row in counts 0.
+            Object newKey = (newKeys == null) ? key : newKeys.get(k);
+            boolean keyChanged = !Objects.deepEquals(newKey, key)
+                    && (readRow(getDescriptor(), firstTable, key, false, session) == null);
             for (int i = 0; i < tables.size(); i++) {
                 BulkTable table = tables.get(i);
-                if (before[i] == null) {
+                if (rows[i] == null) {
                     // the row is not in that table, for example a subclass table of another subclass
                     continue;
                 }
                 HistoryPolicy policy = table.policy();
                 // a locking read, like the statements, gives the row as it is, not as of a snapshot
-                AbstractRecord after = policy.readSourceRow(key, table.index(), true, session);
-                if ((after == null) || sameValues(before[i], after)) {
+                AbstractRecord after = policy.readSourceRow(keyChanged ? newKey : key, table.index(), true, session);
+                if (after == null) {
                     continue;
                 }
-                policy.bulkUpdateVersion(key, table.index(), before[i], after, transactionTime.get(), transaction, session);
+                if (keyChanged) {
+                    // the versions of the old key end, and those of the new key start
+                    policy.bulkDeleteVersion(key, table.index(), rows[i], transactionTime.get(), transaction, session);
+                    policy.bulkInsertVersion(newKey, table.index(), after, transactionTime.get(), transaction, session);
+                } else if (!sameValues(rows[i], after)) {
+                    policy.bulkUpdateVersion(key, table.index(), rows[i], after, transactionTime.get(), transaction, session);
+                }
+            }
+        }
+        return result;
+    }
+
+    /**
+     * The most primary key values that one statement of a bulk query with history names, unless the query has a
+     * subquery; also the most values of one {@code IN} list.
+     */
+    protected static final int KEY_VALUES_PER_STATEMENT = 1000;
+
+    /**
+     * INTERNAL:
+     * Run the bulk query's statements for the rows with these primary keys that its selection criteria select,
+     * and return the number of rows changed. The statements are the query's own, with its criteria, new values
+     * and arguments, restricted to the keys: one set of statements for up to
+     * {@link #KEY_VALUES_PER_STATEMENT} key values, or for all of them if the query has a subquery, which must see
+     * every row as it was before the query.
+     */
+    protected int runForKeys(ModifyAllQuery query, List<Object> keys, AbstractSession session) {
+        if (keys.isEmpty()) {
+            return 0;
+        }
+        List<DatabaseField> keyFields = getDescriptor().getPrimaryKeyFields();
+        int perStatement = hasSubSelect(query) ? keys.size() : Math.max(1, KEY_VALUES_PER_STATEMENT / keyFields.size());
+        AbstractRecord arguments = (query.getTranslationRow() == null) ? new DatabaseRecord() : query.getTranslationRow();
+        int total = 0;
+        for (int from = 0; from < keys.size(); from += perStatement) {
+            List<AbstractRecord> keyRows = new ArrayList<>();
+            for (Object key : keys.subList(from, Math.min(keys.size(), from + perStatement))) {
+                keyRows.add(getDescriptor().getObjectBuilder().buildRowFromPrimaryKeyValues(key, session));
+            }
+            ModifyAllQuery keysQuery = query.copyWithCriteria(builder -> buildKeysExpression(builder, keyFields, keyRows));
+            // its row count is needed at once: a batched statement would run later
+            keysQuery.setIsBatchExecutionSupported(false);
+            keysQuery.checkPrepare(session, arguments, true);
+            // preparing a query does not keep its session
+            keysQuery.setSession(session);
+            keysQuery.setTranslationRow(arguments);
+            Integer count = query.isDeleteAllQuery() ? keysQuery.getQueryMechanism().deleteAll() : keysQuery.getQueryMechanism().updateAll();
+            if (count != null) {
+                total += count;
             }
         }
         return total;
+    }
+
+    /** Return whether the query's selection criteria or new values have a subquery. */
+    private static boolean hasSubSelect(ModifyAllQuery query) {
+        List<Expression> expressions = new ArrayList<>();
+        if (query.getSelectionCriteria() != null) {
+            expressions.add(query.getSelectionCriteria());
+        }
+        if (query instanceof UpdateAllQuery update && (update.getUpdateClauses() != null)) {
+            for (Object value : update.getUpdateClauses().values()) {
+                if (value instanceof Expression expression) {
+                    expressions.add(expression);
+                }
+            }
+        }
+        boolean[] found = new boolean[1];
+        ExpressionIterator<Object> iterator = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression expression) {
+                if (expression.isSubSelectExpression()) {
+                    found[0] = true;
+                }
+            }
+        };
+        for (Expression expression : expressions) {
+            iterator.iterateOn(expression);
+        }
+        return found[0];
+    }
+
+    private static Expression buildKeysExpression(ExpressionBuilder builder, List<DatabaseField> keyFields, List<AbstractRecord> keyRows) {
+        if (keyFields.size() == 1) {
+            // IN lists of up to KEY_VALUES_PER_STATEMENT values, as Oracle allows no more in one list
+            DatabaseField field = keyFields.get(0);
+            Expression any = null;
+            for (int from = 0; from < keyRows.size(); from += KEY_VALUES_PER_STATEMENT) {
+                List<Object> values = new ArrayList<>();
+                for (AbstractRecord row : keyRows.subList(from, Math.min(keyRows.size(), from + KEY_VALUES_PER_STATEMENT))) {
+                    values.add(row.get(field));
+                }
+                Expression in = builder.getField(field).in(values);
+                any = (any == null) ? in : any.or(in);
+            }
+            return any;
+        }
+        Expression any = null;
+        for (AbstractRecord row : keyRows) {
+            Expression one = null;
+            for (DatabaseField field : keyFields) {
+                one = builder.getField(field).equal(row.get(field)).and(one);
+            }
+            any = (any == null) ? one : any.or(one);
+        }
+        return any;
     }
 
     /**
@@ -1977,26 +2054,123 @@ public class HistoryPolicy implements Cloneable, Serializable {
      * objects, select the rows its statements change.
      */
     protected List<Object> readModifyAllKeys(ModifyAllQuery query) {
-        AbstractSession session = query.getSession();
         List<Object> keys = new ArrayList<>();
+        for (ReportQueryResult result : readModifyAllRows(query, null)) {
+            keys.add(result.getId());
+        }
+        return keys;
+    }
+
+    /**
+     * INTERNAL:
+     * Return, for each of these primary keys of the rows a bulk update selects, the key the row has after the
+     * update, or null if the update sets no primary key field. The new values are read with the update's own
+     * expressions and arguments, before it runs.
+     */
+    protected List<Object> readNewKeys(ModifyAllQuery query, List<Object> keys) {
+        if (!(query instanceof org.eclipse.persistence.queries.UpdateAllQuery update) || (update.getUpdateClauses() == null)
+                || keys.isEmpty()) {
+            return null;
+        }
+        ClassDescriptor descriptor = getDescriptor();
+        java.util.Map<DatabaseField, Object> keyValues = new java.util.HashMap<>();
+        for (Object each : update.getUpdateClauses().entrySet()) {
+            java.util.Map.Entry<?, ?> clause = (java.util.Map.Entry<?, ?>) each;
+            DatabaseField field = primaryKeyFieldOf(clause.getKey());
+            if (field != null) {
+                keyValues.put(field, clause.getValue());
+            }
+        }
+        if (keyValues.isEmpty()) {
+            return null;
+        }
+        java.util.Map<Object, Object> newKeys = new java.util.HashMap<>();
+        List<DatabaseField> keyFields = descriptor.getPrimaryKeyFields();
+        for (ReportQueryResult result : readModifyAllRows(query, keyValues)) {
+            AbstractRecord row = descriptor.getObjectBuilder().buildRowFromPrimaryKeyValues(result.getId(), query.getSession());
+            for (int i = 0; i < keyFields.size(); i++) {
+                if (keyValues.containsKey(keyFields.get(i))) {
+                    row.put(keyFields.get(i), result.getByIndex(i));
+                }
+            }
+            newKeys.put(result.getId(), descriptor.getObjectBuilder().extractPrimaryKeyFromRow(row, query.getSession()));
+        }
+        List<Object> list = new ArrayList<>(keys.size());
+        for (Object key : keys) {
+            list.add(newKeys.getOrDefault(key, key));
+        }
+        return list;
+    }
+
+    /** The primary key field that this target of an update clause sets, or null. */
+    private DatabaseField primaryKeyFieldOf(Object target) {
+        DatabaseMapping mapping = null;
+        if (target instanceof String attribute) {
+            mapping = getDescriptor().getObjectBuilder().getMappingForAttributeName(attribute);
+        } else if (target instanceof org.eclipse.persistence.internal.expressions.QueryKeyExpression queryKey
+                && queryKey.getBaseExpression() instanceof ExpressionBuilder) {
+            mapping = getDescriptor().getObjectBuilder().getMappingForAttributeName(queryKey.getName());
+        } else if (target instanceof org.eclipse.persistence.internal.expressions.FieldExpression fieldExpression) {
+            DatabaseField field = fieldExpression.getField();
+            for (DatabaseField keyField : getDescriptor().getPrimaryKeyFields()) {
+                if (keyField.getName().equalsIgnoreCase(field.getName())) {
+                    return keyField;
+                }
+            }
+            return null;
+        }
+        if ((mapping != null) && mapping.isAbstractDirectMapping()) {
+            DatabaseField field = mapping.getField();
+            for (DatabaseField keyField : getDescriptor().getPrimaryKeyFields()) {
+                if (keyField.equals(field)) {
+                    return keyField;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Read the primary keys of the rows the bulk query selects, in primary key order, and with each the
+     * values of these expressions of the update for primary key fields, if any, in primary key field order.
+     */
+    private List<ReportQueryResult> readModifyAllRows(ModifyAllQuery query, java.util.Map<DatabaseField, Object> keyValues) {
+        AbstractSession session = query.getSession();
         ExpressionBuilder builder = new ExpressionBuilder();
         ReportQuery keyQuery = new ReportQuery(query.getReferenceClass(), builder);
-        if (query.getSelectionCriteria() != null) {
-            keyQuery.setSelectionCriteria(query.getSelectionCriteria().rebuildOn(builder));
+        Expression criteria = query.getSelectionCriteria();
+        if (criteria != null) {
+            keyQuery.setSelectionCriteria(criteria.rebuildOn(builder));
         }
         keyQuery.retrievePrimaryKeys();
+        if (keyValues != null) {
+            int i = 0;
+            for (DatabaseField field : getDescriptor().getPrimaryKeyFields()) {
+                Object value = keyValues.get(field);
+                Expression expression;
+                if (value == null) {
+                    expression = builder.getField(field);
+                } else if (value instanceof Expression valueExpression) {
+                    expression = valueExpression.rebuildOn(builder);
+                } else {
+                    expression = builder.value(value);
+                }
+                keyQuery.addItem("key" + i++, expression);
+            }
+        }
         for (DatabaseField field : getDescriptor().getPrimaryKeyFields()) {
             keyQuery.addOrdering(builder.getField(field).ascending());
         }
         keyQuery.dontMaintainCache();
         AbstractRecord arguments = query.getTranslationRow();
         Object result = session.executeQuery(keyQuery, (arguments == null) ? new DatabaseRecord() : arguments);
-        if (result instanceof List<?> results) {
-            for (Object each : results) {
-                keys.add(((ReportQueryResult) each).getId());
+        List<ReportQueryResult> results = new ArrayList<>();
+        if (result instanceof List<?> list) {
+            for (Object each : list) {
+                results.add((ReportQueryResult) each);
             }
         }
-        return keys;
+        return results;
     }
 
     /**
@@ -2213,6 +2387,23 @@ public class HistoryPolicy implements Cloneable, Serializable {
             logMissingVersion(session, table);
         }
         insertBulkVersion(index, after, time, null, session);
+        if (transaction != null) {
+            transaction.addStartedVersion(tableKey, key);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Start the version of the row with this primary key, which a bulk update gave its key, in the source
+     * table of history table {@code index}.
+     */
+    protected void bulkInsertVersion(Object key, int index, AbstractRecord values, Object time,
+            HistoryTransaction transaction, AbstractSession session) {
+        String tableKey = historyTableKey(getHistoricalTables().get(index));
+        if (transaction != null) {
+            transaction.addBulkUpdatedTable(tableKey);
+        }
+        insertBulkVersion(index, values, time, null, session);
         if (transaction != null) {
             transaction.addStartedVersion(tableKey, key);
         }

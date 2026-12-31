@@ -147,24 +147,31 @@ full precision of the history columns.
 A JPQL or Criteria bulk `UPDATE` or `DELETE` of a class with history
 writes its history too, as do `UpdateAllQuery` and `DeleteAllQuery` of
 the native API. EclipseLink first reads the primary keys of the rows
-the query selects. Then, for each of those rows, it reads the row, runs
-the query's statements for that row alone (the query's own condition and
-the row's primary key), and writes the row's history if the statements
-changed it:
+the query selects, and reads and locks those rows in primary key order.
+Then it runs the query's own statements, with the query's condition, new
+values and parameters, for the locked rows only: their primary keys are
+added to the condition, up to 1,000 key values for each statement, or
+all of them in one statement if the query has a subquery. Subqueries of
+the query, of its own table included, therefore see the rows as they
+were before the query, as without history. Then it reads each row again
+and writes its history if the statements changed it:
 
 * For an update, it ends the open version of each table whose values
 changed and starts one with the new values, or updates the version in
 place when the same transaction started it.
 * For a delete, it ends the open versions of the row in every table of
 the class and its subclasses, and those of its join and collection
-table rows.
+table rows, of many-to-many and one-to-many join tables and of element
+collections of basic values and maps.
+* An update of the primary key ends the versions of the old key and
+starts versions for the new key.
 
 A row with no version gets the version it is missing (see
 link:#HISTORY003B[Rows Without a Version]). A version that another
 transaction started after this transaction's time is refused, as for any
 change (error 5013, see above).
 
-Because the statements run for each row that was read, a row that
+Because the statements change only the rows that were locked, a row that
 another transaction inserts after the keys are read is not changed, and
 a row that another transaction changes so that the query no longer
 selects it is left as that transaction wrote it. The history always
@@ -190,10 +197,11 @@ A bulk query with custom SQL, a stored procedure or an SQL statement of
 its own changes rows that EclipseLink does not know, so it runs as it is
 and writes no history; a warning is logged once.
 
-So a bulk query of a class with history runs its statements, and reads
-and writes history, once for each row it changes, and its cost grows
-with the number of rows. For large changes, consider running them in
-smaller batches.
+So a bulk query of a class with history reads, locks and writes history
+for each row it changes, and runs its statements once for every 1,000
+rows (once in all for a query with a subquery); its cost grows with the number of rows, and it holds the locks of
+all of them until the transaction ends. For large changes, consider
+running them in smaller batches.
 
 [[HISTORY003B]]
 

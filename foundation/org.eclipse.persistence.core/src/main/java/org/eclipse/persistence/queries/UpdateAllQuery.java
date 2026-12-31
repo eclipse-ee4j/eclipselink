@@ -165,7 +165,7 @@ public class UpdateAllQuery extends ModifyAllQuery {
 
     /**
      * INTERNAL:
-     * Copy the update assignments' expressions too. See {@link ModifyAllQuery#copyForPrimaryKey}.
+     * Copy the update assignments' expressions too. See {@link ModifyAllQuery#copyWithCriteria}.
      */
     @Override
     protected void copyExpressions(Map<Expression, Expression> alreadyDone) {

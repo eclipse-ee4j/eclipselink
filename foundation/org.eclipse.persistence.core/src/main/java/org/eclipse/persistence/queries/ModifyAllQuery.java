@@ -38,7 +38,6 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.util.IdentityHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -185,8 +184,8 @@ public abstract class ModifyAllQuery extends ModifyQuery {
 
     /**
      * INTERNAL:
-     * Run the query's statements, given by {@code statements}, or, if its class has history, run them for each row
-     * the query selects and write the rows' history (see {@link HistoryPolicy#executeModifyAll}).
+     * Run the query's statements, given by {@code statements}, or, if its class has history, run them and write the
+     * history of the rows they change (see {@link HistoryPolicy#executeModifyAll}).
      * Return the number of rows changed.
      */
     protected Integer executeModifyAll(java.util.function.Supplier<Integer> statements) {
@@ -199,11 +198,11 @@ public abstract class ModifyAllQuery extends ModifyQuery {
 
     /**
      * INTERNAL:
-     * Return a copy of this query that changes only the row whose primary key fields have the values of these
-     * arguments: its selection criteria are this query's and the primary key. The copy's expressions are copies
-     * of this query's, so preparing it leaves this query as it is. The copy is not prepared.
+     * Return a copy of this query that changes only the rows its selection criteria select among those that
+     * these extra criteria select, which the function builds on the copy's builder. The copy's expressions are
+     * copies of this query's, so preparing it leaves this query as it is. The copy is not prepared.
      */
-    public ModifyAllQuery copyForPrimaryKey(List<DatabaseField> keyFields, List<DatabaseField> keyArguments) {
+    public ModifyAllQuery copyWithCriteria(java.util.function.Function<ExpressionBuilder, Expression> extraCriteria) {
         ModifyAllQuery copy = (ModifyAllQuery) clone();
         Map<Expression, Expression> alreadyDone = new IdentityHashMap<>();
         Expression criteria = getSelectionCriteria();
@@ -214,11 +213,8 @@ public abstract class ModifyAllQuery extends ModifyQuery {
             criteria = criteria.copiedVersionFrom(alreadyDone);
         }
         copy.copyExpressions(alreadyDone);
-        Expression keyCriteria = null;
-        for (int i = 0; i < keyFields.size(); i++) {
-            keyCriteria = builder.getField(keyFields.get(i)).equal(builder.getParameter(keyArguments.get(i))).and(keyCriteria);
-        }
-        copy.setQueryMechanism(new ExpressionQueryMechanism(copy, (criteria == null) ? keyCriteria : criteria.and(keyCriteria)));
+        Expression extra = extraCriteria.apply(builder);
+        copy.setQueryMechanism(new ExpressionQueryMechanism(copy, (criteria == null) ? extra : criteria.and(extra)));
         copy.setIsPreparedUsingTempStorage(false);
         copy.setIsPrepared(false);
         return copy;
@@ -227,7 +223,7 @@ public abstract class ModifyAllQuery extends ModifyQuery {
     /**
      * INTERNAL:
      * Replace the expressions of this copy of a query, other than its selection criteria and default builder,
-     * with copies, using this map of the expressions copied so far. See {@link #copyForPrimaryKey}.
+     * with copies, using this map of the expressions copied so far. See {@link #copyWithCriteria}.
      */
     protected void copyExpressions(Map<Expression, Expression> alreadyDone) {
     }
