@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.internal.jpa;
 
+import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -19,6 +20,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -80,8 +82,8 @@ final class MultipleIdFind {
 
     /**
      * True when a primary-key IN list would not match a single-id find: a lock,
-     * extra selection, redirector, partitioning, or an active unit-of-work
-     * transaction.
+     * extra selection, redirector, partitioning, a per-read limit, or an active
+     * unit-of-work transaction.
      */
     static boolean useExistingRead(LockModeType lockMode, ClassDescriptor descriptor) {
         return useExistingRead(lockMode, descriptor, null, null);
@@ -99,6 +101,19 @@ final class MultipleIdFind {
                 return true;
             }
         }
+        if (properties != null && (properties.containsKey(QueryHints.PARTITIONING)
+                || properties.containsKey(QueryHints.QUERY_REDIRECTOR)
+                || properties.containsKey(QueryHints.JDBC_MAX_ROWS)
+                || properties.containsKey(QueryHints.JDBC_FIRST_RESULT))) {
+            return true;
+        }
+        // An IN list has no scalar id for a session partition to route on.
+        if (session != null) {
+            AbstractSession member = executingSession(session, descriptor);
+            if (hasPartitioning(session) || (member != session && hasPartitioning(member))) {
+                return true;
+            }
+        }
         if (descriptor.getPartitioningPolicy() != null) {
             return true;
         }
@@ -113,6 +128,10 @@ final class MultipleIdFind {
         if (query == null) {
             return false;
         }
+        if (query.getQueryTimeout() > 0 && (query.getQueryTimeout() != descriptor.getQueryManager().getQueryTimeout()
+                || query.getQueryTimeoutUnit() != descriptor.getQueryManager().getQueryTimeoutUnit())) {
+            return true;
+        }
         if (query.isUserDefinedSQLCall() || query.getRedirectorForQuery() != null
                 || query.getPartitioningPolicy() != null) {
             return true;
@@ -120,6 +139,15 @@ final class MultipleIdFind {
         Expression criteria = query.getSelectionCriteria();
         Expression primaryKey = descriptor.getObjectBuilder().getPrimaryKeyExpression();
         return criteria != null && criteria != primaryKey;
+    }
+
+    private static boolean hasPartitioning(AbstractSession session) {
+        for (AbstractSession current = session; current != null; current = current.getParent()) {
+            if (current.getPartitioningPolicy() != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static void validateIdentifiers(ClassDescriptor descriptor, AbstractSession session, List<?> ids) {
@@ -380,12 +408,18 @@ final class MultipleIdFind {
         }
         boolean unmatchedDatabaseEquality = found.size() > usedFoundKeys.size();
         Set<Object> claimed = new HashSet<>(byRequestedKey.keySet());
+        Collator candidates = null;
         for (Object key : misses) {
             if (byRequestedKey.containsKey(key)) {
                 continue;
             }
-            boolean caseVariant = !unmatchedDatabaseEquality && caseVariantOfClaimed(key, claimed);
-            Object value = unmatchedDatabaseEquality || caseVariant
+            if (candidates == null && !unmatchedDatabaseEquality && !claimed.isEmpty()
+                    && (key instanceof CacheId || key instanceof String || key instanceof Character)) {
+                candidates = Collator.getInstance(Locale.ROOT);
+                candidates.setStrength(Collator.PRIMARY);
+            }
+            // The comparison only selects a database read. It does not assign another key's row.
+            Object value = unmatchedDatabaseEquality || possibleAlias(key, claimed, candidates)
                     ? readOne(session, descriptor, key, lockMode, properties, executor)
                     : null;
             if (value != null) {
@@ -486,28 +520,40 @@ final class MultipleIdFind {
         return parameters == null ? 0 : parameters.size();
     }
 
-    private static boolean caseVariantOfClaimed(Object key, Set<Object> claimed) {
-        String text = caseFoldText(key);
-        if (text == null) {
+    /** Candidates for a second read. Database equality still decides the row. */
+    private static boolean possibleAlias(Object key, Set<Object> claimed, Collator candidates) {
+        if (candidates == null) {
             return false;
         }
         for (Object candidate : claimed) {
-            String other = caseFoldText(candidate);
-            if (other != null && text.equalsIgnoreCase(other)) {
+            if (couldMatch(key, candidate, candidates)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static String caseFoldText(Object value) {
-        if (value instanceof String text) {
-            return text;
+    private static boolean couldMatch(Object key, Object candidate, Collator candidates) {
+        if (key instanceof CacheId id && candidate instanceof CacheId other) {
+            Object[] left = id.getPrimaryKey();
+            Object[] right = other.getPrimaryKey();
+            if (left.length != right.length) {
+                return false;
+            }
+            for (int index = 0; index < left.length; index++) {
+                if (!couldMatch(left[index], right[index], candidates)) {
+                    return false;
+                }
+            }
+            return true;
         }
-        if (value instanceof Character character) {
-            return String.valueOf(character);
+        if ((key instanceof String || key instanceof Character)
+                && (candidate instanceof String || candidate instanceof Character)) {
+            String left = key.toString().stripTrailing();
+            String right = candidate.toString().stripTrailing();
+            return left.equalsIgnoreCase(right) || candidates.compare(left, right) == 0;
         }
-        return null;
+        return sameDatabaseKey(key, candidate);
     }
 
     private static Object readOne(AbstractSession session, ClassDescriptor descriptor, Object key,
