@@ -237,7 +237,9 @@ public class SubSelectExpression extends BaseExpression {
             }
             if (criteria.isRelationExpression()) {
                 Expression rightChild = ((RelationExpression)criteria).getSecondChild();
-                DatabaseField ownerKey = rightChild.isQueryKeyExpression() ? getCollectionTableOwnerKey(((QueryKeyExpression)rightChild).getMapping()) : null;
+                // Only the generated counts have a criteria base, a sub-query of the user can have a criteria of the same form.
+                DatabaseField ownerKey = this.criteriaBase != null && rightChild.isQueryKeyExpression()
+                        ? getCollectionTableOwnerKey(((QueryKeyExpression)rightChild).getMapping()) : null;
                 if (ownerKey != null) {
                     countCollectionTableRows((QueryKeyExpression)rightChild, ownerKey);
                     countsCollectionTable = true;
@@ -301,8 +303,9 @@ public class SubSelectExpression extends BaseExpression {
         subQuery.setSelectionCriteria(null);
         subQuery.setExpressionBuilder(builder);
         subQuery.setReferenceClass(builder.getQueryClass());
-        subQuery.setItems(new ArrayList<>());
-        subQuery.addCount("COUNT", countedCollection.getField(ownerKey), returnType);
+        ReportItem count = new CollectionTableCount(countedCollection.getField(ownerKey).count());
+        count.setResultType(returnType);
+        subQuery.setItems(new ArrayList<>(List.of(count)));
     }
 
     /**
@@ -583,5 +586,20 @@ public class SubSelectExpression extends BaseExpression {
             expression.returnType = returnType;
         }
         return expression;
+    }
+
+    /**
+     * The count of the rows in a collection table. Its expression already uses the builder of the parent statement.
+     * Rebuilding it on that builder would replace the collection with one that the parent statement joins.
+     */
+    private static final class CollectionTableCount extends ReportItem {
+        private CollectionTableCount(Expression count) {
+            super("COUNT", count);
+        }
+
+        @Override
+        public void initialize(ReportQuery query) {
+            // The count has no mapping and no joined attributes.
+        }
     }
 }

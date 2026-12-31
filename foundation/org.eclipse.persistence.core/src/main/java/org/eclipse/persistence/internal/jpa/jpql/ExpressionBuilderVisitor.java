@@ -51,6 +51,7 @@
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.expressions.ExpressionMath;
@@ -2324,7 +2325,7 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         int lastIndex = pathExpression.pathSize() - 1;
 
         // Create the right chain of expressions
-        visitPathExpression(pathExpression, false, lastIndex - 1);
+        visitPathExpression(pathExpression, false, lastIndex);
 
         // Now create the SIZE expression
         String name = pathExpression.getPath(lastIndex);
@@ -3013,7 +3014,12 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
                     else if (index == 0 && AbstractPathExpression.THIS.equalsIgnoreCase(path)) {
                         continue;
                     }
-                    // Nothing was found
+                    // Nothing was found. The validation does not check all paths without an identification variable,
+                    // and without this segment the path would lead to something else.
+                    else if (expression.hasVirtualIdentificationVariable()) {
+                        throw QueryException.invalidQueryKeyInExpression(expression.toParsedText());
+                    }
+                    // Nothing was found, e.g. for the ID function if several attributes are the identifier
                     else {
                         break;
                     }

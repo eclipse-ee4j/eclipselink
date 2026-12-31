@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
@@ -51,12 +52,14 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.queries.ReportQuery;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 /**
  * {@code IS [NOT] EMPTY} and {@code SIZE} on element collections of an entity, of an embeddable
@@ -285,10 +288,11 @@ public class TestIsEmptyElementCollection {
 
     @Test
     public void testSize() {
-        for (String collection : List.of("names", "notes")) {
+        for (String collection : COLLECTIONS) {
             assertIds(collection, "SELECT p.id FROM CountPerson p WHERE SIZE(p." + collection + ") = 1 ORDER BY p.id", 1);
             assertIds(collection, "SELECT p.id FROM CountPerson p WHERE SIZE(p." + collection + ") = 2 ORDER BY p.id", 2);
             assertIds(collection, "SELECT p.id FROM CountPerson p ORDER BY SIZE(p." + collection + ") DESC, p.id", 2, 1, 3, 4);
+            assertIds(collection, "SELECT p.id FROM CountPerson p WHERE SIZE(p.friend." + collection + ") = 2 ORDER BY p.id", 3);
         }
     }
 
@@ -418,6 +422,72 @@ public class TestIsEmptyElementCollection {
                     assertEquals(collection, List.of(2), result.stream().map(person -> ((CountPerson) person).id).toList());
                 }
             }
+        }
+    }
+
+    // Each count needs a join of its own, also if the query has the default builder.
+    @Test
+    public void testSeveralConditions() {
+        for (String collection : List.of("names", "notes")) {
+            assertPersons(collection, builder -> builder.notEmpty(collection).and(builder.notEmpty(collection)), 1, 2);
+            assertPersons(collection, builder -> builder.isEmpty(collection).or(builder.size(collection).equal(2)), 2, 3, 4);
+            assertPersons(collection, builder -> {
+                Expression element = builder.anyOf(collection);
+                return (collection.equals("notes") ? element.get("text") : element).equal("e2").and(builder.notEmpty(collection));
+            }, 2);
+        }
+    }
+
+    // The sub-query looks like a generated count, but it is not one. Only person 2 has the name "e2".
+    @Test
+    public void testSubqueryOfTheUser() {
+        assertPersons("exists", builder -> builder.exists(personsInCityOfName(builder)), 2);
+        assertPersons("not exists", builder -> builder.notExists(personsInCityOfName(builder)), 1, 3, 4);
+    }
+
+    private ReportQuery personsInCityOfName(ExpressionBuilder outer) {
+        emf.runInTransaction(em -> em.find(CountPerson.class, 4).city = "e2");
+        ExpressionBuilder person = new ExpressionBuilder(CountPerson.class);
+        ReportQuery query = new ReportQuery(person);
+        query.addAttribute("id", person.get("id"));
+        query.setSelectionCriteria(person.get("city").equal(outer.anyOf("names")));
+        return query;
+    }
+
+    // A selected collection still uses the join of the condition if the query has the default builder.
+    @Test
+    public void testReportQueryWithDefaultBuilder() {
+        ExpressionBuilder person = new ExpressionBuilder();
+        ReportQuery query = new ReportQuery(CountPerson.class, person);
+        query.setSelectionCriteria(person.anyOf("names").equal("e2"));
+        query.addAttribute("name", person.anyOf("names"));
+        query.returnSingleAttribute();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(List.of("e2"), JpaHelper.getEntityManager(em).getActiveSession().executeQuery(query));
+        }
+    }
+
+    // A wrong segment must not be left out, the condition would select other rows.
+    @Test
+    public void testWrongPath() {
+        for (String root : List.of("", "this.", "THIS.")) {
+            for (String condition : List.of("friend.freind.names IS NOT EMPTY", "friend.freind.names IS EMPTY",
+                    "friend.details.xx.names IS NOT EMPTY", "friend.freind IS NOT NULL", "friend.details.xx IS NOT NULL")) {
+                String jpql = "UPDATE CountPerson SET city = 'x' WHERE " + root + condition;
+                try (EntityManager em = emf.createEntityManager()) {
+                    assertThrows(jpql, IllegalArgumentException.class, () -> em.createStatement(jpql));
+                }
+            }
+        }
+    }
+
+    private void assertPersons(String message, Function<ExpressionBuilder, Expression> condition, Integer... expected) {
+        ReadAllQuery query = new ReadAllQuery(CountPerson.class);
+        query.setSelectionCriteria(condition.apply(query.getExpressionBuilder()));
+        query.addOrdering(query.getExpressionBuilder().get("id"));
+        try (EntityManager em = emf.createEntityManager()) {
+            List<?> result = (List<?>) JpaHelper.getEntityManager(em).getActiveSession().executeQuery(query);
+            assertEquals(message, List.of(expected), result.stream().map(person -> ((CountPerson) person).id).distinct().toList());
         }
     }
 
