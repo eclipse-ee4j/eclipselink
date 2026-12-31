@@ -46,17 +46,17 @@ public class TestExcludeFromVersioningInRecords {
 
     @Embeddable
     public record Inner(@ExcludedFromVersioning @ElementCollection @CollectionTable(name = "EVR_INNER_HIDDEN") List<String> hidden,
-            @ElementCollection @CollectionTable(name = "EVR_INNER_OPEN") List<String> open) {
+            @ElementCollection @CollectionTable(name = "EVR_INNER_SHOWN") List<String> shown) {
     }
 
     @Embeddable
     public record Outer(String text,
             @ExcludedFromVersioning @ElementCollection @CollectionTable(name = "EVR_HIDDEN") List<String> hidden,
-            @ElementCollection @CollectionTable(name = "EVR_OPEN") List<String> open,
+            @ElementCollection @CollectionTable(name = "EVR_SHOWN") List<String> shown,
             @Embedded Inner inner) {
 
         Outer withText(String text) {
-            return new Outer(text, this.hidden, this.open, this.inner);
+            return new Outer(text, this.hidden, this.shown, this.inner);
         }
     }
 
@@ -122,12 +122,12 @@ public class TestExcludeFromVersioningInRecords {
 
     @Test
     public void testOtherCollection() {
-        check(1, "[] [] [x] [] []", owner -> owner.getOuter().open().add("x"));
+        check(1, "[] [] [x] [] []", owner -> owner.getOuter().shown().add("x"));
     }
 
     @Test
     public void testOtherCollectionOfNestedRecord() {
-        check(1, "[] [] [] [] [x]", owner -> owner.getOuter().inner().open().add("x"));
+        check(1, "[] [] [] [] [x]", owner -> owner.getOuter().inner().shown().add("x"));
     }
 
     @Test
@@ -135,14 +135,14 @@ public class TestExcludeFromVersioningInRecords {
         check(1, "[x] [x] [x] [] []", owner -> {
             owner.getExcluded().labels().add("x");
             owner.getOuter().hidden().add("x");
-            owner.getOuter().open().add("x");
+            owner.getOuter().shown().add("x");
         });
     }
 
     @Test
     public void testOtherAndExcludedCollection() {
         check(1, "[x] [x] [x] [] []", owner -> {
-            owner.getOuter().open().add("x");
+            owner.getOuter().shown().add("x");
             owner.getOuter().hidden().add("x");
             owner.getExcluded().labels().add("x");
         });
@@ -168,7 +168,7 @@ public class TestExcludeFromVersioningInRecords {
             Owner owner = em.find(Owner.class, this.id);
             Outer outer = owner.getOuter();
             assertEquals(expected, List.copyOf(owner.getExcluded().labels()) + " " + List.copyOf(outer.hidden()) + " "
-                    + List.copyOf(outer.open()) + " " + List.copyOf(outer.inner().hidden()) + " " + List.copyOf(outer.inner().open()));
+                    + List.copyOf(outer.shown()) + " " + List.copyOf(outer.inner().hidden()) + " " + List.copyOf(outer.inner().shown()));
             assertEquals(version + increment, owner.getVersion());
         });
     }
