@@ -799,18 +799,6 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         return present(find(graph, id, options));
     }
 
-    private <T> List<T> multiple(List<?> ids, Function<Object, T> operation) {
-        verifyOpen();
-        if (ids == null) {
-            throw new IllegalArgumentException("Identifiers must not be null");
-        }
-        List<T> result = new ArrayList<>(ids.size());
-        for (Object id : ids) {
-            result.add(operation.apply(id));
-        }
-        return result;
-    }
-
     @Override
     public <T> List<T> findMultiple(Class<T> type, List<?> ids, FindOption... options) {
         return loadMultiple(descriptor(type), type, null, ids, options, false);
@@ -840,22 +828,36 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         if (graph != null) {
             hints.put(QueryHints.JPA_LOAD_GRAPH, graph);
         }
+        MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+        EntityNotFoundException missing = null;
         List<T> results;
         try {
-            if (graph != null || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, hints, session)) {
-                MultipleIdFind.validateIdentifiers(descriptor, session, ids);
-                results = copyDuplicates(descriptor, type, multiple(ids, id -> graph == null
-                        ? find(type, id, options) : find(graph, id, options)));
+            if (MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, hints, session)) {
+                results = new ArrayList<>(ids.size());
+                for (Object id : ids) {
+                    T value = graph == null ? find(type, id, options) : find(graph, id, options);
+                    if (requirePresent && value == null) {
+                        missing = new EntityNotFoundException("No entity exists for the requested identifier");
+                        break;
+                    }
+                    results.add(value);
+                }
             } else {
-                results = copyDuplicates(descriptor, type, MultipleIdFind.load(session, type, descriptor, ids,
-                        parsed.lockModeType(), hints, false, false,
-                        query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType())));
+                results = MultipleIdFind.load(session, type, descriptor, ids,
+                        parsed.lockModeType(), hints, false, false, false,
+                        query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType()));
             }
+            results = rereadDuplicates(type, graph, ids, options, results);
         } catch (LockTimeoutException exception) {
+            throw exception;
+        } catch (QueryTimeoutException exception) {
             throw exception;
         } catch (RuntimeException exception) {
             setRollbackOnly();
             throw exception;
+        }
+        if (missing != null) {
+            throw missing;
         }
         if (requirePresent) {
             for (T value : results) {
@@ -867,38 +869,16 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         return results;
     }
 
-    private <T> List<T> copyDuplicates(ClassDescriptor descriptor, Class<T> type, List<T> results) {
+    /** A repeated id is read again so the copy is built from the stored row, not from a mutated instance. */
+    private <T> List<T> rereadDuplicates(Class<T> type, EntityGraph<T> graph, List<?> ids, FindOption[] options,
+            List<T> results) {
         IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<>();
         for (int index = 0; index < results.size(); index++) {
             T value = results.get(index);
             if (value != null && seen.put(value, Boolean.TRUE) != null) {
-                ClassDescriptor valueDescriptor = session.getDescriptor(value);
-                if (valueDescriptor == null) {
-                    valueDescriptor = descriptor;
-                }
-                Object copy = valueDescriptor.getObjectBuilder().buildNewInstance();
-                valueDescriptor.getObjectBuilder().copyInto(value, copy);
-                for (DatabaseMapping mapping : valueDescriptor.getMappings()) {
-                    if (!mapping.isAggregateObjectMapping()) {
-                        continue;
-                    }
-                    Object embed = mapping.getAttributeValueFromObject(copy);
-                    if (embed == null) {
-                        continue;
-                    }
-                    ClassDescriptor embedDescriptor = mapping.getReferenceDescriptor();
-                    Object embedCopy = embedDescriptor.getObjectBuilder().buildNewInstance();
-                    embedDescriptor.getObjectBuilder().copyInto(embed, embedCopy);
-                    mapping.setAttributeValueInObject(copy, embedCopy);
-                }
-                org.eclipse.persistence.descriptors.DescriptorEvent event =
-                        new org.eclipse.persistence.descriptors.DescriptorEvent(copy);
-                event.setEventCode(org.eclipse.persistence.descriptors.DescriptorEventManager.PostCloneEvent);
-                event.setOriginalObject(value);
-                event.setSession(session.getSessionForClass(valueDescriptor.getJavaClass()));
-                event.setDescriptor(valueDescriptor);
-                valueDescriptor.getEventManager().executeEvent(event);
-                results.set(index, type.cast(copy));
+                results.set(index, graph == null
+                        ? find(type, ids.get(index), options)
+                        : find(graph, ids.get(index), options));
             }
         }
         return results;

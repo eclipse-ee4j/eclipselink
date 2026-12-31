@@ -13,8 +13,11 @@ package org.eclipse.persistence.jpa.entityagent;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
 
@@ -28,10 +31,15 @@ import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.Id;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.LockTimeoutException;
+import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceException;
+import jakarta.persistence.PersistenceUnitTransactionType;
 import jakarta.persistence.Table;
 import jakarta.persistence.TransactionRequiredException;
 
+import org.eclipse.persistence.annotations.ReadOnly;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
+import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.entityagent.model.AgentCompositeKey;
 import org.eclipse.persistence.jpa.entityagent.model.AgentCompositeRecord;
 import org.eclipse.persistence.jpa.entityagent.model.AgentRecord;
@@ -58,7 +66,7 @@ import static org.junit.Assert.assertTrue;
 public class TestMultipleIdSemantics {
     @Emf(createTables = DDLGen.DROP_CREATE,
             classes = {AgentRecord.class, AgentSpecialRecord.class, AgentTarget.class,
-                    AgentCompositeRecord.class, BatchItem.class, Scaled.class},
+                    AgentCompositeRecord.class, BatchItem.class, Scaled.class, Snapshot.class},
             properties = @Property(name = "jakarta.persistence.validation.mode", value = "NONE"))
     private EntityManagerFactory emf;
 
@@ -188,8 +196,141 @@ public class TestMultipleIdSemantics {
     public void agentRejectsWrongIdType() {
         persistSimple(207, "valid");
         try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.getTransaction().begin();
             assertThrows(IllegalArgumentException.class,
                     () -> agent.getMultiple(AgentRecord.class, List.of(List.of(207L))));
+            agent.getTransaction().commit();
+        }
+    }
+
+    @Test
+    public void agentBadKeyDoesNotPoisonTransaction() {
+        persistSimple(942, "held");
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.getTransaction().begin();
+            assertThrows(IllegalArgumentException.class,
+                    () -> agent.getMultiple(AgentRecord.class, Arrays.asList(942L, null)));
+            assertFalse(agent.getTransaction().getRollbackOnly());
+            agent.getTransaction().commit();
+        }
+    }
+
+    @Test
+    public void agentGraphBadKeyDoesNotPoisonTransaction() {
+        persistSimple(943, "held");
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.getTransaction().begin();
+            var graph = agent.createEntityGraph(AgentRecord.class);
+            graph.addAttributeNodes("name");
+            assertThrows(IllegalArgumentException.class,
+                    () -> agent.getMultiple(graph, Arrays.asList(943L, "bad")));
+            assertFalse(agent.getTransaction().getRollbackOnly());
+            agent.getTransaction().commit();
+        }
+    }
+
+    @Test
+    public void missingBeforeForceIncrementManager() {
+        persistSimple(941, "held");
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                assertThrows(EntityNotFoundException.class, () -> em.getMultiple(AgentRecord.class,
+                        List.of(999L, 941L), LockModeType.OPTIMISTIC_FORCE_INCREMENT));
+                assertFalse(em.getTransaction().getRollbackOnly());
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(Integer.valueOf(1), em.find(AgentRecord.class, 941L).version);
+        }
+    }
+
+    @Test
+    public void missingBeforeForceIncrementAgent() {
+        persistSimple(944, "held");
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.getTransaction().begin();
+            assertThrows(EntityNotFoundException.class, () -> agent.getMultiple(AgentRecord.class,
+                    List.of(999L, 944L), LockModeType.OPTIMISTIC_FORCE_INCREMENT));
+            assertFalse(agent.getTransaction().getRollbackOnly());
+            agent.getTransaction().commit();
+        }
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(Integer.valueOf(1), em.find(AgentRecord.class, 944L).version);
+        }
+    }
+
+    @Test
+    public void readOnlyRefreshMiss() {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.createNativeQuery("INSERT INTO REVIEW_SNAPSHOT (ID, LABEL) VALUES (1, 'kept')").executeUpdate();
+            em.getTransaction().commit();
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("kept", em.find(Snapshot.class, 1).label);
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.createNativeQuery("DELETE FROM REVIEW_SNAPSHOT WHERE ID = 1").executeUpdate();
+            em.getTransaction().commit();
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            assertNull(em.findMultiple(Snapshot.class, List.of(1), CacheStoreMode.REFRESH).get(0));
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            assertNull(em.find(Snapshot.class, 1));
+        }
+    }
+
+    @Test
+    public void readAllOnlyRedirect() {
+        persistBatch(219);
+        var descriptor = emf.unwrap(ServerSession.class).getDescriptor(BatchItem.class);
+        var previous = descriptor.getDefaultReadAllQueryRedirector();
+        descriptor.setDefaultReadAllQueryRedirector((query, arguments, session) -> List.of());
+        try {
+            emf.getCache().evictAll();
+            try (EntityManager em = emf.createEntityManager()) {
+                assertNotNull(em.find(BatchItem.class, 219));
+            }
+            emf.getCache().evictAll();
+            try (EntityManager em = emf.createEntityManager()) {
+                assertNotNull(em.findMultiple(BatchItem.class, List.of(219)).get(0));
+            }
+        } finally {
+            descriptor.setDefaultReadAllQueryRedirector(previous);
+        }
+    }
+
+    @Test
+    public void mixedSpellingManager() throws Exception {
+        try (FoldedKeys keys = FoldedKeys.open()) {
+            try (EntityManager em = keys.factory.createEntityManager()) {
+                List<FoldedKey> found = em.findMultiple(FoldedKey.class, List.of("abc", "ABC"));
+                assertNotNull(found.get(0));
+                assertNotNull(found.get(1));
+                assertEquals("abc", found.get(0).id);
+                assertEquals("abc", found.get(1).id);
+            }
+        }
+    }
+
+    @Test
+    public void mixedSpellingAgent() throws Exception {
+        try (FoldedKeys keys = FoldedKeys.open()) {
+            try (EntityAgent agent = keys.factory.createEntityAgent()) {
+                List<FoldedKey> found = agent.getMultiple(FoldedKey.class, List.of("ABC", "abc"));
+                assertEquals("abc", found.get(0).id);
+                assertEquals("abc", found.get(1).id);
+            }
         }
     }
 
@@ -333,6 +474,62 @@ public class TestMultipleIdSemantics {
             }
         } finally {
             events.removeListener(timeout);
+        }
+    }
+
+    @Entity(name = "ReviewSnapshot")
+    @Table(name = "REVIEW_SNAPSHOT")
+    @ReadOnly
+    public static class Snapshot {
+        @Id
+        public int id;
+        public String label;
+    }
+
+    @Entity(name = "ReviewFoldedKey")
+    @Table(name = "REVIEW_FOLDED_KEY")
+    public static class FoldedKey {
+        @Id
+        public String id;
+    }
+
+    private static final class FoldedKeys implements AutoCloseable {
+        private final Connection database;
+        private final EntityManagerFactory factory;
+
+        private FoldedKeys(Connection database, EntityManagerFactory factory) {
+            this.database = database;
+            this.factory = factory;
+        }
+
+        static FoldedKeys open() throws SQLException {
+            String name = "folded-" + UUID.randomUUID();
+            Connection database = DriverManager.getConnection("jdbc:h2:mem:" + name, "sa", "");
+            try (var statement = database.createStatement()) {
+                statement.execute("CREATE TABLE REVIEW_FOLDED_KEY (ID VARCHAR_IGNORECASE(20) PRIMARY KEY)");
+                statement.execute("INSERT INTO REVIEW_FOLDED_KEY VALUES ('abc')");
+            }
+            EntityManagerFactory factory = new PersistenceConfiguration(name)
+                    .provider(PersistenceProvider.class.getName())
+                    .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
+                    .managedClass(FoldedKey.class)
+                    .property(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver")
+                    .property(PersistenceUnitProperties.JDBC_URL, "jdbc:h2:mem:" + name)
+                    .property(PersistenceUnitProperties.JDBC_USER, "sa")
+                    .property(PersistenceUnitProperties.JDBC_PASSWORD, "")
+                    .property(PersistenceUnitProperties.WEAVING, "false")
+                    .property("jakarta.persistence.validation.mode", "NONE")
+                    .createEntityManagerFactory();
+            return new FoldedKeys(database, factory);
+        }
+
+        @Override
+        public void close() throws SQLException {
+            try {
+                factory.close();
+            } finally {
+                database.close();
+            }
         }
     }
 }

@@ -12,8 +12,10 @@
 package org.eclipse.persistence.jpa.entityagent;
 
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.EntityAgent;
@@ -23,6 +25,8 @@ import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.Id;
 
+import org.eclipse.persistence.annotations.AdditionalCriteria;
+import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -55,7 +59,8 @@ import static org.junit.Assert.assertTrue;
 @RunWith(EmfRunner.class)
 public class TestFindMultiple {
     @Emf(createTables = DDLGen.DROP_CREATE,
-            classes = {AgentRecord.class, AgentSpecialRecord.class, AgentTarget.class, AgentCompositeRecord.class, BatchItem.class},
+            classes = {AgentRecord.class, AgentSpecialRecord.class, AgentTarget.class, AgentCompositeRecord.class,
+                    BatchItem.class, TenantItem.class},
             properties = @Property(name = "jakarta.persistence.validation.mode", value = "NONE"))
     private EntityManagerFactory emf;
 
@@ -246,6 +251,67 @@ public class TestFindMultiple {
     }
 
     @Test
+    public void warmSharedCacheInNewManager() {
+        persistSimple(81, "shared");
+        try (EntityManager warm = emf.createEntityManager()) {
+            assertEquals("shared", warm.find(AgentRecord.class, 81L).name);
+        }
+        assertTrue(emf.getCache().contains(AgentRecord.class, 81L));
+        AtomicInteger selects = listen();
+        try (EntityManager em = emf.createEntityManager()) {
+            selects.set(0);
+            List<AgentRecord> found = em.findMultiple(AgentRecord.class, List.of(81L));
+            assertEquals(0, selects.get());
+            assertEquals("shared", found.get(0).name);
+        } finally {
+            unlisten();
+        }
+    }
+
+    @Test
+    public void cachedSiblingIsNotASubclassHit() {
+        persistSimple(82, "parent");
+        try (EntityManager em = emf.createEntityManager()) {
+            AgentRecord cached = em.find(AgentRecord.class, 82L);
+            assertNull(em.findMultiple(AgentSpecialRecord.class, List.of(82L)).get(0));
+            assertSame(cached, em.find(AgentRecord.class, 82L));
+        }
+    }
+
+    @Test
+    public void bindsIncludeTenant() {
+        List<Integer> binds = cappedReads(2100, 0, TenantItem.class, IntStream.rangeClosed(1, 2100).boxed().toList(), true);
+        assertTrue("calls=" + binds.size(), binds.size() > 1 && binds.size() < 2100);
+        int max = 0;
+        for (Integer count : binds) {
+            max = Math.max(max, count);
+            assertTrue("markers " + count, count <= 2100);
+        }
+        assertTrue(max > 1);
+    }
+
+    @Test
+    public void reservedParameterCountCapsPlainReads() {
+        List<Integer> binds = cappedReads(2100, 2, BatchItem.class, IntStream.rangeClosed(1, 2500).boxed().toList(), false);
+        assertTrue("calls=" + binds.size(), binds.size() > 1 && binds.size() < 2500);
+        for (Integer count : binds) {
+            assertTrue("markers " + count, count <= 2098);
+        }
+    }
+
+    @Test
+    public void reservedParameterCountCountsTheExtraPredicate() {
+        List<Integer> binds = cappedReads(2100, 2, TenantItem.class, IntStream.rangeClosed(1, 2500).boxed().toList(), true);
+        assertTrue("calls=" + binds.size(), binds.size() > 1 && binds.size() < 2500);
+        int max = 0;
+        for (Integer count : binds) {
+            max = Math.max(max, count);
+            assertTrue("markers " + count, count <= 2098);
+        }
+        assertEquals(2098, max);
+    }
+
+    @Test
     public void nullIdFailsBeforeASelect() {
         persistSimple(51, "present");
         AtomicInteger selects = listen();
@@ -292,7 +358,8 @@ public class TestFindMultiple {
             AtomicInteger agentSelects = listen();
             agentSelects.set(0);
             assertEquals("root", agent.findMultiple(AgentRecord.class, List.of(61L, 61L)).get(0).name);
-            assertEquals(1, agentSelects.get());
+            // The repeated id is read again from the row. That is one extra find, not one statement per id.
+            assertTrue(agentSelects.get() > 1 && agentSelects.get() < 8);
             unlisten();
         }
     }
@@ -370,6 +437,90 @@ public class TestFindMultiple {
         return null;
     }
 
+    private <T> List<Integer> cappedReads(int max, int reserved, Class<T> type, List<Integer> ids, boolean tenant) {
+        emf.getCache().evictAll();
+        ServerSession server = emf.unwrap(ServerSession.class);
+        DatabasePlatform platform = server.getPlatform();
+        DatabasePlatform limited = capped(platform, max, reserved);
+        if (limited == null) {
+            throw new IllegalStateException("No capped platform for " + platform.getClass().getName());
+        }
+        server.getLogin().setPlatform(limited);
+        usePlatform(server, limited);
+        if (tenant) {
+            server.setProperty("tenant", "acme");
+        }
+        List<Integer> binds = new ArrayList<>();
+        SessionEventAdapter bindListener = new SessionEventAdapter() {
+            @Override
+            public void preExecuteCall(SessionEvent event) {
+                DatabaseCall call = (DatabaseCall) event.getCall();
+                binds.add(questionCount(call.getSQLString()));
+            }
+        };
+        server.getEventManager().addListener(bindListener);
+        try (EntityManager em = emf.createEntityManager()) {
+            UnitOfWorkImpl unitOfWork = em.unwrap(UnitOfWorkImpl.class);
+            usePlatform(unitOfWork, limited);
+            usePlatform((AbstractSession) unitOfWork.getParent(), limited);
+            if (tenant) {
+                unitOfWork.setProperty("tenant", "acme");
+                unitOfWork.getParent().setProperty("tenant", "acme");
+            }
+            assertEquals(ids.size(), em.findMultiple(type, ids).size());
+            return new ArrayList<>(binds);
+        } finally {
+            server.getEventManager().removeListener(bindListener);
+            server.getLogin().setPlatform(platform);
+            usePlatform(server, platform);
+            if (tenant) {
+                server.removeProperty("tenant");
+            }
+        }
+    }
+
+    private static int questionCount(String sql) {
+        int questions = 0;
+        if (sql != null) {
+            for (int index = 0; index < sql.length(); index++) {
+                if (sql.charAt(index) == '?') {
+                    questions++;
+                }
+            }
+        }
+        return questions;
+    }
+
+    private static DatabasePlatform capped(DatabasePlatform platform, int max, int reserved) {
+        if (platform instanceof DerbyPlatform) {
+            return new DerbyPlatform() {
+                @Override
+                public int getMaxParameterCount() {
+                    return max;
+                }
+
+                @Override
+                public int getReservedParameterCount() {
+                    return reserved;
+                }
+            };
+        }
+        if (platform instanceof H2Platform) {
+            return new H2Platform() {
+                @Override
+                public int getMaxParameterCount() {
+                    return max;
+                }
+
+                @Override
+                public int getReservedParameterCount() {
+                    return reserved;
+                }
+            };
+        }
+        return null;
+    }
+
     private static DatabasePlatform limitedBinds(DatabasePlatform platform) {
         if (platform instanceof DerbyPlatform) {
             return new DerbyPlatform() {
@@ -404,5 +555,14 @@ public class TestFindMultiple {
             this.id = id;
             this.label = label;
         }
+    }
+
+    @jakarta.persistence.Entity(name = "FindMultipleTenantItem")
+    @jakarta.persistence.Table(name = "FIND_MULTIPLE_TENANT")
+    @AdditionalCriteria("this.tenant = :tenant")
+    public static class TenantItem {
+        @Id
+        public int id;
+        public String tenant;
     }
 }

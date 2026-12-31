@@ -67,6 +67,7 @@ import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PessimisticLockException;
 import jakarta.persistence.Query;
+import jakarta.persistence.QueryTimeoutException;
 import jakarta.persistence.RefreshOption;
 import jakarta.persistence.Statement;
 import jakarta.persistence.StatementOrTypedQuery;
@@ -3670,51 +3671,81 @@ public class EntityManagerImpl implements JpaEntityManager {
         if (ids == null) {
             throw new IllegalArgumentException("Identifiers must not be null");
         }
+        FindOptionUtils.Options parsed = FindOptionUtils.parse(getQueryHints(entityClass, OperationType.FIND), options);
+        AbstractSession session = this.databaseSession;
+        ClassDescriptor descriptor = session.getDescriptor(entityClass);
+        if (descriptor == null || descriptor.isDescriptorTypeAggregate()) {
+            throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[] {entityClass}));
+        }
+        if (!descriptor.shouldBeReadOnly() || !descriptor.isSharedIsolation()) {
+            session = (AbstractSession) getActiveSession();
+        } else {
+            session = (AbstractSession) getReadOnlySession();
+        }
+        if (descriptor.hasTablePerMultitenantPolicy()) {
+            descriptor = session.getDescriptor(entityClass);
+        }
+        Map<String, Object> properties = new HashMap<>();
+        if (parsed.properties() != null) {
+            properties.putAll(parsed.properties());
+        }
+        EntityManagerFactoryProvider.translateOldProperties(properties, this.databaseSession);
+        if (graph != null) {
+            properties.put(QueryHints.JPA_LOAD_GRAPH, graph);
+        }
+        MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+        EntityNotFoundException missing = null;
         List<T> results;
         try {
-            FindOptionUtils.Options parsed = FindOptionUtils.parse(getQueryHints(entityClass, OperationType.FIND), options);
-            AbstractSession session = this.databaseSession;
-            ClassDescriptor descriptor = session.getDescriptor(entityClass);
-            if (descriptor == null || descriptor.isDescriptorTypeAggregate()) {
-                throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[] {entityClass}));
-            }
-            if (!descriptor.shouldBeReadOnly() || !descriptor.isSharedIsolation()) {
-                session = (AbstractSession) getActiveSession();
-            } else {
-                session = (AbstractSession) getReadOnlySession();
-            }
-            if (descriptor.hasTablePerMultitenantPolicy()) {
-                descriptor = session.getDescriptor(entityClass);
-            }
-            Map<String, Object> properties = new HashMap<>();
-            if (parsed.properties() != null) {
-                properties.putAll(parsed.properties());
-            }
-            EntityManagerFactoryProvider.translateOldProperties(properties, this.databaseSession);
-            if (graph != null) {
-                properties.put(QueryHints.JPA_LOAD_GRAPH, graph);
-            }
             if (checkForTransaction(false) != null
                     || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, properties, session)) {
-                MultipleIdFind.validateIdentifiers(descriptor, session, ids);
                 if (parsed.lockModeType() != null && parsed.lockModeType() != LockModeType.NONE) {
                     checkForTransaction(true);
                 }
                 results = new ArrayList<>(ids.size());
                 for (Object id : ids) {
-                    results.add(graph == null ? find(entityClass, id, options) : find(graph, id, options));
+                    T value = graph == null ? find(entityClass, id, options) : find(graph, id, options);
+                    if (requirePresent && value == null) {
+                        missing = new EntityNotFoundException("No entity exists for the requested identifier");
+                        break;
+                    }
+                    results.add(value);
                 }
             } else {
-                ClassDescriptor entityDescriptor = descriptor;
-                AbstractSession entitySession = session;
-                results = MultipleIdFind.load(entitySession, entityClass, entityDescriptor, ids, parsed.lockModeType(),
-                        properties, false, true, query -> entitySession.executeQuery(query));
+                results = new ArrayList<>(ids.size());
+                for (int index = 0; index < ids.size(); index++) {
+                    results.add(null);
+                }
+                List<Object> misses = new ArrayList<>();
+                List<Integer> missAt = new ArrayList<>();
+                for (int index = 0; index < ids.size(); index++) {
+                    Object id = ids.get(index);
+                    if (MultipleIdFind.isFullCacheHit(session, descriptor, entityClass, id, parsed.lockModeType(), properties)) {
+                        results.set(index, graph == null ? find(entityClass, id, options) : find(graph, id, options));
+                    } else {
+                        misses.add(id);
+                        missAt.add(index);
+                    }
+                }
+                if (!misses.isEmpty()) {
+                    AbstractSession entitySession = session;
+                    List<T> loaded = MultipleIdFind.load(entitySession, entityClass, descriptor, misses, parsed.lockModeType(),
+                            properties, false, false, true, query -> entitySession.executeQuery(query));
+                    for (int index = 0; index < loaded.size(); index++) {
+                        results.set(missAt.get(index), loaded.get(index));
+                    }
+                }
             }
         } catch (LockTimeoutException exception) {
+            throw exception;
+        } catch (QueryTimeoutException exception) {
             throw exception;
         } catch (RuntimeException exception) {
             setRollbackOnly();
             throw exception;
+        }
+        if (missing != null) {
+            throw missing;
         }
         if (requirePresent) {
             for (T value : results) {

@@ -59,6 +59,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
@@ -143,6 +144,24 @@ public class TestFindTimeout {
     @Test
     public void agentFindMultiple() {
         assertAgentTimeouts(agent -> assertEquals(2, agent.findMultiple(Item.class, List.of(1, 2), TIMEOUT).size()), 3000);
+    }
+
+    @Test
+    public void agentStatementTimeout() {
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.getTransaction().begin();
+            try {
+                assertThrows(QueryTimeoutException.class,
+                        () -> agent.findMultiple(SlowItem.class, List.of(1), Timeout.seconds(1)));
+                assertFalse(agent.getTransaction().getRollbackOnly());
+                assertNotNull(agent.find(Item.class, 1));
+                agent.getTransaction().commit();
+            } finally {
+                if (agent.getTransaction().isActive()) {
+                    agent.getTransaction().rollback();
+                }
+            }
+        }
     }
 
     @Test

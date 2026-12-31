@@ -15,12 +15,15 @@ import java.util.List;
 import java.util.stream.IntStream;
 
 import jakarta.persistence.CacheStoreMode;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityAgent;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.EntityNotFoundException;
 import jakarta.persistence.Id;
+import jakarta.persistence.PostLoad;
 import jakarta.persistence.Table;
 
 import org.eclipse.persistence.jpa.entityagent.model.AgentAddress;
@@ -38,6 +41,7 @@ import org.junit.runner.RunWith;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -46,7 +50,8 @@ import static org.junit.Assert.assertTrue;
 public class TestMultipleReadConsistency {
     @Emf(createTables = DDLGen.DROP_CREATE,
             classes = {BatchItem.class, AgentRecord.class, AgentTarget.class, AgentSpecialRecord.class,
-                    AgentCacheRecord.class, MissingInCallback.class},
+                    AgentCacheRecord.class, MissingInCallback.class, LoadedCents.class, RecordHost.class,
+                    TaggedRow.class},
             properties = @Property(name = "jakarta.persistence.validation.mode", value = "NONE"))
     private EntityManagerFactory emf;
 
@@ -94,6 +99,65 @@ public class TestMultipleReadConsistency {
                 assertNull(em.findMultiple(BatchItem.class, List.of(602)).get(0));
             } finally {
                 em.getTransaction().rollback();
+            }
+        }
+    }
+
+    @Test
+    public void postLoadStartsWithOriginalData() {
+        var row = new LoadedCents();
+        row.id = 630;
+        row.cents = 100;
+        emf.runInTransaction(em -> em.persist(row));
+        emf.getCache().evictAll();
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            var rows = agent.findMultiple(LoadedCents.class, List.of(630, 630));
+            assertNotSame(rows.get(0), rows.get(1));
+            assertEquals(110, rows.get(0).cents);
+            assertEquals(110, rows.get(1).cents);
+        }
+    }
+
+    @Test
+    public void detachedCollections() {
+        var row = new TaggedRow();
+        row.id = 621;
+        row.tags.add("red");
+        emf.runInTransaction(em -> em.persist(row));
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            var rows = agent.findMultiple(TaggedRow.class, List.of(621, 621));
+            assertNotSame(rows.get(0).tags, rows.get(1).tags);
+            rows.get(0).tags.clear();
+            assertEquals(List.of("red"), rows.get(1).tags);
+        }
+    }
+
+    @Test
+    public void recordEmbeddable() {
+        emf.runInTransaction(em -> em.persist(new RecordHost(622, "Rome")));
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            var rows = agent.findMultiple(RecordHost.class, List.of(622, 622));
+            assertNotSame(rows.get(0), rows.get(1));
+            assertNotSame(rows.get(0).address, rows.get(1).address);
+            assertEquals("Rome", rows.get(0).address.city());
+            assertEquals("Rome", rows.get(1).address.city());
+        }
+    }
+
+    @Test
+    public void agentCallbackFailureMarksRollback() {
+        var row = new MissingInCallback();
+        row.id = 614;
+        emf.runInTransaction(em -> em.persist(row));
+        emf.getCache().evictAll();
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.getTransaction().begin();
+            try {
+                assertThrows(EntityNotFoundException.class,
+                        () -> agent.findMultiple(MissingInCallback.class, List.of(614)));
+                assertTrue(agent.getTransaction().getRollbackOnly());
+            } finally {
+                agent.getTransaction().rollback();
             }
         }
     }
@@ -186,5 +250,51 @@ public class TestMultipleReadConsistency {
         public void loaded() {
             throw new EntityNotFoundException("missing relation");
         }
+    }
+
+    @Entity(name = "ReviewLoadedCents")
+    @Table(name = "REVIEW_LOADED_CENTS")
+    public static class LoadedCents {
+        @Id
+        public int id;
+        public int cents;
+
+        @PostLoad
+        public void loaded() {
+            cents += 10;
+        }
+    }
+
+    @Embeddable
+    public record CityAddress(String city) {
+    }
+
+    @Entity(name = "ReviewRecordHost")
+    @Table(name = "REVIEW_RECORD_HOST")
+    public static class RecordHost {
+        @Id
+        public int id;
+        @Embedded
+        public CityAddress address;
+
+        public RecordHost() {
+        }
+
+        RecordHost(int id, String city) {
+            this.id = id;
+            this.address = new CityAddress(city);
+        }
+    }
+
+    @Entity(name = "ReviewTaggedRow")
+    @Table(name = "REVIEW_TAGGED_ROW")
+    public static class TaggedRow {
+        @Id
+        public int id;
+        @jakarta.persistence.ElementCollection(fetch = jakarta.persistence.FetchType.EAGER)
+        @jakarta.persistence.CollectionTable(name = "REVIEW_TAGGED_ROW_TAG",
+                joinColumns = @jakarta.persistence.JoinColumn(name = "ROW_ID"))
+        @jakarta.persistence.Column(name = "TAG_VALUE")
+        public List<String> tags = new java.util.ArrayList<>();
     }
 }

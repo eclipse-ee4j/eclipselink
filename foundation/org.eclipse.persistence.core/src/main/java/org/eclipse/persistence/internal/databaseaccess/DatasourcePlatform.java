@@ -1208,4 +1208,26 @@ public class DatasourcePlatform implements Platform {
         return 0;
     }
 
+    /**
+     * INTERNAL:
+     * Parameters reserved outside the SQL text. 0 except where a driver RPC steals slots.
+     */
+    public int getReservedParameterCount() {
+        return 0;
+    }
+
+    /**
+     * INTERNAL:
+     * Usable SQL markers in one statement. 0 means this platform does not cap the batch.
+     * {@code additionalBinds} counts markers that are not primary-key values.
+     */
+    public int maximumStatementParameters(int additionalBinds) {
+        int max = getMaxParameterCount();
+        if (max <= 0) {
+            return 0;
+        }
+        int usable = max - getReservedParameterCount() - Math.max(0, additionalBinds);
+        return Math.max(1, usable);
+    }
+
 }

@@ -1806,4 +1806,22 @@ public class TestEntityGraphFetchOptions {
             }
         }
     }
+
+    @Test
+    public void managedMixedGraph() throws Exception {
+        try (EntityManagerFactory factory = configuration("mixed-graph", true).createEntityManagerFactory()) {
+            try (EntityManager warm = factory.createEntityManager()) {
+                assertNotNull(warm.find(GraphFetchRoot.class, 1));
+            }
+            try (EntityManager manager = factory.createEntityManager()) {
+                EntityGraph<GraphFetchRoot> graph = emptyGraph(factory);
+                graph.addAttributeNode("many").addOption(FetchType.LAZY);
+                graph.addAttributeNode("lazy").addOption(FetchType.EAGER);
+                GraphFetchRoot root = manager.findMultiple(graph, List.of(1)).get(0);
+                assertSame(root, manager.find(GraphFetchRoot.class, 1));
+                assertTrue(factory.getPersistenceUnitUtil().isLoaded(root, "lazy"));
+                assertFalse(factory.getPersistenceUnitUtil().isLoaded(root, "many"));
+            }
+        }
+    }
 }

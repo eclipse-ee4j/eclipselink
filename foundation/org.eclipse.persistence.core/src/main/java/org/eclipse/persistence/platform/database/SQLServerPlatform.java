@@ -384,6 +384,12 @@ public class SQLServerPlatform extends DatabasePlatform {
         return 2100;
     }
 
+    /** Microsoft JDBC 13.6.3 rejects 2099 markers while 2100 is the server RPC maximum. */
+    @Override
+    public int getReservedParameterCount() {
+        return 2;
+    }
+
     /**
      * This method is used to print the required output parameter token for the
      * specific platform.  Used when stored procedures are created.
