@@ -3818,7 +3818,17 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                     for (int index = 0; index < size; index++) {
                         ModifyAllQuery query = this.modifyAllQueries.get(index);
                         query.setSession(this.parent);// ensure the query knows which cache to update
-                        query.mergeChangesIntoSharedCache();
+                        ClassDescriptor queryDescriptor = getDescriptor(query.getReferenceClass());
+                        if (classesChanged.contains(query.getReferenceClass())
+                                && query.getCacheUsage() == ModifyAllQuery.INVALIDATE_CACHE
+                                && !query.shouldStoreBypassCache()
+                                && queryDescriptor != null
+                                && queryDescriptor.isProtectedIsolation()) {
+                            this.parent.getIdentityMapAccessor().invalidateObjects(null, query.getReferenceClass(),
+                                    query.getTranslationRow(), true);
+                        } else {
+                            query.mergeChangesIntoSharedCache();
+                        }
                     }
                 }
 

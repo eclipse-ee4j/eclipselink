@@ -22,9 +22,11 @@ import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.expressions.ExpressionIterator;
 import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.expressions.RelationExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.queries.DatabaseQueryMechanism;
 import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
@@ -267,8 +269,8 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                         QueryKeyExpression key = (QueryKeyExpression) each;
                         DatabaseMapping mapping = mappingFor(key, descriptor);
                         if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
-                            // A root single-column foreign key that is the target id can still be selective.
-                            if (!answersFromProtectedForeignKey(key, mapping)) {
+                            // Only a top-level IN on that foreign key can be answered from the cache key.
+                            if (!isDirectInOf(selectionCriteria, key) || !answersFromProtectedForeignKey(key, mapping)) {
                                 navigates[0] = true;
                             }
                         }
@@ -308,6 +310,18 @@ public abstract class ModifyAllQuery extends ModifyQuery {
             }
         }
         return mapping;
+    }
+
+    /**
+     * True when the whole predicate is {@code key IN ...}. Equality, a range, and
+     * {@code key.id} still go through class invalidation.
+     */
+    private static boolean isDirectInOf(Expression selectionCriteria, QueryKeyExpression key) {
+        if (!(selectionCriteria instanceof RelationExpression relation) || relation.getFirstChild() != key) {
+            return false;
+        }
+        ExpressionOperator operator = relation.getOperator();
+        return operator != null && operator.getSelector() == ExpressionOperator.In;
     }
 
     /**
