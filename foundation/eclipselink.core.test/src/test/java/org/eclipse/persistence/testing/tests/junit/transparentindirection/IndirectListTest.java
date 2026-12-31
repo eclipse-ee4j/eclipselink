@@ -701,6 +701,14 @@ public class IndirectListTest {
     }
 
     @Test
+    public void testRetainAllReportsIndexes() {
+        list.retainAll(List.of("one", "five", "nine"));
+        assertTrue(testList.retainAll(List.of("one", "five", "nine")));
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
     public void testSortSortedList() {
         list.sort(null);
         testList.sort(null);

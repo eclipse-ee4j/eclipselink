@@ -826,13 +826,15 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
             boolean hasChanged = false;
-            Iterator<E> objects = getDelegate().iterator();
-            while (objects.hasNext()) {
-                E object = objects.next();
-                if (!c.contains(object)) {
-                    objects.remove();
+            List<E> elements = getDelegate();
+            int index = 0;
+            while (index < elements.size()) {
+                if (c.contains(elements.get(index))) {
+                    index++;
+                } else {
+                    // The event needs the index for a list with an order column.
+                    remove(index);
                     hasChanged = true;
-                    raiseRemoveChangeEvent(object, null);
                 }
             }
             return hasChanged;

@@ -130,6 +130,12 @@ public class TestOrderedListChanges {
         check(list -> ((Vector<?>) list).setSize(1));
     }
 
+    @Test
+    public void testRetainAll() {
+        check(list -> list.retainAll(List.of(list.get(0), list.get(2))));
+        check(list -> list.retainAll(List.of(list.get(2))));
+    }
+
     /**
      * Without an order column a new order of the same elements is not a change.
      */
