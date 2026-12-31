@@ -5008,9 +5008,6 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 // Bug 276362 - set the CacheKey's read time (re-validating the CacheKey) before buildAttributesIntoObject is called
                 cacheKey.setReadTime(query.getExecutionTime());
                 concreteDescriptor.getObjectBuilder().buildAttributesIntoObject(domainObject, cacheKey, databaseRow, query, joinManager, fetchGroup, true, session);
-                if (concreteDescriptor.isProtectedIsolation()) {
-                    concreteDescriptor.getObjectBuilder().cacheForeignKeyValues(databaseRow, cacheKey, session);
-                }
             }
         }
         if (session.getProject().allowExtendedCacheLogging() && cacheKey != null && cacheKey.getObject() != null) {

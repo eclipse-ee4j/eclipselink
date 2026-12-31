@@ -204,11 +204,13 @@ public class DeleteAllQuery extends ModifyAllQuery {
                 throw exception;
             }
         } else {
+            readAffectedOwnerIds();
             if (this.isInMemoryOnly) {
                 result = 0;
             } else {
                 result = this.queryMechanism.deleteAll();// fire the SQL to the database
             }
+            bindAffectedOwnerIds();
             mergeChangesIntoSharedCache();
         }
 

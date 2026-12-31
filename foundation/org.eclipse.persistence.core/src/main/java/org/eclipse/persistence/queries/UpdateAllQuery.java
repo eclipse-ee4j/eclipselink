@@ -169,7 +169,9 @@ public class UpdateAllQuery extends ModifyAllQuery {
      */
     @Override
     public Object executeDatabaseQuery() throws DatabaseException {
+        readAffectedOwnerIds();
         result = getQueryMechanism().updateAll();// fire the SQL to the database
+        bindAffectedOwnerIds();
         mergeChangesIntoSharedCache();
         return result;
     }

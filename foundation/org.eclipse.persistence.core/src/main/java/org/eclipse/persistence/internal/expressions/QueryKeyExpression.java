@@ -1314,6 +1314,13 @@ public class QueryKeyExpression extends ObjectExpression {
             mapping = descriptor.getObjectBuilder().getMappingForAttributeName(mapping.getAttributeName());
         }
 
+        // A raw foreign-key value is not the target entity. Do not read its attributes.
+        if (object != null && descriptor != null && !descriptor.getJavaClass().isInstance(object)) {
+            if (!(mapping.isPrimaryKeyMapping() && parentTargetIsThisField(mapping))) {
+                return null;
+            }
+        }
+
         //fetch group support
         if (descriptor.hasFetchGroupManager()) {
             FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
