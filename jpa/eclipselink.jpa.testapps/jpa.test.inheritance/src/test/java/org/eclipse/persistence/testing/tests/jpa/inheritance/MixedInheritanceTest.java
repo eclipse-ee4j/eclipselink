@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -17,13 +18,17 @@
 package org.eclipse.persistence.testing.tests.jpa.inheritance;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.Query;
 import junit.framework.Test;
 import junit.framework.TestSuite;
+import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
+import org.eclipse.persistence.testing.models.jpa.inheritance.Engineer;
 import org.eclipse.persistence.testing.models.jpa.inheritance.InheritanceTableCreator;
 import org.eclipse.persistence.testing.models.jpa.inheritance.MacBook;
 import org.eclipse.persistence.testing.models.jpa.inheritance.MacBookPro;
 import org.eclipse.persistence.testing.models.jpa.inheritance.MudTireInfo;
+import org.eclipse.persistence.testing.models.jpa.inheritance.Person;
 import org.eclipse.persistence.testing.models.jpa.inheritance.RockTireInfo;
 import org.eclipse.persistence.testing.models.jpa.inheritance.SubclassEntityJoined;
 import org.eclipse.persistence.testing.models.jpa.inheritance.SubclassEntitySingleTable;
@@ -35,7 +40,9 @@ import org.eclipse.persistence.testing.models.jpa.inheritance.TireRating;
 import org.eclipse.persistence.testing.models.jpa.inheritance.TireRatingComment;
 import org.eclipse.persistence.testing.models.jpa.inheritance.listeners.TireInfoListener;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.function.Consumer;
 
 public class MixedInheritanceTest extends JUnitTestCase {
     private static int mudTireId;
@@ -74,6 +81,7 @@ public class MixedInheritanceTest extends JUnitTestCase {
         suite.addTest(new MixedInheritanceTest("testCreateNewJoinedTableSubclass"));
         suite.addTest(new MixedInheritanceTest("testCreateNewSingleTableSubclass"));
         suite.addTest(new MixedInheritanceTest("testCreateNewTablePerClassSubclass"));
+        suite.addTest(new MixedInheritanceTest("testUnitOfWorkReleasedAfterJoinedRead"));
 
         return suite;
     }
@@ -405,4 +413,57 @@ public class MixedInheritanceTest extends JUnitTestCase {
         }
     }
 
+    /**
+     * The calls that read the tables of each subclass are cached with the prepared query, which the session keeps.
+     * They must not keep the unit of work of an execution in memory.
+     */
+    public void testUnitOfWorkReleasedAfterJoinedRead() throws InterruptedException {
+        Engineer engineer = new Engineer();
+        engineer.setName("Leak");
+        EntityManager em = createEntityManager();
+        try {
+            beginTransaction(em);
+            em.persist(engineer);
+            commitTransaction(em);
+        } finally {
+            closeEntityManager(em);
+        }
+        Object id = engineer.getId();
+
+        // The first execution prepares the calls, the second one uses the cached calls.
+        for (int execution = 1; execution <= 2; execution++) {
+            assertUnitOfWorkReleased("find " + execution,
+                    reader -> assertTrue(reader.find(Person.class, id) instanceof Engineer));
+            assertUnitOfWorkReleased("one result " + execution, reader -> {
+                Query query = reader.createQuery("SELECT p FROM Person p WHERE p.id = :id");
+                assertTrue(query.setParameter("id", id).getSingleResult() instanceof Engineer);
+            });
+            assertUnitOfWorkReleased("result list " + execution, reader -> {
+                Query query = reader.createQuery("SELECT p FROM Person p WHERE p.name = :name");
+                assertEquals(1, query.setParameter("name", "Leak").getResultList().size());
+            });
+        }
+    }
+
+    private void assertUnitOfWorkReleased(String message, Consumer<EntityManager> reader) throws InterruptedException {
+        clearCache();
+        WeakReference<Object> unitOfWork = readInNewEntityManager(reader);
+        clearCache();
+        for (int i = 0; i < 100 && unitOfWork.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertNull("The unit of work of a closed entity manager is still referenced: " + message, unitOfWork.get());
+    }
+
+    // A method of its own, so that no local variable keeps the entity manager.
+    private WeakReference<Object> readInNewEntityManager(Consumer<EntityManager> reader) {
+        EntityManager em = createEntityManager();
+        try {
+            reader.accept(em);
+            return new WeakReference<>(JpaHelper.getEntityManager(em).getUnitOfWork());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
 }
