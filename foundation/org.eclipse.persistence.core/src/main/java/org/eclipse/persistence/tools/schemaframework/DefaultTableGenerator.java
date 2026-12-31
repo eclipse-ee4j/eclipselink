@@ -676,7 +676,8 @@ public class DefaultTableGenerator {
         } else if (mapping.getFieldClassification().getName().equals("java.sql.Clob")) {
             //allow the platform to figure out what database field type gonna be used.
             //For example, Oracle9 will generate CLOB type. SQL Server generates TEXT.
-            getFieldDefFromDBField(mapping.getField()).setType(Character[].class);
+            //HANA maps Character[] to NVARCHAR, which is right for an ordinary array but not for a LOB.
+            getFieldDefFromDBField(mapping.getField()).setType(databasePlatform.isHANA() ? java.sql.Clob.class : Character[].class);
         }
     }
 
