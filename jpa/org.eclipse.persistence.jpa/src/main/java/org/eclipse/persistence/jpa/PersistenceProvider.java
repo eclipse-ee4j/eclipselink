@@ -518,13 +518,14 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                 synchronized(emSetupImpl) {
                     if(emSetupImpl.isUndeployed()) {
                         undeployed = true;
-                    } else if (emSetupImpl.takeOverClassTransformerPredeploy()) {
+                    } else if (emSetupImpl.takeOverClassTransformerPredeploy(info, nonNullProperties)) {
                         // getClassTransformer predeployed emSetupImpl for this very factory, which is
                         // counted already, and its transformer went to the container from there: there is
-                        // neither anything to count nor a transformer to add.
+                        // neither anything to count nor a transformer to add. The incoming descriptor was
+                        // checked before the handoff was accepted.
                     } else {
                         // emSetupImpl has been already predeployed, predeploy will just increment factoryCount.
-                        transformer = emSetupImpl.predeploy(emSetupImpl.getPersistenceUnitInfo(), nonNullProperties);
+                        transformer = emSetupImpl.predeploy(info, nonNullProperties);
                     }
                 }
                 if(undeployed) {

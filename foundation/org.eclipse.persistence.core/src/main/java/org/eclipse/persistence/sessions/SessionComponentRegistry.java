@@ -412,11 +412,26 @@ public final class SessionComponentRegistry {
     }
 
     private static String componentClassName(Map<?, ?> properties, String propertyKey) {
-        Object raw = properties.get(propertyKey);
+        Object raw = configuredValue(properties, propertyKey);
         if (raw == null) {
             return null;
         }
         return raw instanceof String ? (String) raw : String.valueOf(raw);
+    }
+
+    /** A Properties default is part of the requested value. Map.get does not see it. */
+    private static Object configuredValue(Map<?, ?> properties, String propertyKey) {
+        if (properties == null) {
+            return null;
+        }
+        Object direct = properties.get(propertyKey);
+        if (direct != null) {
+            return direct;
+        }
+        if (properties instanceof java.util.Properties propertiesWithDefaults) {
+            return propertiesWithDefaults.getProperty(propertyKey);
+        }
+        return null;
     }
 
     private static Class<?> validateComponentClass(Class<?> role, String propertyKey, Class<?> concreteType,
