@@ -535,7 +535,14 @@ public class QueryKeyExpression extends ObjectExpression {
             return PROTECTED_FIELD_ABSENT;
         }
         CacheKey cacheKey = protectedCacheKey(object, session);
-        if (cacheKey == null || !cacheKey.hasProtectedForeignKeys()) {
+        if (cacheKey == null) {
+            // The cache key belongs to the owning entity, not this embeddable.
+            if (mapping.getDescriptor() != null && mapping.getDescriptor().isAggregateDescriptor()) {
+                throw QueryException.cannotConformExpression();
+            }
+            return PROTECTED_FIELD_ABSENT;
+        }
+        if (!cacheKey.hasProtectedForeignKeys()) {
             return PROTECTED_FIELD_ABSENT;
         }
         AbstractRecord keys = cacheKey.getProtectedForeignKeys();
@@ -543,18 +550,47 @@ public class QueryKeyExpression extends ObjectExpression {
         if (fields == null || fields.isEmpty()) {
             return PROTECTED_FIELD_ABSENT;
         }
-        if (fields.size() == 1) {
-            return protectedFieldValue(keys, fields.get(0));
+        // A list of foreign-key columns is not a set of alternative values.
+        if (fields.size() != 1 || !targetFieldIsPrimaryKey(mapping)) {
+            throw QueryException.cannotConformExpression();
         }
-        List<Object> values = new ArrayList<>(fields.size());
-        for (DatabaseField field : fields) {
-            Object value = protectedFieldValue(keys, field);
-            if (value == PROTECTED_FIELD_ABSENT) {
-                return PROTECTED_FIELD_ABSENT;
-            }
-            values.add(value);
+        return protectedFieldValue(keys, fields.get(0));
+    }
+
+    /**
+     * The source value is the target id only when the one join column is that id.
+     */
+    private boolean parentTargetIsThisField(DatabaseMapping primaryKeyMapping) {
+        if (!(this.baseExpression instanceof QueryKeyExpression parent)) {
+            return false;
         }
-        return values;
+        DatabaseMapping parentMapping = parent.getMapping();
+        if (!(parentMapping instanceof OneToOneMapping oneToOne) || !oneToOne.isForeignKeyRelationship()) {
+            return false;
+        }
+        Map<DatabaseField, DatabaseField> sourceToTarget = oneToOne.getSourceToTargetKeyFields();
+        if (sourceToTarget.size() != 1) {
+            return false;
+        }
+        DatabaseField targetField = sourceToTarget.values().iterator().next();
+        DatabaseField idField = primaryKeyMapping.getField();
+        return targetField != null && idField != null && targetField.equals(idField);
+    }
+
+    private static boolean targetFieldIsPrimaryKey(ForeignReferenceMapping mapping) {
+        if (!(mapping instanceof OneToOneMapping oneToOne) || !oneToOne.isForeignKeyRelationship()) {
+            return false;
+        }
+        Map<DatabaseField, DatabaseField> sourceToTarget = oneToOne.getSourceToTargetKeyFields();
+        if (sourceToTarget.size() != 1) {
+            return false;
+        }
+        DatabaseField targetField = sourceToTarget.values().iterator().next();
+        if (targetField == null || oneToOne.getReferenceDescriptor() == null) {
+            return false;
+        }
+        List<DatabaseField> primaryKeys = oneToOne.getReferenceDescriptor().getPrimaryKeyFields();
+        return primaryKeys != null && primaryKeys.size() == 1 && targetField.equals(primaryKeys.get(0));
     }
 
     private static Object protectedFieldValue(AbstractRecord keys, DatabaseField field) {
@@ -1265,9 +1301,12 @@ public class QueryKeyExpression extends ObjectExpression {
         // class with its own.
         DatabaseMapping mapping = this.mapping;
         ClassDescriptor descriptor = mapping.getDescriptor();
-        // The parent relationship already returned the foreign-key field.
+        // The parent value is that foreign key only when the join column is this id.
         if (mapping.isAbstractColumnMapping() && object != null && descriptor != null
                 && !descriptor.getJavaClass().isInstance(object) && mapping.isPrimaryKeyMapping()) {
+            if (!parentTargetIsThisField(mapping)) {
+                throw QueryException.cannotConformExpression();
+            }
             return object;
         }
         if (descriptor.hasInheritance() && (descriptor.getJavaClass() != object.getClass())) {

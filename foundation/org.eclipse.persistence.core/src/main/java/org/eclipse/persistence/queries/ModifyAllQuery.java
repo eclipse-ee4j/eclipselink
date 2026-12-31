@@ -32,8 +32,10 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
-import org.eclipse.persistence.mappings.ObjectReferenceMapping;
+import org.eclipse.persistence.mappings.OneToOneMapping;
 
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -262,26 +264,19 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                         return;
                     }
                     if (each.isQueryKeyExpression()) {
-                        DatabaseMapping mapping = mappingFor((QueryKeyExpression) each, descriptor);
+                        QueryKeyExpression key = (QueryKeyExpression) each;
+                        DatabaseMapping mapping = mappingFor(key, descriptor);
                         if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
-                            // A source foreign key is stored on the cache key. In-memory
-                            // conform can still be selective for that predicate, including IN.
-                            if (!(mapping.isObjectReferenceMapping()
-                                    && ((ObjectReferenceMapping) mapping).isForeignKeyRelationship())) {
+                            // A root single-column foreign key that is the target id can still be selective.
+                            if (!answersFromProtectedForeignKey(key, mapping)) {
                                 navigates[0] = true;
                             }
                         }
                     } else if (each.isFieldExpression() && foreignKeys != null) {
                         DatabaseField field = ((FieldExpression) each).getField();
                         if (field != null && foreignKeys.contains(field)) {
-                            // An uncached collection can use a directly mapped owner ID as its source key.
                             DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForField(field);
-                            if (mapping != null && mapping.isObjectReferenceMapping()
-                                    && ((ObjectReferenceMapping) mapping).isForeignKeyRelationship()) {
-                                // Source foreign key is on the cache key. Stay selective.
-                            } else {
-                                navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
-                            }
+                            navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
                         }
                     }
                 }
@@ -313,6 +308,29 @@ public abstract class ModifyAllQuery extends ModifyQuery {
             }
         }
         return mapping;
+    }
+
+    /**
+     * True only when the cache key holds the target's id for this root reference.
+     */
+    private static boolean answersFromProtectedForeignKey(QueryKeyExpression key, DatabaseMapping mapping) {
+        Expression base = key.getBaseExpression();
+        if (base == null || !base.isExpressionBuilder()) {
+            return false;
+        }
+        if (!(mapping instanceof OneToOneMapping oneToOne) || !oneToOne.isForeignKeyRelationship()) {
+            return false;
+        }
+        Map<DatabaseField, DatabaseField> sourceToTarget = oneToOne.getSourceToTargetKeyFields();
+        if (sourceToTarget.size() != 1) {
+            return false;
+        }
+        DatabaseField targetField = sourceToTarget.values().iterator().next();
+        if (targetField == null || oneToOne.getReferenceDescriptor() == null) {
+            return false;
+        }
+        List<DatabaseField> primaryKeys = oneToOne.getReferenceDescriptor().getPrimaryKeyFields();
+        return primaryKeys != null && primaryKeys.size() == 1 && targetField.equals(primaryKeys.get(0));
     }
 
     /**

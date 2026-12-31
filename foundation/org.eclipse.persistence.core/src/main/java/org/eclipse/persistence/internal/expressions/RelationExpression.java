@@ -31,6 +31,8 @@ import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.queries.ReportQuery;
 
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -281,9 +283,26 @@ public class RelationExpression extends CompoundExpression {
             return true;
         }
         if (left instanceof Number leftNumber && right instanceof Number rightNumber) {
-            return leftNumber.longValue() == rightNumber.longValue();
+            return exactNumber(leftNumber).compareTo(exactNumber(rightNumber)) == 0;
         }
         return false;
+    }
+
+    /**
+     * {@code longValue()} makes 1.10 and 1.20 the same id. Integral numbers
+     * still match across wrapper types. Anything else cannot be conformed.
+     */
+    private static BigDecimal exactNumber(Number number) {
+        if (number instanceof BigDecimal decimal) {
+            return decimal;
+        }
+        if (number instanceof BigInteger integer) {
+            return new BigDecimal(integer);
+        }
+        if (number instanceof Long || number instanceof Integer || number instanceof Short || number instanceof Byte) {
+            return BigDecimal.valueOf(number.longValue());
+        }
+        throw QueryException.cannotConformExpression();
     }
 
     private static Object unwrapId(Object value) {
@@ -315,11 +334,46 @@ public class RelationExpression extends CompoundExpression {
                 }
                 continue;
             }
-            if (valuesMatchByPrimaryKey(left, each, session)) {
+            if (valuesMatchByPrimaryKey(left, each, session) || mappedObjectsMatch(left, each, session)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /**
+     * {@code valuesMatchByPrimaryKey} is false for every pair of mapped objects
+     * so equality can keep its own path. That false is not a miss from an IN list.
+     */
+    private static boolean mappedObjectsMatch(Object left, Object right, AbstractSession session) {
+        if (left == null || right == null || session == null || left.getClass() != right.getClass()) {
+            return false;
+        }
+        ClassDescriptor descriptor = session.getDescriptor(left.getClass());
+        if (descriptor == null || session.getDescriptor(right.getClass()) == null) {
+            return false;
+        }
+        if (descriptor.isAggregateDescriptor()) {
+            throw QueryException.cannotConformExpression();
+        }
+        Object leftPrimaryKey = primaryKey(descriptor, left, session);
+        Object rightPrimaryKey = primaryKey(descriptor, right, session);
+        return leftPrimaryKey.equals(rightPrimaryKey);
+    }
+
+    private static Object primaryKey(ClassDescriptor descriptor, Object value, AbstractSession session) {
+        Object key;
+        try {
+            key = descriptor.getObjectBuilder().extractPrimaryKeyFromObject(value, session);
+        } catch (QueryException queryException) {
+            throw queryException;
+        } catch (RuntimeException unavailable) {
+            throw QueryException.cannotConformExpression();
+        }
+        if (key == null) {
+            throw QueryException.cannotConformExpression();
+        }
+        return key;
     }
 
     private static Object idOf(Object value, AbstractSession session) {
