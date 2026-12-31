@@ -430,12 +430,7 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
     }
 
     private void attachComponentRegistry() {
-        SessionComponentRegistry active = SessionComponentRegistry.current();
-        if (active != null) {
-            SessionComponentRegistry.attach(this, active);
-        } else {
-            SessionComponentRegistry.attach(this, SessionComponentRegistry.childOf(SessionComponentRegistry.global()));
-        }
+        SessionComponentRegistry.forSession(this);
     }
 
     /**
@@ -1066,8 +1061,6 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
         if (isInTransaction()) {
             throw DatabaseException.logoutWhileTransactionInProgress();
         }
-
-        SessionComponentRegistry.detach(this);
 
         if (getAccessor() == null) {
             return;

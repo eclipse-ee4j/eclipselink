@@ -13,19 +13,30 @@
 package org.eclipse.persistence.testing.tests.junit;
 
 import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaCompiler;
+import javax.tools.JavaFileObject;
+import javax.tools.StandardJavaFileManager;
+import javax.tools.ToolProvider;
+
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.ExclusiveIsolatedClientSession;
 import org.eclipse.persistence.internal.sessions.IsolatedClientSession;
 import org.eclipse.persistence.sessions.ClientSessionFactory;
@@ -54,6 +65,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 public class SessionComponentRegistryTest {
+
+    private static final AtomicBoolean WRONG_TYPE_INITIALIZED = new AtomicBoolean();
+    private static final String CONTEXT_ONLY_CLIENT = "org.eclipse.persistence.testing.contextonly.ContextOnlyClient";
 
     @AfterEach
     void cleanup() {
@@ -418,6 +432,208 @@ public class SessionComponentRegistryTest {
         assertFalse(exclusiveHits.stream().anyMatch(path -> path.endsWith("ServerSession.java")));
     }
 
+    @Test
+    void createServerSessionRegisterDoesNotAffectOtherSessions() {
+        assertNotSame(SessionComponentRegistry.global(), SessionComponentRegistry.sessionConstructionRegistry());
+        assertNotSame(SessionComponentRegistry.sessionConstructionRegistry(), SessionComponentRegistry.sessionConstructionRegistry());
+
+        ServerSession first = connectedServer(false);
+        SessionComponentRegistry firstRegistry = SessionComponentRegistry.forSession(first);
+        assertNotSame(SessionComponentRegistry.global(), firstRegistry);
+        assertNotSame(SessionComponentRegistry.defaults(), firstRegistry);
+        firstRegistry.register(ClientSessionFactory.class, (parent, policy, properties) ->
+                new RecordingClientSession(parent, policy, properties));
+        assertEquals(RecordingClientSession.class, first.acquireClientSession().getClass());
+
+        ServerSession second = connectedServer(false);
+        assertNotSame(firstRegistry, SessionComponentRegistry.forSession(second));
+        assertEquals(ClientSession.class, second.acquireClientSession().getClass());
+
+        ServerSession pooled = (ServerSession) new Project(new DatabaseLogin()).createServerSession(1, 2);
+        pooled.getReadConnectionPool().setIsConnected(true);
+        assertNotSame(firstRegistry, SessionComponentRegistry.forSession(pooled));
+        assertEquals(ClientSession.class, pooled.acquireClientSession().getClass());
+
+        SessionComponentRegistry unit = SessionComponentRegistry.fromProperties(new HashMap<>(), loader());
+        SessionComponentRegistry.enter(unit);
+        try {
+            assertSame(unit, SessionComponentRegistry.sessionConstructionRegistry());
+            ServerSession unitServer = connectedServer(false);
+            assertSame(unit, SessionComponentRegistry.forSession(unitServer));
+            assertEquals(ClientSession.class, unitServer.acquireClientSession().getClass());
+        } finally {
+            SessionComponentRegistry.exit();
+        }
+
+        AbstractSession nativeSession = (AbstractSession) new Project(new DatabaseLogin()).createDatabaseSession();
+        SessionComponentRegistry nativeRegistry = SessionComponentRegistry.forSession(nativeSession);
+        assertNotSame(SessionComponentRegistry.global(), nativeRegistry);
+        assertNotSame(SessionComponentRegistry.defaults(), nativeRegistry);
+        nativeRegistry.register(ClientSessionFactory.class, (parent, policy, properties) ->
+                new RecordingClientSession(parent, policy, properties));
+        assertEquals(ClientSession.class, connectedServer(false).acquireClientSession().getClass());
+        assertEquals(ServerSession.class, new Project(new DatabaseLogin()).createServerSession().getClass());
+    }
+
+    @Test
+    void childInheritsUnboundGlobalRegister() {
+        SessionComponentRegistry.global().register(ClientSessionFactory.class, (parent, policy, properties) ->
+                new RecordingClientSession(parent, policy, properties));
+        ServerSession first = connectedServer(false);
+        assertEquals(RecordingClientSession.class, first.acquireClientSession().getClass());
+        SessionComponentRegistry.forSession(first).register(ServerSessionFactory.class, new RecordingServerSessionFactory());
+
+        ServerSession second = connectedServer(false);
+        assertNotSame(SessionComponentRegistry.forSession(first), SessionComponentRegistry.forSession(second));
+        assertEquals(ServerSession.class, second.getClass());
+        assertEquals(RecordingClientSession.class, second.acquireClientSession().getClass());
+        assertEquals(RecordingServerSession.class, SessionComponentRegistry.forSession(first).get(ServerSessionFactory.class)
+                .create(new Project(new DatabaseLogin())).getClass());
+        assertEquals(ServerSession.class, new Project(new DatabaseLogin()).createServerSession().getClass());
+    }
+
+    @Test
+    void clientBindingSurvivesLogout() {
+        ServerSession session = connectedServer(false);
+        SessionComponentRegistry registry = SessionComponentRegistry.forSession(session);
+        registry.register(ClientSessionFactory.class, (parent, policy, properties) ->
+                new RecordingClientSession(parent, policy, properties));
+        assertEquals(RecordingClientSession.class, session.acquireClientSession().getClass());
+        assertSame(registry, SessionComponentRegistry.forSession(session));
+        session.logout();
+        session.getReadConnectionPool().setIsConnected(true);
+        assertSame(registry, SessionComponentRegistry.forSession(session));
+        assertEquals(RecordingClientSession.class, session.acquireClientSession().getClass());
+        ServerSession other = connectedServer(false);
+        assertNotSame(registry, SessionComponentRegistry.forSession(other));
+        assertEquals(ClientSession.class, other.acquireClientSession().getClass());
+    }
+
+    @Test
+    void rejectedClassIsNotInitialized() {
+        assertFalse(WRONG_TYPE_INITIALIZED.get());
+        Map<String, Object> properties = new HashMap<>();
+        properties.put(PersistenceUnitProperties.SESSION_SERVER_CLASS, InitializingWrongType.class.getName());
+        ValidationException checked = assertThrows(ValidationException.class,
+                () -> SessionComponentRegistry.checkClassNames(properties, loader()));
+        assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, checked.getErrorCode());
+        assertFalse(WRONG_TYPE_INITIALIZED.get());
+        ValidationException failure = assertThrows(ValidationException.class,
+                () -> SessionComponentRegistry.fromProperties(properties, loader()));
+        assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, failure.getErrorCode());
+        assertFalse(WRONG_TYPE_INITIALIZED.get());
+        assertEquals(ServerSession.class, new Project(new DatabaseLogin()).createServerSession().getClass());
+    }
+
+    @Test
+    void reseedOnDefaultsLeavesBuiltinServerSession() {
+        ValidationException failure = assertThrows(ValidationException.class,
+                () -> SessionComponentRegistry.defaults().reseedSystemProperties());
+        assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, failure.getErrorCode());
+        assertTrue(failure.getMessage().contains("SessionComponentRegistry"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("reseedSystemProperties"), failure.getMessage());
+        assertTrue(failure.getMessage().contains("defaults"), failure.getMessage());
+        assertEquals(ServerSession.class, new Project(new DatabaseLogin()).createServerSession().getClass());
+        assertEquals(SessionBroker.class, SessionComponentRegistry.defaults().get(SessionBrokerFactory.class).create().getClass());
+        assertEquals(ClientSession.class, connectedServer(false).acquireClientSession().getClass());
+        assertEquals(IsolatedClientSession.class, connectedServer(true).acquireClientSession().getClass());
+        ServerSession exclusiveServer = connectedServer(false);
+        ConnectionPolicy always = (ConnectionPolicy) exclusiveServer.getDefaultConnectionPolicy().clone();
+        always.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
+        assertEquals(ExclusiveIsolatedClientSession.class, exclusiveServer.acquireClientSession(always).getClass());
+
+        String property = PersistenceUnitProperties.SESSION_CLIENT_CLASS;
+        String previous = System.getProperty(property);
+        System.setProperty(property, RecordingClientSession.class.getName());
+        try {
+            SessionComponentRegistry.clearGlobal();
+            SessionComponentRegistry.global().reseedSystemProperties();
+            assertEquals(RecordingClientSession.class, connectedServer(false).acquireClientSession().getClass());
+        } finally {
+            if (previous == null) {
+                System.clearProperty(property);
+            } else {
+                System.setProperty(property, previous);
+            }
+            SessionComponentRegistry.clearGlobal();
+        }
+        assertEquals(ClientSession.class, connectedServer(false).acquireClientSession().getClass());
+    }
+
+    @Test
+    void globalPropertyCannotLoadContextClass() throws Exception {
+        Path directory = Files.createTempDirectory("el-context-client");
+        URLClassLoader child = null;
+        ClassLoader previousLoader = Thread.currentThread().getContextClassLoader();
+        String property = PersistenceUnitProperties.SESSION_CLIENT_CLASS;
+        String previousProperty = System.getProperty(property);
+        try {
+            compileContextOnlyClient(directory);
+            child = new URLClassLoader(new URL[] {directory.toUri().toURL()}, loader());
+            Class<?> compiled = Class.forName(CONTEXT_ONLY_CLIENT, false, child);
+            assertTrue(ClientSession.class.isAssignableFrom(compiled));
+            assertSame(child, compiled.getClassLoader());
+            assertThrows(ClassNotFoundException.class, () -> Class.forName(CONTEXT_ONLY_CLIENT, false, loader()));
+            Thread.currentThread().setContextClassLoader(child);
+            System.setProperty(property, CONTEXT_ONLY_CLIENT);
+            SessionComponentRegistry.clearGlobal();
+            ValidationException failure = assertThrows(ValidationException.class,
+                    () -> SessionComponentRegistry.global().reseedSystemProperties());
+            assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, failure.getErrorCode());
+            assertTrue(failure.getMessage().contains(CONTEXT_ONLY_CLIENT), failure.getMessage());
+            System.clearProperty(property);
+            ServerSession session = connectedServer(false);
+            assertEquals(ClientSession.class, session.acquireClientSession().getClass());
+            assertNotSame(child, session.acquireClientSession().getClass().getClassLoader());
+        } finally {
+            Thread.currentThread().setContextClassLoader(previousLoader);
+            if (previousProperty == null) {
+                System.clearProperty(property);
+            } else {
+                System.setProperty(property, previousProperty);
+            }
+            SessionComponentRegistry.clearGlobal();
+            if (child != null) {
+                child.close();
+            }
+            deleteTree(directory);
+        }
+    }
+
+    @Test
+    void fromPropertiesIgnoresContextClassLoader() throws Exception {
+        Path directory = Files.createTempDirectory("el-context-client");
+        URLClassLoader child = null;
+        ClassLoader previousLoader = Thread.currentThread().getContextClassLoader();
+        try {
+            compileContextOnlyClient(directory);
+            child = new URLClassLoader(new URL[] {directory.toUri().toURL()}, loader());
+            Class<?> compiled = Class.forName(CONTEXT_ONLY_CLIENT, false, child);
+            assertTrue(ClientSession.class.isAssignableFrom(compiled));
+            assertSame(child, compiled.getClassLoader());
+            Thread.currentThread().setContextClassLoader(child);
+            Map<String, Object> properties = new HashMap<>();
+            properties.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, CONTEXT_ONLY_CLIENT);
+            ValidationException failure = assertThrows(ValidationException.class,
+                    () -> SessionComponentRegistry.fromProperties(properties, loader()));
+            assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, failure.getErrorCode());
+            assertTrue(failure.getMessage().contains(CONTEXT_ONLY_CLIENT), failure.getMessage());
+            SessionComponentRegistry registry = SessionComponentRegistry.fromProperties(new HashMap<>(), loader());
+            SessionComponentRegistry.enter(registry);
+            try {
+                assertEquals(ClientSession.class, connectedServer(false).acquireClientSession().getClass());
+            } finally {
+                SessionComponentRegistry.exit();
+            }
+        } finally {
+            Thread.currentThread().setContextClassLoader(previousLoader);
+            if (child != null) {
+                child.close();
+            }
+            deleteTree(directory);
+        }
+    }
+
     private static void assertBadClass(String property, String className, String role) {
         Map<String, Object> properties = new HashMap<>();
         properties.put(property, className);
@@ -451,6 +667,47 @@ public class SessionComponentRegistryTest {
 
     private static ClassLoader loader() {
         return SessionComponentRegistryTest.class.getClassLoader();
+    }
+
+    private static void compileContextOnlyClient(Path directory) throws IOException {
+        Path sourceDir = directory.resolve("org/eclipse/persistence/testing/contextonly");
+        Files.createDirectories(sourceDir);
+        Path source = sourceDir.resolve("ContextOnlyClient.java");
+        String text = """
+                package org.eclipse.persistence.testing.contextonly;
+                import java.util.Map;
+                import org.eclipse.persistence.sessions.server.ClientSession;
+                import org.eclipse.persistence.sessions.server.ConnectionPolicy;
+                import org.eclipse.persistence.sessions.server.ServerSession;
+                public class ContextOnlyClient extends ClientSession {
+                    public ContextOnlyClient(ServerSession parent, ConnectionPolicy connectionPolicy, Map properties) {
+                        super(parent, connectionPolicy, properties);
+                    }
+                }
+                """;
+        Files.writeString(source, text);
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertNotNull(compiler);
+        DiagnosticCollector<JavaFileObject> diagnostics = new DiagnosticCollector<>();
+        try (StandardJavaFileManager files = compiler.getStandardFileManager(diagnostics, null, null)) {
+            Iterable<? extends JavaFileObject> units = files.getJavaFileObjects(source.toFile());
+            List<String> options = List.of("-classpath", System.getProperty("java.class.path"), "-d", directory.toString());
+            Boolean compiled = compiler.getTask(null, files, diagnostics, options, null, units).call();
+            assertTrue(Boolean.TRUE.equals(compiled), diagnostics.getDiagnostics().toString());
+        }
+    }
+
+    private static void deleteTree(Path directory) throws IOException {
+        if (directory == null || !Files.exists(directory)) {
+            return;
+        }
+        List<Path> paths;
+        try (Stream<Path> walk = Files.walk(directory)) {
+            paths = walk.sorted(Comparator.reverseOrder()).toList();
+        }
+        for (Path path : paths) {
+            Files.deleteIfExists(path);
+        }
     }
 
     public static class RecordingServerSession extends ServerSession {
@@ -530,6 +787,12 @@ public class SessionComponentRegistryTest {
     public static class RecordingExclusiveIsolatedClientSession extends ExclusiveIsolatedClientSession {
         public RecordingExclusiveIsolatedClientSession(ServerSession parent, ConnectionPolicy connectionPolicy, Map properties) {
             super(parent, connectionPolicy, properties);
+        }
+    }
+
+    public static class InitializingWrongType {
+        static {
+            WRONG_TYPE_INITIALIZED.set(true);
         }
     }
 

@@ -1298,7 +1298,7 @@ public class SessionsFactory {
      * Builds a session broker from the given SessionBrokerConfig.
      */
     protected SessionBroker buildSessionBrokerConfig(SessionBrokerConfig sessionBrokerConfig) {
-        SessionBroker sessionBroker = SessionComponentRegistry.constructionRegistry()
+        SessionBroker sessionBroker = SessionComponentRegistry.sessionConstructionRegistry()
                 .get(SessionBrokerFactory.class)
                 .create();
 

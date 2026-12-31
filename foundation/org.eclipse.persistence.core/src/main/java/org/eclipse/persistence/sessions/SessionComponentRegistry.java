@@ -27,12 +27,13 @@ import java.util.function.Supplier;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ValidationException;
-import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.internal.security.PrivilegedGetConstructorFor;
 import org.eclipse.persistence.internal.security.PrivilegedInvokeConstructor;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.internal.sessions.DefaultExclusiveIsolatedClientSessionFactory;
+import org.eclipse.persistence.internal.sessions.SessionComponentBinding;
 import org.eclipse.persistence.internal.sessions.DefaultIsolatedClientSessionFactory;
 import org.eclipse.persistence.internal.sessions.ExclusiveIsolatedClientSession;
 import org.eclipse.persistence.internal.sessions.IsolatedClientSession;
@@ -56,7 +57,6 @@ public final class SessionComponentRegistry {
     private static final SessionComponentRegistry DEFAULTS = createDefaults();
     private static volatile SessionComponentRegistry GLOBAL;
     private static final ThreadLocal<ArrayDeque<SessionComponentRegistry>> STACK = new ThreadLocal<>();
-    private static final IdentityWeakTable<AbstractSession, SessionComponentRegistry> SESSIONS = new IdentityWeakTable<>();
     private static final IdentityWeakTable<ClassDescriptor, SessionComponentRegistry> DESCRIPTORS = new IdentityWeakTable<>();
 
     private static final Class<?>[][] SERVER_CTORS = {
@@ -113,9 +113,14 @@ public final class SessionComponentRegistry {
      * Reads component-class system properties into this registry. Tests that
      * change a system property after the first {@link #global()} call
      * {@link #clearGlobal()} and then this method. Does not replace the
-     * {@link #global()} instance.
+     * {@link #global()} instance. Immutable registries, including {@link #defaults()},
+     * throw and keep their factories.
      */
     public void reseedSystemProperties() {
+        if (!this.mutable) {
+            throw ValidationException.invalidSessionComponentClass(SessionComponentRegistry.class.getSimpleName(),
+                    "reseedSystemProperties", "defaults", null);
+        }
         Map<String, String> properties = new HashMap<>();
         copySystemProperty(properties, PersistenceUnitProperties.SESSION_SERVER_CLASS);
         copySystemProperty(properties, PersistenceUnitProperties.SESSION_BROKER_CLASS);
@@ -123,7 +128,7 @@ public final class SessionComponentRegistry {
         copySystemProperty(properties, PersistenceUnitProperties.SESSION_ISOLATED_CLIENT_CLASS);
         copySystemProperty(properties, PersistenceUnitProperties.SESSION_EXCLUSIVE_ISOLATED_CLIENT_CLASS);
         SessionComponentRegistry seed = new SessionComponentRegistry(this.parent == null ? DEFAULTS : this.parent, true);
-        applyKnownProperties(seed, properties, null);
+        applyKnownProperties(seed, properties, SessionComponentRegistry.class.getClassLoader());
         this.factories = seed.factories;
     }
 
@@ -131,6 +136,26 @@ public final class SessionComponentRegistry {
         SessionComponentRegistry registry = new SessionComponentRegistry(global(), true);
         applyKnownProperties(registry, properties, loader);
         return registry;
+    }
+
+    /**
+     * Rejects an illegal component class name and does not bind a factory.
+     * Member maps under {@code eclipselink.composite-unit.properties} are checked the same way.
+     */
+    public static void checkClassNames(Map<?, ?> properties, ClassLoader loader) {
+        if (properties == null) {
+            return;
+        }
+        checkKnownClassNames(properties, loader);
+        Object members = properties.get(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES);
+        if (!(members instanceof Map<?, ?> memberMap)) {
+            return;
+        }
+        for (Object value : memberMap.values()) {
+            if (value instanceof Map<?, ?> memberProperties) {
+                checkKnownClassNames(memberProperties, loader);
+            }
+        }
     }
 
     public static SessionComponentRegistry childOf(SessionComponentRegistry parent) {
@@ -172,16 +197,13 @@ public final class SessionComponentRegistry {
         }
         AbstractSession node = session;
         while (node != null) {
-            SessionComponentRegistry found = SESSIONS.get(node);
+            SessionComponentRegistry found = SessionComponentBinding.get(node);
             if (found != null) {
                 return found;
             }
             node = node.getParent();
         }
-        SessionComponentRegistry registry = current();
-        if (registry == null) {
-            registry = childOf(global());
-        }
+        SessionComponentRegistry registry = registryForUnattached(session);
         attach(session, registry);
         return registry;
     }
@@ -209,12 +231,12 @@ public final class SessionComponentRegistry {
             throw ValidationException.invalidSessionComponentClass(SessionComponentRegistry.class.getSimpleName(),
                     "attach", session == null ? "null" : session.getClass().getName(), null);
         }
-        SESSIONS.put(session, registry);
+        SessionComponentBinding.set(session, registry);
     }
 
     public static void detach(AbstractSession session) {
         if (session != null) {
-            SESSIONS.remove(session);
+            SessionComponentBinding.set(session, null);
         }
     }
 
@@ -261,6 +283,29 @@ public final class SessionComponentRegistry {
     public static SessionComponentRegistry constructionRegistry() {
         SessionComponentRegistry active = current();
         return active != null ? active : global();
+    }
+
+    /**
+     * Registry for a new top-level server or broker.
+     * {@link #current()} when one is entered, otherwise a new child of {@link #global()}.
+     */
+    public static SessionComponentRegistry sessionConstructionRegistry() {
+        SessionComponentRegistry active = current();
+        if (active != null) {
+            return active;
+        }
+        return childOf(global());
+    }
+
+    private static SessionComponentRegistry registryForUnattached(AbstractSession session) {
+        SessionComponentRegistry active = current();
+        if (session.getClass() == DatabaseSessionImpl.class && active != null && active != global()) {
+            return defaults();
+        }
+        if (active != null) {
+            return active;
+        }
+        return childOf(global());
     }
 
     private <T> T resolve(Class<T> role) {
@@ -330,13 +375,52 @@ public final class SessionComponentRegistry {
                 ExclusiveIsolatedClientSession.class, CLIENT_CTORS, properties, loader);
     }
 
-    private static void applyClassName(SessionComponentRegistry registry, Class<?> role, String propertyKey,
-            Class<?> concreteType, Class<?>[][] constructors, Map<?, ?> properties, ClassLoader loader) {
-        Object raw = properties.get(propertyKey);
-        if (raw == null) {
+    private static void checkKnownClassNames(Map<?, ?> properties, ClassLoader loader) {
+        checkClassName(ServerSessionFactory.class, PersistenceUnitProperties.SESSION_SERVER_CLASS,
+                ServerSession.class, SERVER_CTORS, properties, loader);
+        checkClassName(SessionBrokerFactory.class, PersistenceUnitProperties.SESSION_BROKER_CLASS,
+                SessionBroker.class, BROKER_CTORS, properties, loader);
+        checkClassName(ClientSessionFactory.class, PersistenceUnitProperties.SESSION_CLIENT_CLASS,
+                ClientSession.class, CLIENT_CTORS, properties, loader);
+        checkClassName(IsolatedClientSessionFactory.class, PersistenceUnitProperties.SESSION_ISOLATED_CLIENT_CLASS,
+                IsolatedClientSession.class, CLIENT_CTORS, properties, loader);
+        checkClassName(ExclusiveIsolatedClientSessionFactory.class,
+                PersistenceUnitProperties.SESSION_EXCLUSIVE_ISOLATED_CLIENT_CLASS,
+                ExclusiveIsolatedClientSession.class, CLIENT_CTORS, properties, loader);
+    }
+
+    private static void checkClassName(Class<?> role, String propertyKey, Class<?> concreteType,
+            Class<?>[][] constructors, Map<?, ?> properties, ClassLoader loader) {
+        String className = componentClassName(properties, propertyKey);
+        if (className == null) {
             return;
         }
-        String className = raw instanceof String ? (String) raw : String.valueOf(raw);
+        validateComponentClass(role, propertyKey, concreteType, constructors, className, loader);
+    }
+
+    private static void applyClassName(SessionComponentRegistry registry, Class<?> role, String propertyKey,
+            Class<?> concreteType, Class<?>[][] constructors, Map<?, ?> properties, ClassLoader loader) {
+        String className = componentClassName(properties, propertyKey);
+        if (className == null) {
+            return;
+        }
+        Class<?> loaded = validateComponentClass(role, propertyKey, concreteType, constructors, className, loader);
+        Object factory = classNameFactory(role, loaded, propertyKey);
+        Map<Class<?>, Object> next = new HashMap<>(registry.factories);
+        next.put(role, factory);
+        registry.factories = Map.copyOf(next);
+    }
+
+    private static String componentClassName(Map<?, ?> properties, String propertyKey) {
+        Object raw = properties.get(propertyKey);
+        if (raw == null) {
+            return null;
+        }
+        return raw instanceof String ? (String) raw : String.valueOf(raw);
+    }
+
+    private static Class<?> validateComponentClass(Class<?> role, String propertyKey, Class<?> concreteType,
+            Class<?>[][] constructors, String className, ClassLoader loader) {
         if (className.isEmpty() || className.indexOf(':') >= 0 || className.indexOf('/') >= 0 || className.indexOf('\\') >= 0) {
             throw ValidationException.invalidSessionComponentClass(role.getSimpleName(), propertyKey, className, null);
         }
@@ -362,10 +446,7 @@ public final class SessionComponentRegistry {
                 throw ValidationException.invalidSessionComponentClass(role.getSimpleName(), propertyKey, className, exception);
             }
         }
-        Object factory = classNameFactory(role, loaded, propertyKey);
-        Map<Class<?>, Object> next = new HashMap<>(registry.factories);
-        next.put(role, factory);
-        registry.factories = Map.copyOf(next);
+        return loaded;
     }
 
     private static Object classNameFactory(Class<?> role, Class<?> loaded, String propertyKey) {
@@ -392,26 +473,22 @@ public final class SessionComponentRegistry {
         ClassNotFoundException last = null;
         if (loader != null) {
             try {
-                return PrivilegedAccessHelper.getClassForName(className, true, loader);
-            } catch (ClassNotFoundException exception) {
-                last = exception;
+                return PrivilegedAccessHelper.getClassForName(className, false, loader);
+            } catch (ClassNotFoundException notFound) {
+                last = notFound;
             }
         }
         if (eclipselinkLoader != null && eclipselinkLoader != loader) {
             try {
-                return PrivilegedAccessHelper.getClassForName(className, true, eclipselinkLoader);
-            } catch (ClassNotFoundException exception) {
-                last = exception;
+                return PrivilegedAccessHelper.getClassForName(className, false, eclipselinkLoader);
+            } catch (ClassNotFoundException notFound) {
+                last = notFound;
             }
         }
-        try {
-            return ConversionManager.loadClass(className);
-        } catch (RuntimeException exception) {
-            if (last != null) {
-                throw last;
-            }
-            throw exception;
+        if (last != null) {
+            throw last;
         }
+        throw new ClassNotFoundException(className);
     }
 
     static <T> T invokePublicConstructor(Class<T> type, Class<?>[] parameterTypes, Object[] args, String role, String propertyKey) {

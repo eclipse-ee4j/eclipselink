@@ -124,6 +124,7 @@ import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.ExternalTransactionController;
 import org.eclipse.persistence.sessions.Login;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 import org.eclipse.persistence.sessions.SessionEventManager;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.sessions.coordination.Command;
@@ -187,6 +188,8 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
     // The value computed for the class before queries was volatile, which didn't change the serialized form.
     @Serial
     private static final long serialVersionUID = 8839566584597623605L;
+
+    private transient volatile SessionComponentRegistry componentRegistry;
 
     /**
      * See <a href="https://github.com/eclipse-ee4j/eclipselink/issues/2094">issue 2094</a>.
@@ -2359,6 +2362,14 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
      */
     public AbstractSession getParent() {
         return null;
+    }
+
+    SessionComponentRegistry getComponentRegistry() {
+        return this.componentRegistry;
+    }
+
+    void setComponentRegistry(SessionComponentRegistry componentRegistry) {
+        this.componentRegistry = componentRegistry;
     }
 
     /**

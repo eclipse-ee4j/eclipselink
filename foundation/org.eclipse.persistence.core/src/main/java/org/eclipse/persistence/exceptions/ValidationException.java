@@ -478,6 +478,7 @@ public class ValidationException extends EclipseLinkException {
 
     public static final int STMT_WRITER_ERROR = 7365;
     public static final int INVALID_SESSION_COMPONENT_CLASS = 7366;
+    public static final int INCOMPATIBLE_SESSION_COMPONENT_SHARING = 7367;
 
     /* Code values in range <7500;7599> reserved for {@link org.eclipse.persistence.jaxb.BeanValidationException}. */
 
@@ -869,6 +870,13 @@ public class ValidationException extends EclipseLinkException {
         Object[] args = { role, property, className };
         ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, INVALID_SESSION_COMPONENT_CLASS, args), exception);
         validationException.setErrorCode(INVALID_SESSION_COMPONENT_CLASS);
+        return validationException;
+    }
+
+    public static ValidationException incompatibleSessionComponentSharing(String sessionName, String property, String deployedValue, String requestedValue) {
+        Object[] args = { sessionName, property, deployedValue, requestedValue };
+        ValidationException validationException = new ValidationException(ExceptionMessageGenerator.buildMessage(ValidationException.class, INCOMPATIBLE_SESSION_COMPONENT_SHARING, args));
+        validationException.setErrorCode(INCOMPATIBLE_SESSION_COMPONENT_SHARING);
         return validationException;
     }
 
