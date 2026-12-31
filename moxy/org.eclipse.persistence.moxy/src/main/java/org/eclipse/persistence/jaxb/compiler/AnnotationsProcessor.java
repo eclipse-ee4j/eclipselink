@@ -249,6 +249,8 @@ public final class AnnotationsProcessor {
     private Map<String, Class<?>> arrayClassesToGeneratedClasses;
     private Map<Class<?>, JavaClass> generatedClassesToArrayClasses;
     private Map<String, Class<?>> adaptedTypesToGeneratedClasses;
+    // true while a class for the result of an adapter is generated, its name must not collide with others
+    private boolean generatesAdaptedType;
     private Map<java.lang.reflect.Type, Class<?>> collectionClassesToGeneratedClasses;
     private Map<Class<?>, java.lang.reflect.Type> generatedClassesToCollectionClasses;
     private Map<JavaClass, List<TypeMappingInfo>> javaClassToTypeMappingInfos;
@@ -950,6 +952,7 @@ public final class AnnotationsProcessor {
             List<String> propOrderList = Arrays.asList(tInfo.getPropOrder());
             List<Property> propsList = tInfo.getPropertyList();
             for (Property p : propsList) {
+                findInheritedSetMethod(p, jClass);
                 if (p.isTransient() && propOrderList.contains(p.getPropertyName())) {
                     throw JAXBException.transientInProporder(p.getPropertyName(), tInfo.getJavaClassName());
                 }
@@ -1179,6 +1182,30 @@ public final class AnnotationsProcessor {
     }
 
     /**
+     * If a property overrides only the getter of a superclass, use the inherited setter. Its parameter
+     * can have another type, for example if it is a type variable of the superclass.
+     */
+    private void findInheritedSetMethod(Property property, JavaClass javaClass) {
+        if (property.getGetMethodName() == null || property.getSetMethodName() != null) {
+            return;
+        }
+        Property overridden = CompilerHelper.getOverriddenProperty(property, javaClass, typeInfos, helper);
+        if (overridden == null || overridden.getSetMethodName() == null) {
+            return;
+        }
+        for (JavaClass superClass = javaClass.getSuperclass(); superClass != null; superClass = superClass.getSuperclass()) {
+            for (Object next : superClass.getDeclaredMethods()) {
+                JavaMethod method = (JavaMethod) next;
+                if (!method.isSynthetic() && method.getName().equals(overridden.getSetMethodName()) && method.getParameterTypes().length == 1
+                        && method.getParameterTypes()[0].isAssignableFrom(property.getOriginalType())) {
+                    property.setInheritedSetMethod(method);
+                    return;
+                }
+            }
+        }
+    }
+
+    /**
      * Processes the key and value types of a map and applies their class and package level adapters.
      */
     private void processMapTypes(Property property, TypeInfo info) {
@@ -1244,6 +1271,13 @@ public final class AnnotationsProcessor {
             } else {
                 adapted.setType(manyValueType);
             }
+            if (adapter.getValueType() != null) {
+                // the generated class is mapped, not the value type set in the bindings
+                org.eclipse.persistence.jaxb.xmlmodel.XmlJavaTypeAdapter generatedAdapter = new org.eclipse.persistence.jaxb.xmlmodel.XmlJavaTypeAdapter();
+                generatedAdapter.setValue(adapter.getValue());
+                generatedAdapter.setType(adapter.getType());
+                adapted.replaceXmlJavaTypeAdapter(generatedAdapter);
+            }
             adapted.setManyValueConverter(new ManyValueConverter(manyValueClass,
                     containerType.isArray() ? null : helper.getClassForJavaClass(containerType)));
         }
@@ -1288,6 +1322,8 @@ public final class AnnotationsProcessor {
                 ? arrayClassesToGeneratedClasses.get(containerType.getName()) : adaptedTypesToGeneratedClasses.get(key);
         if (generatedClass == null) {
             List<JavaClass> nestedClasses = new ArrayList<>();
+            boolean isNested = generatesAdaptedType;
+            generatesAdaptedType = true;
             if (containerType.isArray()) {
                 generatedClass = generateWrapperForArrayClass(containerType, null, null, nestedClasses);
                 arrayClassesToGeneratedClasses.put(containerType.getName(), generatedClass);
@@ -1299,6 +1335,7 @@ public final class AnnotationsProcessor {
             } else {
                 generatedClass = generateCollectionValue(containerType, null, null, nestedClasses);
             }
+            generatesAdaptedType = isNested;
             adaptedTypesToGeneratedClasses.put(key, generatedClass);
             for (JavaClass nestedClass : nestedClasses) {
                 processReferencedClass(nestedClass);
@@ -4325,10 +4362,14 @@ public final class AnnotationsProcessor {
     private Class<?> generateWrapperForMapClass(JavaClass mapClass, JavaClass keyClass, JavaClass valueClass, TypeMappingInfo typeMappingInfo) {
         String packageName = JAXB_DEV;
         NamespaceResolver combinedNamespaceResolver = new NamespaceResolver();
-        if (!helper.isBuiltInJavaType(keyClass)) {
-            String keyPackageName = keyClass.getPackageName();
-            packageName = packageName + DOT_CHR + keyPackageName;
-            NamespaceInfo keyNamespaceInfo = getPackageInfoForPackage(keyClass).getNamespaceInfo();
+        JavaClass keyItemClass = getItemClass(keyClass);
+        JavaClass valueItemClass = getItemClass(valueClass);
+        if (!keyItemClass.isPrimitive() && !helper.isBuiltInJavaType(keyItemClass)) {
+            String keyPackageName = keyItemClass.getPackageName();
+            if (keyPackageName != null && !keyPackageName.isEmpty()) {
+                packageName = packageName + DOT_CHR + keyPackageName;
+            }
+            NamespaceInfo keyNamespaceInfo = getPackageInfoForPackage(keyItemClass).getNamespaceInfo();
             if (keyNamespaceInfo != null) {
                 java.util.Vector<Namespace> namespaces = keyNamespaceInfo.getNamespaceResolver().getNamespaces();
                 for (Namespace n : namespaces) {
@@ -4338,10 +4379,12 @@ public final class AnnotationsProcessor {
             }
         }
 
-        if (!helper.isBuiltInJavaType(valueClass)) {
-            String valuePackageName = valueClass.getPackageName();
-            packageName = packageName + DOT_CHR + valuePackageName;
-            NamespaceInfo valueNamespaceInfo = getPackageInfoForPackage(valueClass).getNamespaceInfo();
+        if (!valueItemClass.isPrimitive() && !helper.isBuiltInJavaType(valueItemClass)) {
+            String valuePackageName = valueItemClass.getPackageName();
+            if (valuePackageName != null && !valuePackageName.isEmpty()) {
+                packageName = packageName + DOT_CHR + valuePackageName;
+            }
+            NamespaceInfo valueNamespaceInfo = getPackageInfoForPackage(valueItemClass).getNamespaceInfo();
             if (valueNamespaceInfo != null) {
                 java.util.Vector<Namespace> namespaces = valueNamespaceInfo.getNamespaceResolver().getNamespaces();
                 for (Namespace n : namespaces) {
@@ -4371,19 +4414,8 @@ public final class AnnotationsProcessor {
             getPackageToPackageInfoMappings().put(packageName, packageInfo);
         }
 
-        int beginIndex = keyClass.getName().lastIndexOf(DOT_CHR) + 1;
-        String keyName = keyClass.getName().substring(beginIndex);
-        int dollarIndex = keyName.indexOf(DOLLAR_SIGN_CHR);
-        if (dollarIndex > -1) {
-            keyName = keyName.substring(dollarIndex + 1);
-        }
-
-        beginIndex = valueClass.getName().lastIndexOf(DOT_CHR) + 1;
-        String valueName = valueClass.getName().substring(beginIndex);
-        dollarIndex = valueName.indexOf(DOLLAR_SIGN_CHR);
-        if (dollarIndex > -1) {
-            valueName = valueName.substring(dollarIndex + 1);
-        }
+        String keyName = getNameForWrapper(keyClass);
+        String valueName = getNameForWrapper(valueClass);
         String collectionClassShortName = mapClass.getRawName().substring(mapClass.getRawName().lastIndexOf(DOT_CHR) + 1);
         String suggestedClassName = keyName + valueName + collectionClassShortName;
 
@@ -4391,21 +4423,20 @@ public final class AnnotationsProcessor {
         qualifiedClassName = getNextAvailableClassName(qualifiedClassName);
 
         String qualifiedInternalClassName = qualifiedClassName.replace(DOT_CHR, SLASH_CHR);
-        String internalKeyName = keyClass.getQualifiedName().replace(DOT_CHR, SLASH_CHR);
-        String internalValueName = valueClass.getQualifiedName().replace(DOT_CHR, SLASH_CHR);
 
+        String keySignature = getSignature(keyClass, false);
         // maps which are root elements stay as they are, the items of their list values have xsi:type
-        String valueSignature = L + internalValueName + (typeMappingInfo == null ? getTypeArgumentsSignature(valueClass) : EMPTY_STRING) + SEMI_COLON;
+        String valueSignature = getSignature(valueClass, typeMappingInfo == null);
 
         Type mapType = Type.getType(L + mapClass.getRawName().replace(DOT_CHR, SLASH_CHR) + SEMI_COLON);
 
         ClassWriter cw = new EclipseLinkASMClassWriter();
 
-        String sig = "Lorg/eclipse/persistence/internal/jaxb/many/MapValue<L" + mapType.getInternalName() + "<L" + internalKeyName + ";" + valueSignature + ">;>;";
+        String sig = "Lorg/eclipse/persistence/internal/jaxb/many/MapValue<L" + mapType.getInternalName() + "<" + keySignature + valueSignature + ">;>;";
         cw.visit(Opcodes.ACC_PUBLIC + Opcodes.ACC_SUPER, qualifiedInternalClassName, sig, "org/eclipse/persistence/internal/jaxb/many/MapValue", null);
 
         // Write Field: @... public Map entry
-        String fieldSig = L + mapType.getInternalName() + "<L" + internalKeyName + ";" + valueSignature + ">;";
+        String fieldSig = L + mapType.getInternalName() + "<" + keySignature + valueSignature + ">;";
         FieldVisitor fv = cw.visitField(Opcodes.ACC_PUBLIC, "entry", L + mapType.getInternalName() + SEMI_COLON, fieldSig, null);
         fv.visitAnnotation(Type.getDescriptor(XmlElement.class), true);
         if (typeMappingInfo != null) {
@@ -4444,7 +4475,7 @@ public final class AnnotationsProcessor {
         mv.visitEnd();
 
         // Write: @XmlTransient public void setItem(???)
-        String methodSig = "(L" + mapType.getInternalName() + "<L" + internalKeyName + ";" + valueSignature + ">;)V";
+        String methodSig = "(L" + mapType.getInternalName() + "<" + keySignature + valueSignature + ">;)V";
         mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "setItem", "(L" + mapType.getInternalName() + ";)V", methodSig, null);
         // TODO: Verify that we really want to put @XmlTranient on setItem
         // method
@@ -4466,7 +4497,7 @@ public final class AnnotationsProcessor {
         mv.visitEnd();
 
         // Write @XmlTransient public ??? getItem()
-        methodSig = "()L" + mapType.getInternalName() + "<L" + internalKeyName + ";" + valueSignature + ">;";
+        methodSig = "()L" + mapType.getInternalName() + "<" + keySignature + valueSignature + ">;";
         mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getItem", "()L" + mapType.getInternalName() + SEMI_COLON, methodSig, null);
         mv.visitAnnotation("Ljakarta/xml/bind/annotation/XmlTransient;", true);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -4501,15 +4532,37 @@ public final class AnnotationsProcessor {
         return generateClassFromBytes(qualifiedClassName, classBytes);
     }
 
+    private static JavaClass getItemClass(JavaClass type) {
+        JavaClass itemClass = type;
+        while (itemClass.isArray()) {
+            itemClass = itemClass.getComponentType();
+        }
+        return itemClass;
+    }
+
+    /**
+     * Returns the part of the name of a generated class which stands for the given type.
+     */
+    private static String getNameForWrapper(JavaClass type) {
+        if (type.isArray()) {
+            return getNameForWrapper(type.getComponentType()) + "Array";
+        }
+        String name = type.getName().substring(type.getName().lastIndexOf(DOT_CHR) + 1);
+        return name.substring(name.indexOf(DOLLAR_SIGN_CHR) + 1);
+    }
+
+    private static String getSignature(JavaClass type, boolean withTypeArguments) {
+        String name = type.getQualifiedName().replace(DOT_CHR, SLASH_CHR);
+        return type.isArray() ? name : L + name + (withTypeArguments ? getTypeArgumentsSignature(type) : EMPTY_STRING) + SEMI_COLON;
+    }
+
     /**
      * Returns the type arguments of a class in the form used in a generic signature.
      */
     private static String getTypeArgumentsSignature(JavaClass type) {
         StringBuilder signature = new StringBuilder();
         for (Object next : type.getActualTypeArguments()) {
-            JavaClass argument = (JavaClass) next;
-            String name = argument.getQualifiedName().replace(DOT_CHR, SLASH_CHR);
-            signature.append(argument.isArray() ? name : L + name + getTypeArgumentsSignature(argument) + SEMI_COLON);
+            signature.append(getSignature((JavaClass) next, true));
         }
         return signature.isEmpty() ? EMPTY_STRING : "<" + signature + ">";
     }
@@ -4574,6 +4627,10 @@ public final class AnnotationsProcessor {
                 PackageInfo namespaceInfo = getPackageInfoForPackage(componentClass.getPackage(), componentClass.getPackageName());
                 getPackageToPackageInfoMappings().put(packageName, namespaceInfo);
             }
+        }
+
+        if (generatesAdaptedType || isNameOf(qualifiedClassName, adaptedTypesToGeneratedClasses.values())) {
+            qualifiedClassName = getNextAvailableClassName(qualifiedClassName);
         }
 
         try {
@@ -4957,13 +5014,28 @@ public final class AnnotationsProcessor {
         return getNextAvailableClassName(suggestedName, suggestedName, counter);
     }
 
+    private static boolean isNameOf(String className, Collection<Class<?>> classes) {
+        for (Class<?> next : classes) {
+            if (next.getName().equals(className)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String getSimpleName(String className) {
+        return className.substring(className.lastIndexOf(DOT_CHR) + 1);
+    }
+
     private String getNextAvailableClassName(String suggestedBaseName, String suggestedName, int counter) {
 
         List<Class<?>> generatedClasses = new ArrayList<>(typeMappingInfosToGeneratedClasses.values());
         generatedClasses.addAll(collectionClassesToGeneratedClasses.values());
         generatedClasses.addAll(adaptedTypesToGeneratedClasses.values());
+        generatedClasses.addAll(arrayClassesToGeneratedClasses.values());
         for (Class<?> nextClass : generatedClasses) {
-            if (nextClass.getName().equals(suggestedName)) {
+            // the schema type has the simple name, it can collide with the one of another package
+            if (nextClass.getName().equals(suggestedName) || generatesAdaptedType && getSimpleName(nextClass.getName()).equalsIgnoreCase(getSimpleName(suggestedName))) {
                 counter = counter + 1;
                 return getNextAvailableClassName(suggestedBaseName, suggestedBaseName + counter, counter);
             }

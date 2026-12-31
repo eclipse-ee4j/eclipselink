@@ -21,6 +21,7 @@ import junit.framework.TestSuite;
 
 import org.eclipse.persistence.testing.jaxb.xmladapter.bytearray.ByteArrayTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.choice.AdapterWithElementsTestCases;
+import org.eclipse.persistence.testing.jaxb.xmladapter.choice.sibling.AdapterToSameTypeTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.choice.sibling.AdapterToSiblingTypeTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.classlevel.ClassLevelAdapterTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.composite.XmlAdapterCompositeTestCases;
@@ -46,12 +47,14 @@ import org.eclipse.persistence.testing.jaxb.xmladapter.hexbinary.XmlAdapterHexBi
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.AdapterWithInheritanceTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.generics.GenericAdapterTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.override.AdapterOnOverriddenGetterTestCases;
+import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.override.OverriddenGetterRoundTripTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.list.XmlAdapterListMultipleBarTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.list.XmlAdapterListSingleBarTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.list.XmlAdapterNestedListSingleBarTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.JAXBMapWithAdapterTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.AdapterKindsInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.classlevel.ClassLevelAdapterInMapTestCases;
+import org.eclipse.persistence.testing.jaxb.xmladapter.map.container.AdapterToMapOfContainersTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.container.ContainerAdapterInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.packagelevel.PackageLevelAdapterInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.packagelevel.PackageLevelAdapterInMapXmlTestCases;
@@ -84,6 +87,7 @@ public class XmlAdapterTestSuite extends TestCase {
         suite.addTestSuite(ClassLevelAdapterInMapTestCases.class);
         suite.addTestSuite(AdapterKindsInMapTestCases.class);
         suite.addTestSuite(ContainerAdapterInMapTestCases.class);
+        suite.addTestSuite(AdapterToMapOfContainersTestCases.class);
         suite.addTestSuite(PackageLevelAdapterInMapTestCases.class);
         suite.addTestSuite(PackageLevelAdapterInMapXmlTestCases.class);
         suite.addTestSuite(ObjectListTestCases.class);
@@ -95,7 +99,9 @@ public class XmlAdapterTestSuite extends TestCase {
         suite.addTestSuite(XmlAdapterListMultipleBarTestCases.class);
         suite.addTestSuite(AdapterWithElementsTestCases.class);
         suite.addTestSuite(AdapterToSiblingTypeTestCases.class);
+        suite.addTestSuite(AdapterToSameTypeTestCases.class);
         suite.addTestSuite(AdapterOnOverriddenGetterTestCases.class);
+        suite.addTestSuite(OverriddenGetterRoundTripTestCases.class);
         suite.addTestSuite(AdapterWithGenericsTestCases.class);
         suite.addTestSuite(XmlAdapterDirectCollectionArrayTestCases.class);
         suite.addTestSuite(ByteArrayTestCases.class);

@@ -158,6 +158,7 @@ public class Property implements Cloneable {
     private List<XmlJoinNodes> xmlJoinNodesList;
     private boolean isSuperClassProperty;
     private boolean hasMethodLevelAdapter = false;
+    private String inheritedSetMethodParameterType;
 
     private boolean isTransientType;
     private static final String MARSHAL_METHOD_NAME = "marshal";
@@ -772,6 +773,13 @@ public class Property implements Cloneable {
      *
      * @see XmlJavaTypeAdapter
      */
+    /**
+     * Replace the adapter without a change of the type.
+     */
+    void replaceXmlJavaTypeAdapter(XmlJavaTypeAdapter xmlJavaTypeAdapter) {
+        this.xmlJavaTypeAdapter = xmlJavaTypeAdapter;
+    }
+
     public void setXmlJavaTypeAdapter(XmlJavaTypeAdapter xmlJavaTypeAdapter) {
         this.xmlJavaTypeAdapter = xmlJavaTypeAdapter;
         if (xmlJavaTypeAdapter == null) {
@@ -1511,6 +1519,19 @@ public class Property implements Cloneable {
 
     void setHasMethodLevelAdapter(boolean b) {
         this.hasMethodLevelAdapter = b;
+    }
+
+    /**
+     * Return the name of the parameter type of an inherited set method, if it can
+     * differ from the return type of the overriding get method, null otherwise.
+     */
+    String getInheritedSetMethodParameterType() {
+        return inheritedSetMethodParameterType;
+    }
+
+    void setInheritedSetMethod(JavaMethod setMethod) {
+        this.setMethodName = setMethod.getName();
+        this.inheritedSetMethodParameterType = setMethod.getParameterTypes()[0].getName();
     }
 
     public boolean isSuperClassProperty() {

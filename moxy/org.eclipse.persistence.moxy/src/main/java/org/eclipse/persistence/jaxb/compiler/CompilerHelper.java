@@ -540,19 +540,27 @@ public class CompilerHelper {
      * with an adapter of its own.
      */
     static boolean overridesInheritedProperty(Property property, JavaClass cls, Map<String, TypeInfo> typeInfo, Helper helper) {
-        if (!property.hasMethodLevelAdapter() || property.isTransient() || property.isSuperClassProperty()) {
-            return false;
+        return getOverriddenProperty(property, cls, typeInfo, helper) != null;
+    }
+
+    /**
+     * Return the property of the closest mapped superclass which the property
+     * overrides with an adapter of its own, or null if there is none.
+     */
+    static Property getOverriddenProperty(Property property, JavaClass cls, Map<String, TypeInfo> typeInfo, Helper helper) {
+        if (property == null || !property.hasMethodLevelAdapter() || property.isTransient() || property.isSuperClassProperty()) {
+            return null;
         }
         JavaClass superClass = getNextMappedSuperClass(cls, typeInfo, helper);
         while (superClass != null) {
             for (Property inherited : typeInfo.get(superClass.getQualifiedName()).getPropertyList()) {
                 if (isOverriddenBy(inherited, property)) {
-                    return true;
+                    return inherited;
                 }
             }
             superClass = getNextMappedSuperClass(superClass, typeInfo, helper);
         }
-        return false;
+        return null;
     }
 
     private static boolean isOverriddenBy(Property inherited, Property property) {
@@ -585,6 +593,9 @@ public class CompilerHelper {
         JavaClass superClass = getNextMappedSuperClass(cls, typeInfo, helper);
         List<Property> properties = superClass == null ? new ArrayList<>() : getPropertiesWithInherited(superClass, typeInfo, helper);
         for (Property property : typeInfo.get(cls.getQualifiedName()).getNonTransientPropertiesInPropOrder()) {
+            if (property == null) {
+                continue;
+            }
             int index = -1;
             if (overridesInheritedProperty(property, cls, typeInfo, helper)) {
                 for (int i = 0; i < properties.size() && index == -1; i++) {
