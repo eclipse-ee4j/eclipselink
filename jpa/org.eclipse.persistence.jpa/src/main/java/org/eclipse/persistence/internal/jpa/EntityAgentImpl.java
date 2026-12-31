@@ -840,15 +840,31 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         if (graph != null) {
             hints.put(QueryHints.JPA_LOAD_GRAPH, graph);
         }
-        if (graph != null || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, hints, session)) {
-            MultipleIdFind.validateIdentifiers(descriptor, session, ids);
-            return copyDuplicates(descriptor, type, multiple(ids, id -> requirePresent
-                    ? (graph == null ? get(type, id, options) : get(graph, id, options))
-                    : (graph == null ? find(type, id, options) : find(graph, id, options))));
+        List<T> results;
+        try {
+            if (graph != null || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, hints, session)) {
+                MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+                results = copyDuplicates(descriptor, type, multiple(ids, id -> graph == null
+                        ? find(type, id, options) : find(graph, id, options)));
+            } else {
+                results = copyDuplicates(descriptor, type, MultipleIdFind.load(session, type, descriptor, ids,
+                        parsed.lockModeType(), hints, false, false,
+                        query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType())));
+            }
+        } catch (LockTimeoutException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            setRollbackOnly();
+            throw exception;
         }
-        return copyDuplicates(descriptor, type, MultipleIdFind.load(session, type, descriptor, ids, parsed.lockModeType(),
-                hints, requirePresent, false,
-                query -> executeQuery(query, new ArrayList<>(query.getArgumentValues()), parsed.lockModeType())));
+        if (requirePresent) {
+            for (T value : results) {
+                if (value == null) {
+                    throw new EntityNotFoundException("No entity exists for the requested identifier");
+                }
+            }
+        }
+        return results;
     }
 
     private <T> List<T> copyDuplicates(ClassDescriptor descriptor, Class<T> type, List<T> results) {
@@ -966,8 +982,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                         || lock == LockModeType.OPTIMISTIC_FORCE_INCREMENT || lock == LockModeType.WRITE) {
                     read.setLockModeType(LockModeType.NONE.name(), session);
                 }
-                // Pessimistic mode enables refresh for managed reads. This read
-                // already bypasses the cache and returns a detached copy.
+                // Detached copies must not refresh the shared cache.
                 read.setShouldRefreshIdentityMapResult(false);
             }
         }

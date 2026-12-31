@@ -79,8 +79,9 @@ final class MultipleIdFind {
     }
 
     /**
-     * Batching is only the unmodified primary-key IN list. Locks, graphs, routing,
-     * redirectors, and extra selection keep the existing single-id read.
+     * True when a primary-key IN list would not match a single-id find: a lock,
+     * extra selection, redirector, partitioning, or an active unit-of-work
+     * transaction.
      */
     static boolean useExistingRead(LockModeType lockMode, ClassDescriptor descriptor) {
         return useExistingRead(lockMode, descriptor, null, null);
@@ -352,7 +353,7 @@ final class MultipleIdFind {
             if (properties != null && !properties.isEmpty()) {
                 QueryHintsHandler.apply(properties, query, session.getLoader(), session);
             }
-            // Joined subclasses are one statement. The default reads each concrete table on its own.
+            // Joined subclasses stay one statement.
             query.setShouldOuterJoinSubclasses(true);
             if (lockMode != null && lockMode != LockModeType.NONE && query.setLockModeType(lockMode.name(), session)) {
                 throw new PersistenceException(ExceptionLocalization.buildMessage(
