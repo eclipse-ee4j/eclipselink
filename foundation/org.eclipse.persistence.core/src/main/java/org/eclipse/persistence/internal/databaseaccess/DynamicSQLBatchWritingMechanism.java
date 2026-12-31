@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -179,9 +179,14 @@ public class DynamicSQLBatchWritingMechanism extends BatchWritingMechanism {
             } else {
                 //lets add optimistic locking support.
                 Statement statement = prepareJDK12BatchStatement(session);
-                this.executionCount = this.databaseAccessor.executeJDK12BatchStatement(statement, null, session, false);
+                DatabasePlatform.BatchResult result = this.databaseAccessor.executeJDK12BatchStatement(statement, null, session, false);
+                this.executionCount = result.returnedCount();
                 if (this.usesOptimisticLocking && (executionCount != statementCount)) {
-                    throw OptimisticLockException.batchStatementExecutionFailure();
+                    int[] rowCounts = result.rowCounts();
+                    if (rowCounts == null) {
+                        throw OptimisticLockException.batchStatementExecutionFailure();
+                    }
+                    throw OptimisticLockException.batchStatementExecutionFailure(failedSqlStrings(rowCounts, this.sqlStrings));
                 }
             }
         } finally {
@@ -291,5 +296,19 @@ public class DynamicSQLBatchWritingMechanism extends BatchWritingMechanism {
             throw exception;
         }
         return statement;
+    }
+
+    /**
+     * SQL strings whose statement did not update exactly one row.
+     * Called only after the aggregate gate has already decided to throw.
+     */
+    static List<String> failedSqlStrings(int[] rowCounts, List<String> sqlStrings) {
+        List<String> failed = new ArrayList<>();
+        for (int i = 0; i < rowCounts.length; i++) {
+            if (rowCounts[i] != 1) {
+                failed.add(sqlStrings.get(i));
+            }
+        }
+        return failed;
     }
 }

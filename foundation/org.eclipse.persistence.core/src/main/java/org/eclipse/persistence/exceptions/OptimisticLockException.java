@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -29,6 +29,9 @@ public class OptimisticLockException extends EclipseLinkException {
 
     /** Store the query that raised the optimistic violation. */
     protected transient ObjectLevelModifyQuery query;
+
+    /** SQL named by the dynamic JDBC 5011 factory. Transient so serialization stays free of that SQL. */
+    private transient List<String> failedBatchStatements;
 
     // ERROR CODES
     public final static int NO_VERSION_NUMBER_WHEN_DELETING = 5001;
@@ -84,6 +87,14 @@ public class OptimisticLockException extends EclipseLinkException {
         return query;
     }
 
+    /**
+     * SQL strings from a dynamic JDBC batch that did not update one row.
+     * Empty when this 5011 does not name statements.
+     */
+    public List<String> getFailedBatchStatements() {
+        return failedBatchStatements == null ? List.of() : failedBatchStatements;
+    }
+
     public static OptimisticLockException batchStatementExecutionFailure(){
         Object[] args = { };
 
@@ -91,6 +102,12 @@ public class OptimisticLockException extends EclipseLinkException {
         optimisticLockException.setErrorCode(STATEMENT_NOT_EXECUTED_IN_BATCH);
         return optimisticLockException;
 
+    }
+
+    public static OptimisticLockException batchStatementExecutionFailure(List<String> failedStatements) {
+        OptimisticLockException failure = batchStatementExecutionFailure();
+        failure.failedBatchStatements = failedStatements;
+        return failure;
     }
 
     public static OptimisticLockException batchStatementExecutionFailureWithParametersList(Object object, List<List> parameters, String queryString){

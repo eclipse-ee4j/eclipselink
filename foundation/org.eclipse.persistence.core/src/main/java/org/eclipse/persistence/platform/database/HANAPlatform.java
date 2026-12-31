@@ -445,9 +445,8 @@ public final class HANAPlatform extends DatabasePlatform {
     }
 
     @Override
-    public int executeBatch(Statement statement, boolean isStatementPrepared) throws SQLException {
+    public DatabasePlatform.BatchResult executeBatch(Statement statement, boolean isStatementPrepared) throws SQLException {
         int[] updateResult = statement.executeBatch();
-        setExecuteBatchRowCounts(updateResult);
         if (isStatementPrepared) {
             int updateCount = 0;
             for (int count : updateResult) {
@@ -456,10 +455,9 @@ public final class HANAPlatform extends DatabasePlatform {
                 }
                 updateCount += count;
             }
-            return updateCount;
-        } else {
-            return updateResult.length;
+            return new DatabasePlatform.BatchResult(updateCount, updateResult);
         }
+        return new DatabasePlatform.BatchResult(updateResult.length, updateResult);
     }
 
     @Override
