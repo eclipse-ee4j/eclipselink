@@ -36,18 +36,28 @@
 package org.eclipse.persistence.testing.tests.jpa.advanced.additionalcriteria;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Persistence;
 import junit.framework.Test;
 import junit.framework.TestSuite;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
+import org.eclipse.persistence.jpa.JpaEntityManager;
+import org.eclipse.persistence.jpa.JpaQuery;
+import org.eclipse.persistence.platform.database.DB2ZPlatform;
+import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Bolt;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Eater;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Licence;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Manual;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Nut;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Permit;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Rabbit;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.RabbitFoot;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Sandwich;
@@ -55,7 +65,9 @@ import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Sc
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Student;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Pouch;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Toolbox;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Volume;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -115,6 +127,10 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
         suite.addTest(new AdvancedJPAJunitTest("testCriteriaThatLeadToTheSameEntity"));
         suite.addTest(new AdvancedJPAJunitTest("testInnerJoinOfCriteriaWithSubquery"));
         suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithSubqueryOnTheSameEntity"));
+        suite.addTest(new AdvancedJPAJunitTest("testNestedOuterJoinWithOnClause"));
+        suite.addTest(new AdvancedJPAJunitTest("testParameterInSubqueryOfCriteria"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithSubqueryOfTenant"));
+        suite.addTest(new AdvancedJPAJunitTest("testOuterJoinWithoutSubqueryInOnClause"));
 
         return suite;
     }
@@ -770,6 +786,115 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
         }
     }
 
+    /**
+     * The criteria of Bolt navigate to the nut. They must not turn the outer join of the query to the nut into an inner one.
+     */
+    public void testNestedOuterJoinWithOnClause() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            for (String on : new String[] {"", " ON n.color = 'Grey'", " ON n.color = 'Pink'"}) {
+                for (String from : new String[] {"Toolbox t LEFT JOIN t.bolts b", "Toolbox t JOIN t.bolts b", "Toolbox t, Bolt b"}) {
+                    String jpql = "SELECT t.id, b.id, n.id FROM " + from + " LEFT JOIN b.nut n" + on + " WHERE t.id = :id AND b MEMBER OF t.bolts";
+                    List<Object[]> rows = em.createQuery(jpql, Object[].class).setParameter("id", id).getResultList();
+                    assertEquals("Incorrect number of rows: " + jpql, 1, rows.size());
+                    assertNotNull("The bolt is missing: " + jpql, rows.get(0)[1]);
+                    assertEquals("Incorrect nut: " + jpql, on.contains("Pink"), rows.get(0)[2] == null);
+                }
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The value of the parameter comes from the entity manager.
+     */
+    public void testParameterInSubqueryOfCriteria() {
+        Integer id = createToolbox();
+        for (String color : new String[] {"Grey", "Pink", "Black"}) {
+            // The collection fetched for the previous color would be used again.
+            clearCache();
+            EntityManager em = createToolboxReader();
+            try {
+                em.setProperty("NUT_COLOR", color);
+                int expected = color.equals("Pink") ? 0 : 1;
+                for (String target : new String[] {"permits", "licences"}) {
+                    for (String join : new String[] {"JOIN", "LEFT JOIN"}) {
+                        assertEquals("Incorrect result of " + join + " to " + target + " for " + color, expected,
+                                countInToolbox(em, id, "SELECT COUNT(x) FROM Toolbox t " + join + " t." + target + " x WHERE t.id = :id"));
+                    }
+                }
+                Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.permits WHERE t.id = :id");
+                assertEquals("Incorrect number of fetched permits for " + color, expected, toolbox.permits.size());
+            } finally {
+                closeEntityManager(em);
+            }
+        }
+    }
+
+    /**
+     * The volumes of another tenant are neither joined nor used by the subquery of the criteria.
+     */
+    public void testCriteriaWithSubqueryOfTenant() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            for (String join : new String[] {"JOIN", "LEFT JOIN"}) {
+                List<Integer> editions = em.createQuery("SELECT v.edition FROM Toolbox t " + join + " t.volumes v WHERE t.id = :id", Integer.class)
+                        .setParameter("id", id).getResultList();
+                assertEquals("Incorrect result of " + join, List.of(2), editions);
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * Db2 for z/OS does not allow a subquery in the ON clause. The SQL is only prepared, not executed.
+     */
+    public void testOuterJoinWithoutSubqueryInOnClause() {
+        if (isOnServer()) {
+            return;
+        }
+        Map<String, Object> properties = new HashMap<>(getPersistenceProperties());
+        properties.put(PersistenceUnitProperties.TARGET_DATABASE, DB2ZPlatform.class.getName());
+        properties.put(PersistenceUnitProperties.SESSION_NAME, "additional-criteria-db2z");
+        properties.put(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION);
+        try (EntityManagerFactory factory = Persistence.createEntityManagerFactory(getPersistenceUnitName(), properties);
+             EntityManager em = factory.createEntityManager()) {
+            em.setProperty("NAME", "ToolStud1");
+            em.setProperty("NUT_SIZE", 8);
+            em.setProperty("NUT_COLOR", "Grey");
+            for (String target : new String[] {"bolts", "users", "mascot", "emptyPouch", "manuals", "permits", "licences", "volumes"}) {
+                DatabaseQuery query = em.createQuery("SELECT t.id, x.id FROM Toolbox t LEFT JOIN t." + target + " x", Object[].class)
+                        .unwrap(JpaQuery.class).getDatabaseQuery();
+                query.prepareCall(em.unwrap(JpaEntityManager.class).getActiveSession(), new DatabaseRecord());
+                String sql = query.getSQLString();
+                assertTrue(sql, sql.contains("LEFT OUTER JOIN"));
+                assertFalse(sql, hasSubqueryInOnClause(sql));
+            }
+        }
+    }
+
+    /**
+     * Return if one of the ON clauses, which all have brackets, contains a SELECT.
+     */
+    private static boolean hasSubqueryInOnClause(String sql) {
+        for (int on = sql.indexOf(" ON ("); on >= 0; on = sql.indexOf(" ON (", on + 1)) {
+            int depth = 0;
+            int end = on + 4;
+            do {
+                depth += sql.charAt(end) == '(' ? 1 : sql.charAt(end) == ')' ? -1 : 0;
+                end++;
+            } while (depth > 0);
+            if (sql.substring(on, end).contains("SELECT")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private int countInToolbox(EntityManager em, Integer id, String jpql) {
         return em.createQuery(jpql, Long.class).setParameter("id", id).getSingleResult().intValue();
     }
@@ -792,7 +917,8 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
      * Persist a toolbox with a grey and a black bolt, two users, two borrowers, a rabbit without
      * a foot, a cold sandwich, three lids with a hinge each, two latches,
      * four helpers, an empty pouch and a full one,
-     * and two editions of a manual.
+     * two editions of a manual, a permit and a licence for each nut, and three editions of a volume,
+     * the last one of another tenant.
      */
     private Integer createToolbox() {
         EntityManager em = createEntityManager();
@@ -853,7 +979,22 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
                 em.persist(manual);
                 toolbox.manuals.add(manual);
             }
+            for (Bolt bolt : toolbox.bolts) {
+                Permit permit = new Permit(bolt.getNut());
+                em.persist(permit);
+                toolbox.permits.add(permit);
+                Licence licence = new Licence(permit);
+                em.persist(licence);
+                toolbox.licences.add(licence);
+            }
+            for (int edition = 1; edition <= 3; edition++) {
+                Volume volume = new Volume(title, edition);
+                em.persist(volume);
+                toolbox.volumes.add(volume);
+            }
             em.persist(toolbox);
+            em.flush();
+            em.createNativeQuery("UPDATE JPA_AC_VOLUME SET OWNER_TAG = 'B' WHERE ID = " + toolbox.volumes.get(2).id).executeUpdate();
             commitTransaction(em);
             return toolbox.id;
         } finally {

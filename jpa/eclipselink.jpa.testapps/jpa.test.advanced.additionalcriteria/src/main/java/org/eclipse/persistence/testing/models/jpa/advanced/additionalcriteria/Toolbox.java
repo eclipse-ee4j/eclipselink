@@ -103,4 +103,19 @@ public class Toolbox {
     @OneToMany
     @JoinColumn(name="TOOLBOX_ID")
     public List<Manual> manuals = new ArrayList<>();
+
+    /** The criteria of the target have a parameter in a subquery. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Permit> permits = new ArrayList<>();
+
+    /** The criteria of the target have a parameter in a subquery of another subquery. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Licence> licences = new ArrayList<>();
+
+    /** The target belongs to a tenant. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Volume> volumes = new ArrayList<>();
 }

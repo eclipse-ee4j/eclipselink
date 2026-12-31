@@ -377,6 +377,8 @@ public class SQLSelectStatement extends SQLStatement {
                     DatabaseTable relationTable = outerExpression.getRelationTable();
                     boolean hasAdditionalJoinExpressions = holder.hasAdditionalJoinExpressions();
                     boolean isMapKeyObject = holder.hasMapKeyHolder();
+                    boolean derivedTable = holder.usesDerivedTable(platform);
+                    Expression targetCriteria = derivedTable ? null : holder.targetCriteria;
                     Expression additionalOnExpression = outerExpression.getOnClause();
                     if (relationTable == null) {
                         if (outerExpression.isDirectCollection()) {
@@ -410,8 +412,8 @@ public class SQLSelectStatement extends SQLStatement {
                                 writer.write(" JOIN ");
                             }
                             Expression sourceToTargetJoin = holder.outerJoinedMappingCriteria;
-                            if (holder.targetCriteria != null) {
-                                sourceToTargetJoin = sourceToTargetJoin.and(holder.targetCriteria);
+                            if (targetCriteria != null) {
+                                sourceToTargetJoin = sourceToTargetJoin.and(targetCriteria);
                             }
                             if (additionalOnExpression != null) {
                                 if (sourceToTargetJoin == null) {
@@ -428,14 +430,8 @@ public class SQLSelectStatement extends SQLStatement {
                             if (hasAdditionalJoinExpressions && platform.supportsNestingOuterJoins()) {
                                 writer.write("(");
                             }
-                            targetTable.printSQL(printer);
-                            writer.write(" ");
-                            if (targetAlias.isDecorated()) {
-                                ((DecoratedDatabaseTable)targetAlias).getAsOfClause().printSQL(printer);
-                                writer.write(" ");
-                            }
+                            holder.printTarget(printer, derivedTable);
                             outerJoinedAliases.add(targetAlias);
-                            targetAlias.printSQL(printer);
                             printForUpdateClauseOnJoin(targetAlias, printer, shouldPrintUpdateClauseForAllTables, aliasesOfTablesToBeLocked, platform);
                             if (hasAdditionalJoinExpressions && platform.supportsNestingOuterJoins()) {
                                 holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
@@ -508,7 +504,7 @@ public class SQLSelectStatement extends SQLStatement {
                         relationAlias.printSQL(printer);
                         printForUpdateClauseOnJoin(relationAlias, printer, shouldPrintUpdateClauseForAllTables, aliasesOfTablesToBeLocked, platform);
                         if (!platform.supportsNestingOuterJoins()) {
-                            printOnClause(sourceToRelationJoin.and(holder.targetCriteria).and(additionalOnExpression), printer, platform);
+                            printOnClause(sourceToRelationJoin.and(targetCriteria).and(additionalOnExpression), printer, platform);
                         }
                         // Without nested joins an inner join would remove the sources whose targets do not match the criteria.
                         boolean outerJoinAll = isOuterJoin && holder.targetCriteria != null && !platform.supportsNestingOuterJoins();
@@ -543,14 +539,8 @@ public class SQLSelectStatement extends SQLStatement {
                             writer.write(" LEFT OUTER");
                         }
                         writer.write(" JOIN ");
-                        targetTable.printSQL(printer);
-                        writer.write(" ");
-                        if (targetAlias.isDecorated()) {
-                            ((DecoratedDatabaseTable)targetAlias).getAsOfClause().printSQL(printer);
-                            writer.write(" ");
-                        }
+                        holder.printTarget(printer, derivedTable);
                         outerJoinedAliases.add(targetAlias);
-                        targetAlias.printSQL(printer);
                         printForUpdateClauseOnJoin(targetAlias, printer, shouldPrintUpdateClauseForAllTables, aliasesOfTablesToBeLocked, platform);
                         printOnClause(relationToTargetJoin, printer, platform);
 
@@ -559,7 +549,7 @@ public class SQLSelectStatement extends SQLStatement {
                         }
                         if (platform.supportsNestingOuterJoins()) {
                             writer.write(")");
-                            printOnClause(sourceToRelationJoin.and(holder.targetCriteria).and(additionalOnExpression), printer, platform);
+                            printOnClause(sourceToRelationJoin.and(targetCriteria).and(additionalOnExpression), printer, platform);
                         }
                     }
                 }

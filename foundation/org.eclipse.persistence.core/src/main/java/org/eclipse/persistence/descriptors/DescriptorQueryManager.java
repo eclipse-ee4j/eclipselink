@@ -38,7 +38,9 @@ import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.expressions.CompoundExpression;
+import org.eclipse.persistence.internal.expressions.ExpressionIterator;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.SubSelectExpression;
 import org.eclipse.persistence.internal.helper.ConcurrentFixedCache;
@@ -68,11 +70,14 @@ import org.eclipse.persistence.queries.WriteObjectQuery;
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Vector;
 import java.util.concurrent.TimeUnit;
 
@@ -116,6 +121,8 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
     private transient Expression additionalCriteriaExpression;
     /** The additional join expression without the additional criteria. */
     private transient Expression joinExpressionWithoutCriteria;
+    /** The restriction to the current tenant, only set if there are additional criteria. */
+    private transient Expression tenantCriteria;
     protected transient Expression multipleTableJoinExpression;
     protected Map<String, List<DatabaseQuery>> queries;
     protected transient Map<DatabaseTable, Expression> tablesJoinExpressions;
@@ -380,6 +387,33 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
      */
     public Expression getJoinExpressionWithoutCriteria() {
         return joinExpressionWithoutCriteria;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the restriction to the current tenant, or null if there is none. It is only set if there are additional criteria.
+     */
+    public Expression getTenantCriteria() {
+        return tenantCriteria;
+    }
+
+    /**
+     * INTERNAL:
+     * Add the restriction to the current tenant to the additional join expression.
+     * It is kept where the additional criteria are not applied, because they would be applied within themselves.
+     */
+    public void addTenantCriteria(Expression criteria) {
+        additionalJoinExpression = additionalJoinExpression == null ? criteria : andTwisted(additionalJoinExpression, criteria);
+        if (hasAdditionalCriteria()) {
+            tenantCriteria = criteria;
+            joinExpressionWithoutCriteria = joinExpressionWithoutCriteria == null
+                    ? criteria : andTwisted(joinExpressionWithoutCriteria, criteria);
+        }
+    }
+
+    private static Expression andTwisted(Expression expression, Expression criteria) {
+        ExpressionBuilder builder = expression.getBuilder();
+        return expression.and(builder.twist(criteria, builder));
     }
 
     /**
@@ -1031,11 +1065,41 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
             for (ReportItem item : subSelectQuery.getItems()) {
                 updatePropertyParameterExpression(item.getAttributeExpression());
             }
+            markPropertyParameters(subSelectQuery.getSelectionCriteria());
+            markPropertyParameters(subSelectQuery.getHavingExpression());
+            for (Expression join : subSelectQuery.getNonFetchJoinAttributeExpressions()) {
+                markPropertyParameters(join);
+            }
         }
 
         if (exp.isParameterExpression()) {
             ((ParameterExpression) exp).setIsProperty(true);
         }
+    }
+
+    /**
+     * Mark the parameters in a clause of a subquery, also those in nested subqueries and ON clauses.
+     */
+    private void markPropertyParameters(Expression clause) {
+        if (clause == null) {
+            return;
+        }
+        Set<Expression> onClauses = Collections.newSetFromMap(new IdentityHashMap<>());
+        new ExpressionIterator<Void>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isParameterExpression()) {
+                    ((ParameterExpression) each).setIsProperty(true);
+                } else if (each.isSubSelectExpression()) {
+                    updatePropertyParameterExpression(each);
+                } else if (each.isObjectExpression()) {
+                    Expression onClause = ((ObjectExpression) each).getOnClause();
+                    if (onClause != null && onClauses.add(onClause)) {
+                        iterateOn(onClause);
+                    }
+                }
+            }
+        }.iterateOn(clause);
     }
 
     /**

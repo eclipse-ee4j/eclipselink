@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2015, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2015, 2024 IBM Corporation. All rights reserved.
  *
@@ -70,6 +71,12 @@ import java.util.Map;
  * </ul>
  */
 public class DB2ZPlatform extends DB2Platform {
+    /**
+     * Pinned to the value computed for the class before issue 1563, so that serialized
+     * platforms stay readable across versions when non-private members are added.
+     */
+    private static final long serialVersionUID = 6788317304739061880L;
+
     private static String DB2_CALLABLESTATEMENT_CLASS = "com.ibm.db2.jcc.DB2CallableStatement";
     private static String DB2_PREPAREDSTATEMENT_CLASS = "com.ibm.db2.jcc.DB2PreparedStatement";
 
@@ -1270,4 +1277,12 @@ public class DB2ZPlatform extends DB2Platform {
         return true;
     }
 
+    /**
+     * INTERNAL:
+     * Db2 for z/OS allows subqueries in ON clauses only if all joins are inner joins.
+     */
+    @Override
+    public boolean supportsSubqueryInOnClause() {
+        return false;
+    }
 }

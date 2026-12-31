@@ -24,9 +24,11 @@
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Licence</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Manual</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Nut</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Permit</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Person</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Rabbit</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.RabbitFoot</class>
@@ -35,11 +37,15 @@
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Student</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Pouch</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Toolbox</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Volume</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.YesNoConverter</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="eclipselink.session-name" value="additional-criteria"/>
             <property name="NAME" value="Montreal%"/>
+            <property name="additional-criteria.owner" value="A"/>
+            <!-- Disabled by default if there is an entity with tenants. -->
+            <property name="eclipselink.jdbc.allow-native-sql-queries" value="true"/>
             <property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
             <property name="eclipselink.logging.level" value="${eclipselink.logging.level}"/>
             <property name="eclipselink.logging.level.sql" value="${eclipselink.logging.sql.level}"/>

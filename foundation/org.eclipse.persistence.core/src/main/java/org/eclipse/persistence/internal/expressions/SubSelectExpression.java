@@ -483,6 +483,9 @@ public class SubSelectExpression extends BaseExpression {
         // Twist base expression
         subSelect.setBaseExpression(subSelect.getBaseExpression().twistedForBaseAndContext(newBase, context, oldBase));
 
+        // A sub-select in another one is based on that one, but the base to replace is the one of the outermost sub-select.
+        Expression replacedBase = oldBase == null ? getBaseExpression() : oldBase;
+
         // Clone report query
         ReportQuery reportQuery = (ReportQuery) getSubQuery().clone();
 
@@ -490,7 +493,7 @@ public class SubSelectExpression extends BaseExpression {
         List<ReportItem> newItems = new ArrayList<>(getSubQuery().getItems().size());
 
         for (ReportItem item : getSubQuery().getItems()) {
-            newItems.add(new ReportItem(item.getName(), item.getAttributeExpression().twistedForBaseAndContext(newBase, context, getBaseExpression())));
+            newItems.add(new ReportItem(item.getName(), item.getAttributeExpression().twistedForBaseAndContext(newBase, context, replacedBase)));
         }
 
         reportQuery.setItems(newItems);
@@ -499,7 +502,7 @@ public class SubSelectExpression extends BaseExpression {
         if (getSubQuery().hasGroupByExpressions()) {
             List<Expression> groupByExpressions = new ArrayList<>(getSubQuery().getGroupByExpressions().size());
             for (Expression groupByExpression : getSubQuery().getGroupByExpressions()) {
-                groupByExpressions.add(groupByExpression.twistedForBaseAndContext(newBase, context, getBaseExpression()));
+                groupByExpressions.add(groupByExpression.twistedForBaseAndContext(newBase, context, replacedBase));
             }
 
             reportQuery.setGroupByExpressions(groupByExpressions);
@@ -509,7 +512,7 @@ public class SubSelectExpression extends BaseExpression {
         if (getSubQuery().hasOrderByExpressions()) {
             List<Expression> orderByExpressions = new ArrayList<>(getSubQuery().getOrderByExpressions().size());
             for (Expression orderByExpression : getSubQuery().getOrderByExpressions()) {
-                orderByExpressions.add(orderByExpression.twistedForBaseAndContext(newBase, context, getBaseExpression()));
+                orderByExpressions.add(orderByExpression.twistedForBaseAndContext(newBase, context, replacedBase));
             }
 
             reportQuery.setOrderByExpressions(orderByExpressions);
@@ -519,7 +522,7 @@ public class SubSelectExpression extends BaseExpression {
         if (getSubQuery().hasUnionExpressions()) {
             List<Expression> unionByExpressions = new ArrayList<>(getSubQuery().getUnionExpressions().size());
             for (Expression unionExpression : getSubQuery().getUnionExpressions()) {
-                unionByExpressions.add(unionExpression.twistedForBaseAndContext(newBase, context, getBaseExpression()));
+                unionByExpressions.add(unionExpression.twistedForBaseAndContext(newBase, context, replacedBase));
             }
 
             reportQuery.setUnionExpressions(unionByExpressions);
@@ -527,7 +530,7 @@ public class SubSelectExpression extends BaseExpression {
 
         // Twist selection criteria
         if (getSubQuery().getSelectionCriteria() != null) {
-            reportQuery.setSelectionCriteria(getSubQuery().getSelectionCriteria().twistedForBaseAndContext(newBase, context, getBaseExpression()));
+            reportQuery.setSelectionCriteria(getSubQuery().getSelectionCriteria().twistedForBaseAndContext(newBase, context, replacedBase));
         }
 
         // Set the clones report query

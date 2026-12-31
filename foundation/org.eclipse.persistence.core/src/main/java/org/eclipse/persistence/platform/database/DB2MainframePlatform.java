@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -34,6 +35,12 @@ import java.util.Map;
  * @since TopLink 3.0.3
  */
 public class DB2MainframePlatform extends DB2Platform {
+    /**
+     * Pinned to the value computed for the class before issue 1563, so that serialized
+     * platforms stay readable across versions when non-private members are added.
+     */
+    private static final long serialVersionUID = -3862411888187890760L;
+
     public DB2MainframePlatform() {
         super();
         this.pingSQL = "SELECT COUNT(*) from SYSIBM.SYSDUMMY1 WHERE 1 = 0";
@@ -72,6 +79,15 @@ public class DB2MainframePlatform extends DB2Platform {
      */
     @Override
     public boolean supportsOuterJoinsWithBrackets() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Db2 for z/OS allows subqueries in ON clauses only if all joins are inner joins.
+     */
+    @Override
+    public boolean supportsSubqueryInOnClause() {
         return false;
     }
 

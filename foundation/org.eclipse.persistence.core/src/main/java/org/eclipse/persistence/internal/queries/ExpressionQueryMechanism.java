@@ -319,7 +319,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                         if ((!isSubSelect) && (builder != null)) {
                             builder = (ExpressionBuilder)builder.copiedVersionFrom(clonedExpressions);
                         }
-                        additionalJoin = additionalJoin.rebuildOn(builder);
+                        additionalJoin = rebuildAdditionalJoin(additionalJoin, builder);
                     }
                 }
                 expression = expression.and(additionalJoin);
@@ -328,6 +328,11 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             additionalJoin.getBuilder().setWasAdditionJoinCriteriaUsed(true);
         }
         return expression;
+    }
+
+    private static Expression rebuildAdditionalJoin(Expression additionalJoin, ExpressionBuilder builder) {
+        return builder == null ? additionalJoin.rebuildOn(null)
+                : builder.buildAdditionalCriteria(additionalJoin, copy -> copy.rebuildOn(builder));
     }
 
     /**
@@ -1192,7 +1197,7 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
                     && !(clonedBuilder.wasAdditionJoinCriteriaUsed())) {
 
                 //Clone the standard join expression set on the descriptor's QueryManager
-                Expression additionalJoinExpression = item.getDescriptor().getQueryManager().getAdditionalJoinExpression().rebuildOn(clonedBuilder);
+                Expression additionalJoinExpression = rebuildAdditionalJoin(item.getDescriptor().getQueryManager().getAdditionalJoinExpression().clone(), clonedBuilder);
                 Expression whereClause = selectStatement.getWhereClause();
 
                 //'shouldUseOuterJoin' should have been set during query parsing; see ObjectExpression.leftJoin()

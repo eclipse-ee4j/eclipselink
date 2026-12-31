@@ -18,6 +18,7 @@ package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.history.DecoratedDatabaseTable;
@@ -93,6 +94,49 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
         this.outerJoinedMappingCriteria = holder.outerJoinedMappingCriteria;
         this.outerJoinedAdditionalJoinCriteria = holder.outerJoinedAdditionalJoinCriteria;
         this.descriptor = holder.descriptor;
+    }
+
+    /**
+     * Must the target be replaced with a derived table that applies the criteria, because the ON clause cannot have their subquery?
+     */
+    boolean usesDerivedTable(DatabasePlatform platform) {
+        if (this.targetCriteria == null || platform.supportsSubqueryInOnClause()) {
+            return false;
+        }
+        boolean[] hasSubquery = {false};
+        new ExpressionIterator<Void>() {
+            @Override
+            public void iterate(Expression each) {
+                hasSubquery[0] |= each.isSubSelectExpression();
+            }
+        }.iterateOn(this.targetCriteria);
+        return hasSubquery[0];
+    }
+
+    /**
+     * Print the target table and its alias, or "(SELECT t1.* FROM target t1 WHERE criteria) t1".
+     * The alias is the same inside and outside, so the criteria can be printed as they are.
+     */
+    void printTarget(ExpressionSQLPrinter printer, boolean derivedTable) throws IOException {
+        Writer writer = printer.getWriter();
+        if (derivedTable) {
+            writer.write("(SELECT ");
+            this.targetAlias.printSQL(printer);
+            writer.write(".* FROM ");
+        }
+        this.targetTable.printSQL(printer);
+        writer.write(" ");
+        if (this.targetAlias.isDecorated()) {
+            ((DecoratedDatabaseTable) this.targetAlias).getAsOfClause().printSQL(printer);
+            writer.write(" ");
+        }
+        this.targetAlias.printSQL(printer);
+        if (derivedTable) {
+            writer.write(" WHERE ");
+            this.targetCriteria.printSQL(printer);
+            writer.write(") ");
+            this.targetAlias.printSQL(printer);
+        }
     }
 
     protected void process(boolean usesHistory) {

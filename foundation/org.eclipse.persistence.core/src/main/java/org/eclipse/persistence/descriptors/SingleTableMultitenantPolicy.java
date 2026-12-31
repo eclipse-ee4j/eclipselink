@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -190,8 +191,8 @@ public class SingleTableMultitenantPolicy implements MultitenantPolicy {
     @Override
     public void postInitialize(AbstractSession session) {
         if (includeTenantCriteria) {
-            Expression expression = getDescriptor().getQueryManager().getAdditionalJoinExpression();
-            ExpressionBuilder builder = (expression == null) ? new ExpressionBuilder() : expression.getBuilder();
+            Expression expression = null;
+            ExpressionBuilder builder = new ExpressionBuilder();
 
             for (DatabaseField discriminatorField : tenantDiscriminatorFields.keySet()) {
                 String property = tenantDiscriminatorFields.get(discriminatorField);
@@ -209,7 +210,9 @@ public class SingleTableMultitenantPolicy implements MultitenantPolicy {
                 }
             }
 
-            getDescriptor().getQueryManager().setAdditionalJoinExpression(expression);
+            if (expression != null) {
+                getDescriptor().getQueryManager().addTenantCriteria(expression);
+            }
         }
     }
 

@@ -23,6 +23,7 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
@@ -54,10 +55,8 @@ import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -165,7 +164,7 @@ public class QueryKeyExpression extends ObjectExpression {
             criteria = applyAdditionalCriteria ? criteria.clone() : queryManager.getJoinExpressionWithoutCriteria();
         }
         if (criteria != null) {
-            criteria = this.baseExpression.twist(criteria, this);
+            criteria = buildAdditionalCriteria(criteria, copy -> this.baseExpression.twist(copy, this));
             if (shouldUseOuterJoin() && getSession().getPlatform().shouldPrintOuterJoinInWhereClause()) {
                 criteria.convertToUseOuterJoin();
             }
@@ -933,22 +932,29 @@ public class QueryKeyExpression extends ObjectExpression {
         if (targetDescriptor == null) {
             return null;
         }
-        Expression criteria = targetDescriptor.getQueryManager().getAdditionalCriteriaExpression();
-        if (criteria == null || isWithinOwnCriteria(normalizer.getStatement())) {
+        DescriptorQueryManager queryManager = targetDescriptor.getQueryManager();
+        Expression criteria = queryManager.getAdditionalCriteriaExpression();
+        if (criteria == null) {
             return null;
         }
-        // Rebuilding does not copy the builders of subqueries, so clone first. Twisting would leave the literals on the old
-        // builder, which has no mapping to convert them.
-        criteria = criteria.clone().rebuildOn(this);
+        Expression tenantCriteria = queryManager.getTenantCriteria();
+        boolean withinOwnCriteria = isWithinOwnCriteria(normalizer.getStatement());
+        if (withinOwnCriteria) {
+            // There would be no end, but the restriction to the tenant still applies.
+            criteria = null;
+            if (tenantCriteria == null) {
+                return null;
+            }
+        }
+        DatabasePlatform platform = getSession().getPlatform();
         // Without nested joins the target, or its other tables, are joined after the ON clause with the criteria.
-        boolean supportsNesting = getSession().getPlatform().supportsNestingOuterJoins();
-        boolean joinsTargetLater = !supportsNesting && getRelationTable() != null;
-        boolean joinsOwnTablesLater = !supportsNesting && targetDescriptor.getTables().size() > 1;
-        if (joinsTargetLater || joinsOwnTablesLater || usesRelationship(criteria)) {
+        boolean joinsTargetLater = !platform.supportsNestingOuterJoins() && getRelationTable() != null;
+        boolean joinsOwnTablesLater = !platform.supportsNestingOuterJoins() && targetDescriptor.getTables().size() > 1;
+        if (joinsTargetLater || joinsOwnTablesLater || (criteria != null && needsSubquery(criteria, targetDescriptor))) {
             // The ON clause cannot refer to tables which are not joined yet. A subquery on the target has them in its own
             // FROM clause, and applies the criteria itself.
             ExpressionBuilder target = new TargetBuilder(targetDescriptor.getJavaClass(), this);
-            Expression sameTarget = joinsTargetLater ? equalRelationTableKeys(target) : target.equal(this);
+            Expression sameTarget = joinsTargetLater ? equalRelationTableKeys(target) : equalPrimaryKeys(target);
             if (sameTarget == null) {
                 return null;
             }
@@ -956,6 +962,19 @@ public class QueryKeyExpression extends ObjectExpression {
             targetQuery.setShouldRetrieveFirstPrimaryKey(true);
             targetQuery.setSelectionCriteria(sameTarget);
             criteria = exists(targetQuery);
+            if (withinOwnCriteria) {
+                SubSelectExpression.markAdditionalCriteria(criteria, targetDescriptor.getJavaClass());
+            }
+        } else {
+            if (criteria != null) {
+                // Rebuilding does not copy the builders of subqueries, so clone first. Twisting would leave the literals on
+                // the old builder, which has no mapping to convert them.
+                criteria = criteria.clone().rebuildOn(this);
+            }
+            if (tenantCriteria != null) {
+                Expression sameTenant = this.baseExpression.twist(tenantCriteria, this);
+                criteria = criteria == null ? sameTenant : criteria.and(sameTenant);
+            }
         }
         // The criteria refer to the target, which is visible in its own ON clause.
         return normalizer.normalizeOnClause(criteria, this, true);
@@ -1032,6 +1051,18 @@ public class QueryKeyExpression extends ObjectExpression {
     }
 
     /**
+     * Compare the target with the row of this join. If the objects were compared, the comparison could be replaced with the
+     * join itself, which would apply the criteria again.
+     */
+    private Expression equalPrimaryKeys(Expression target) {
+        Expression result = null;
+        for (DatabaseField key : getDescriptor().getPrimaryKeyFields()) {
+            result = target.getField(key).equal(getField(key)).and(result);
+        }
+        return result;
+    }
+
+    /**
      * Compare the target with the row of the relation table, or return null for a query key without a mapping.
      */
     private Expression equalRelationTableKeys(Expression target) {
@@ -1054,26 +1085,36 @@ public class QueryKeyExpression extends ObjectExpression {
     }
 
     /**
-     * Do the criteria navigate from this expression to another entity or collection?
+     * Must the criteria be applied by a subquery on the target? They must if they navigate from the target to another entity
+     * or collection. The criteria are inspected on a builder of their own, because rebuilding them on this join would change
+     * the joins of the query which start here, from outer to inner joins.
      */
-    private boolean usesRelationship(Expression criteria) {
-        Set<Expression> path = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Expression step = this; step != null; step = step.isQueryKeyExpression() ? ((QueryKeyExpression) step).getBaseExpression() : null) {
-            path.add(step);
-        }
+    private boolean needsSubquery(Expression criteria, ClassDescriptor targetDescriptor) {
+        ExpressionBuilder builder = new ExpressionBuilder(targetDescriptor.getJavaClass());
+        builder.setSession(getSession().getRootSession(null));
         boolean[] usesRelationship = {false};
+        boolean[] hasSubquery = {false};
         new ExpressionIterator<Void>() {
             @Override
             public void iterate(Expression each) {
-                if (each.isQueryKeyExpression() && !path.contains(each)) {
+                if (each.isSubSelectExpression()) {
+                    hasSubquery[0] = true;
+                } else if (each.isQueryKeyExpression() && each.getBuilder() == builder) {
                     QueryKeyExpression step = (QueryKeyExpression) each;
                     // An embeddable is in the tables of its owner.
                     usesRelationship[0] |= !step.isAttribute()
                             && (step.getMapping() == null || !step.getMapping().isAggregateObjectMapping());
                 }
             }
-        }.iterateOn(criteria);
-        return usesRelationship[0];
+
+            @Override
+            public boolean shouldIterateOverSubSelects() {
+                return true;
+            }
+        }.iterateOn(criteria.clone().rebuildOn(builder));
+        // The target is replaced with a derived table, in which only its first table is visible.
+        boolean usesDerivedTable = hasSubquery[0] && !getSession().getPlatform().supportsSubqueryInOnClause();
+        return usesRelationship[0] || (usesDerivedTable && targetDescriptor.getTables().size() > 1);
     }
 
     /**
@@ -1229,8 +1270,9 @@ public class QueryKeyExpression extends ObjectExpression {
      */
     @Override
     public Expression twistedForBaseAndContext(Expression newBase, Expression context, Expression oldBase) {
-        if (oldBase == null || this.baseExpression == oldBase) {
-            Expression twistedBase = this.baseExpression.twistedForBaseAndContext(newBase, context, oldBase);
+        Expression twistedBase = this.baseExpression.twistedForBaseAndContext(newBase, context, oldBase);
+        // The old base can be further up, as in "this.manager.name".
+        if (oldBase == null || twistedBase != this.baseExpression) {
             QueryKeyExpression result = (QueryKeyExpression)twistedBase.get(getName());
             if (shouldUseOuterJoin) {
                 result.doUseOuterJoin();

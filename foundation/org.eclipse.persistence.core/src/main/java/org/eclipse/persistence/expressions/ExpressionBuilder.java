@@ -316,7 +316,7 @@ public class ExpressionBuilder extends ObjectExpression {
                     if (hasCriteria) {
                         // The criteria may have subqueries, whose builders are not copied by twisting,
                         // and may navigate to other entities, which must be joined.
-                        criteria = twist(criteria.clone(), this).normalize(normalizer);
+                        criteria = buildAdditionalCriteria(criteria.clone(), copy -> twist(copy, this)).normalize(normalizer);
                     } else {
                         criteria = twist(criteria, this);
                     }
