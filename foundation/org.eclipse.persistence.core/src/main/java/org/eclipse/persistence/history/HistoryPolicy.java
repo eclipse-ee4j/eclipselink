@@ -1902,7 +1902,15 @@ public class HistoryPolicy implements Cloneable, Serializable {
         rowQuery.checkPrepare(session, arguments, true);
         // preparing a query does not keep its session
         rowQuery.setSession(session);
-        Object time = getTransactionTime(session);
+        // read when the first history row is written: a statement that changes no table with history, for
+        // example one of a subclass table without one, leaves the transaction's time unread
+        Object[] time = new Object[1];
+        Supplier<Object> transactionTime = () -> {
+            if (time[0] == null) {
+                time[0] = getTransactionTime(session);
+            }
+            return time[0];
+        };
         HistoryTransaction transaction = getHistoryTransaction(session);
         int total = 0;
         for (Object key : keys) {
@@ -1934,11 +1942,12 @@ public class HistoryPolicy implements Cloneable, Serializable {
                     BulkTable table = tables.get(i);
                     if (before[i] != null) {
                         sourceRow.putAll(before[i]);
-                        table.policy().bulkDeleteVersion(key, table.index(), before[i], time, transaction, session);
+                        table.policy().bulkDeleteVersion(key, table.index(), before[i], transactionTime.get(),
+                                transaction, session);
                     }
                 }
                 for (DatabaseMapping mapping : mappings) {
-                    bulkCloseMappingVersions(mapping, sourceRow, time, transaction, session);
+                    bulkCloseMappingVersions(mapping, sourceRow, transactionTime.get(), transaction, session);
                 }
                 continue;
             }
@@ -1955,7 +1964,7 @@ public class HistoryPolicy implements Cloneable, Serializable {
                 if ((after == null) || sameValues(before[i], after)) {
                     continue;
                 }
-                policy.bulkUpdateVersion(key, table.index(), before[i], after, time, transaction, session);
+                policy.bulkUpdateVersion(key, table.index(), before[i], after, transactionTime.get(), transaction, session);
             }
         }
         return total;
