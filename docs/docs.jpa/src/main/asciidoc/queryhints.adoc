@@ -1522,6 +1522,12 @@ a number or a `LocalTime`, throws `IllegalArgumentException`, and a
 `String` that is not a time throws a `ConversionException`; the query
 keeps the `AS OF` it had.
 
+This hint and `eclipselink.history.as-of.scn` replace each other: the
+query keeps only the one set last, so a query reference made from the
+query (`EntityManagerFactory.addNamedQuery`) reads as of the same time.
+A value that was refused is not kept. Date and time objects are copied,
+so changing one after setting the hint changes nothing.
+
 [[sthref584]]
 
 *Usage*

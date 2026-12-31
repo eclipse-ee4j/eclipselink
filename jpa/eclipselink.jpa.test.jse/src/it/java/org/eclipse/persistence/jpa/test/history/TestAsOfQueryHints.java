@@ -13,6 +13,8 @@
 // Contributors:
 //     12/30/2026-6.0 Doug Clarke
 //       - #3496: AS OF query hint values
+//     12/31/2026-6.0 Doug Clarke
+//       - #3496: a SQL date is its day; a query reference reads as of the last AS OF hint
 // Generated with the assistance of Claude Code (Anthropic)
 package org.eclipse.persistence.jpa.test.history;
 
@@ -177,6 +179,64 @@ public class TestAsOfQueryHints {
         }
     }
 
+    // The next four tests are from the review of #3570.
+
+    @Test
+    public void testSqlDateWithTimeOfDay() {
+        long millis = first.getTime() + 1;
+        java.sql.Date day = new java.sql.Date(millis);
+        for (EntityManagerFactory factory : factories()) {
+            assertEquals(Integer.valueOf(100), salaryWithHint(factory, QueryHints.AS_OF, new Date(millis)));
+            assertNull(salaryWithHint(factory, QueryHints.AS_OF, java.sql.Date.valueOf(day.toLocalDate())));
+            assertNull("SQL DATE denotes midnight", salaryWithHint(factory, QueryHints.AS_OF, day));
+        }
+    }
+
+    @Test
+    public void testReferenceAfterClearingTimeWithScn() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<AhEmployee> query = em.createQuery("SELECT e FROM AhEmployee e WHERE e.id = 10", AhEmployee.class)
+                    .setHint(QueryHints.MAINTAIN_CACHE, "false").setHint(QueryHints.AS_OF, first.toString());
+            assertEquals(Integer.valueOf(100), query.getSingleResult().salary);
+            query.setHint(QueryHints.AS_OF_SCN, null);
+            assertEquals(Integer.valueOf(200), query.getSingleResult().salary);
+            var reference = emf.addNamedQuery("AhEmployee.clearedTime", query);
+            assertEquals(Integer.valueOf(200), em.createNamedQuery("AhEmployee.clearedTime", AhEmployee.class).getSingleResult().salary);
+            assertEquals("cleared time", Integer.valueOf(200), em.createQuery(reference).getSingleResult().salary);
+        }
+    }
+
+    @Test
+    public void testReferenceKeepsTimestampCopy() {
+        try (EntityManager em = emf.createEntityManager()) {
+            Timestamp time = Timestamp.from(first.toInstant());
+            TypedQuery<AhEmployee> query = em.createQuery("SELECT e FROM AhEmployee e WHERE e.id = 10", AhEmployee.class)
+                    .setHint(QueryHints.MAINTAIN_CACHE, "false").setHint(QueryHints.AS_OF, time);
+            var reference = emf.addNamedQuery("AhEmployee.savedTime", query);
+            time.setTime(first.getTime() - 60_000);
+            assertEquals(Integer.valueOf(100), query.getSingleResult().salary);
+            assertEquals(Integer.valueOf(100), em.createNamedQuery("AhEmployee.savedTime", AhEmployee.class).getSingleResult().salary);
+            assertEquals("saved time", Integer.valueOf(100), em.createQuery(reference).getSingleResult().salary);
+        }
+    }
+
+    @Test
+    public void testReferenceAfterRejectedTime() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<AhEmployee> query = em.createQuery("SELECT e FROM AhEmployee e WHERE e.id = 10", AhEmployee.class)
+                    .setHint(QueryHints.MAINTAIN_CACHE, "false").setHint(QueryHints.AS_OF, first.toString());
+            try {
+                query.setHint(QueryHints.AS_OF, "garbage");
+                fail("invalid time accepted");
+            } catch (ConversionException expected) {
+                assertEquals(ConversionException.INCORRECT_TIMESTAMP_FORMAT, expected.getErrorCode());
+            }
+            var reference = emf.addNamedQuery("AhEmployee.validTime", query);
+            assertEquals(Integer.valueOf(100), query.getSingleResult().salary);
+            assertEquals("last valid time", Integer.valueOf(100), em.createQuery(reference).getSingleResult().salary);
+        }
+    }
+
     /** A Timestamp keeps its nanoseconds: a time just before the start of a version is not in it. */
     @Test
     public void testTimestampKeepsItsFraction() {
@@ -196,6 +256,114 @@ public class TestAsOfQueryHints {
         Timestamp justBefore = Timestamp.from(first.toInstant().minusNanos(1000));
         assertNull(salaryWithHint(emf, QueryHints.AS_OF, justBefore));
         assertNull(salaryWithHint(emf, QueryHints.AS_OF, justBefore.toLocalDateTime()));
+    }
+
+    /**
+     * A SQL date is a day: it reads as of its midnight, whatever time its milliseconds hold. A
+     * {@link java.util.Date} keeps its time.
+     */
+    @Test
+    public void testSqlDateIsItsDay() {
+        java.time.LocalDate day = first.toLocalDateTime().toLocalDate();
+        for (EntityManagerFactory factory : factories()) {
+            assertNull("midnight, before the insert", salaryWithHint(factory, QueryHints.AS_OF, new java.sql.Date(first.getTime() + 1)));
+            assertNull("midnight, before the insert", salaryWithHint(factory, QueryHints.AS_OF, java.sql.Date.valueOf(day)));
+            java.sql.Date tomorrowWithTime = new java.sql.Date(Timestamp.valueOf(day.plusDays(1).atTime(23, 59)).getTime());
+            assertEquals("midnight of tomorrow", Integer.valueOf(200), salaryWithHint(factory, QueryHints.AS_OF, tomorrowWithTime));
+            assertEquals("a java.util.Date keeps its time", Integer.valueOf(100),
+                    salaryWithHint(factory, QueryHints.AS_OF, new Date(first.getTime() + 1)));
+        }
+    }
+
+    /**
+     * The query keeps only the AS OF hint applied last, as the two replace each other, so a reference
+     * to the query, which applies the hints again, reads as of the same time as the query. A value that
+     * was refused is not kept.
+     */
+    @Test
+    public void testReferenceReadsAsOfTheLastHint() {
+        record Step(String hint, Object value) {}
+        Object[][] cases = {
+                // steps, then the salary the query, the named query and the reference read
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF_SCN, null)), 200},
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF_SCN, "")), 200},
+                {List.of(new Step(QueryHints.AS_OF_SCN, null), new Step(QueryHints.AS_OF, first)), 100},
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF, "")), 200},
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF, null)), 200},
+                {List.of(new Step(QueryHints.AS_OF, ""), new Step(QueryHints.AS_OF, first.toString())), 100},
+                // refused values: the query keeps its AS OF, and the value is not applied again
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF, "garbage")), 100},
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF, 42)), 100},
+                {List.of(new Step(QueryHints.AS_OF, first), new Step(QueryHints.AS_OF_SCN, "1.5")), 100},
+                {List.of(new Step(QueryHints.AS_OF, "garbage")), 200}};
+        int n = 0;
+        for (EntityManagerFactory factory : factories()) {
+            for (Object[] c : cases) {
+                @SuppressWarnings("unchecked")
+                List<Step> steps = (List<Step>) c[0];
+                Integer expected = (Integer) c[1];
+                String name = "AhEmployee.ref" + n++;
+                try (EntityManager em = factory.createEntityManager()) {
+                    TypedQuery<AhEmployee> query = em.createQuery("SELECT e FROM AhEmployee e WHERE e.id = 10", AhEmployee.class)
+                            .setHint(QueryHints.MAINTAIN_CACHE, "false");
+                    for (Step step : steps) {
+                        try {
+                            query.setHint(step.hint(), step.value());
+                        } catch (IllegalArgumentException | ConversionException | QueryException refused) {
+                            // the query keeps what it had
+                        }
+                    }
+                    Map<String, Object> hints = query.getHints();
+                    assertFalse(steps + " " + hints, hints.containsKey(QueryHints.AS_OF) && hints.containsKey(QueryHints.AS_OF_SCN));
+                    assertEquals(steps + " query", expected, query.getSingleResult().salary);
+                    var reference = factory.addNamedQuery(name, query);
+                    assertEquals(steps + " reference", expected, em.createQuery(reference).getSingleResult().salary);
+                    assertEquals(steps + " named query", expected,
+                            em.createNamedQuery(name, AhEmployee.class).getSingleResult().salary);
+                }
+            }
+        }
+    }
+
+    /** The query keeps its own copy of a mutable time, so a reference reads as of the time that was set. */
+    @Test
+    public void testReferenceKeepsItsOwnTime() {
+        Timestamp timestamp = new Timestamp(first.getTime());
+        timestamp.setNanos(first.getNanos());
+        Date date = new Date(first.getTime() + 1);
+        java.sql.Date sqlDate = new java.sql.Date(Timestamp.valueOf(LocalDateTime.now().plusDays(1)).getTime());
+        Calendar calendar = Calendar.getInstance();
+        calendar.setTimeInMillis(first.getTime() + 1);
+        Object[][] cases = {{timestamp, 100}, {date, 100}, {calendar, 100}, {sqlDate, 200}};
+        int n = 0;
+        for (Object[] c : cases) {
+            Object value = c[0];
+            Integer expected = (Integer) c[1];
+            String name = "AhEmployee.mutable" + n++;
+            try (EntityManager em = emf.createEntityManager()) {
+                TypedQuery<AhEmployee> query = em.createQuery("SELECT e FROM AhEmployee e WHERE e.id = 10", AhEmployee.class)
+                        .setHint(QueryHints.MAINTAIN_CACHE, "false").setHint(QueryHints.AS_OF, value);
+                move(value);
+                Object kept = query.getHints().get(QueryHints.AS_OF);
+                assertFalse(value.getClass().getSimpleName(), kept == value);
+                var reference = emf.addNamedQuery(name, query);
+                move(value);
+                String type = value.getClass().getSimpleName();
+                assertEquals(type + " query", expected, query.getSingleResult().salary);
+                assertEquals(type + " reference", expected, em.createQuery(reference).getSingleResult().salary);
+                assertEquals(type + " named query", expected, em.createNamedQuery(name, AhEmployee.class).getSingleResult().salary);
+            }
+        }
+    }
+
+    /** Moves a mutable time to before the first version. */
+    private void move(Object value) {
+        long before = first.getTime() - 86_400_000L * 2;
+        if (value instanceof Date date) {
+            date.setTime(before);
+        } else if (value instanceof Calendar calendar) {
+            calendar.setTimeInMillis(before);
+        }
     }
 
     /** Null or an empty String sets no AS OF: the query reads the current data. */

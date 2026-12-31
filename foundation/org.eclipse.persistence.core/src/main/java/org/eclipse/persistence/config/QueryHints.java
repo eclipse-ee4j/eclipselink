@@ -844,12 +844,14 @@ public final class QueryHints {
      * <ul>
      * <li>a String: "YYYY/MM/DD HH:MM:SS.n" or "YYYY-MM-DD HH:MM:SS.n" (the time and fraction are optional),
      * or ISO 8601, such as "2026-01-15T10:30:00" or "2026-01-15T10:30:00Z"
-     * <li>a {@link java.sql.Timestamp}, {@link java.util.Date}, {@link java.util.Calendar},
+     * <li>a {@link java.sql.Timestamp}, {@link java.util.Date} ({@link java.sql.Date}: its midnight), {@link java.util.Calendar},
      * {@link java.time.LocalDateTime}, {@link java.time.LocalDate} (its midnight), {@link java.time.Instant},
      * {@link java.time.OffsetDateTime} or {@link java.time.ZonedDateTime}; a value without a time zone is
      * a time in the JVM time zone
      * <li>null or "": no AS OF, the query reads the current data; on a query that had an AS OF, this removes it
      * </ul>
+     * <p>This hint and {@link #AS_OF_SCN} replace each other: the query keeps the one set last, and a value
+     * that is refused is not kept.
      * @see org.eclipse.persistence.history.HistoryPolicy
      * @see org.eclipse.persistence.queries.ObjectLevelReadQuery#setAsOfClause(org.eclipse.persistence.history.AsOfClause)
      */
