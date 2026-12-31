@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -31,11 +32,14 @@ import java.util.Collection;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.Hashtable;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.Vector;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.descriptors.changetracking.MapChangeEvent;
@@ -162,6 +166,19 @@ public class IndirectMapTest {
         }
     }
 
+    /** get() takes the map lock and then the delegate lock. setValue() must not take them in reverse. */
+    @Test
+    public void testEntrySetForEachLockOrder() {
+        Map<String, String> delegate = testMap.getDelegateObject();
+        testMap.entrySet().forEach(entry -> {
+            assertFalse("Holding only the delegate lock can deadlock setValue() against get()",
+                    Thread.holdsLock(delegate) && !Thread.holdsLock(testMap));
+            entry.setValue(entry.getValue() + "!");
+        });
+        assertEquals("111!", testMap.get("one"));
+        assertRemoveAddEvents(testMap.size());
+    }
+
     @Test
     public void testClear() {
         int originalSize = testMap.size();
@@ -274,13 +291,8 @@ public class IndirectMapTest {
     public void testEntrySetRemove() {
         Set<Map.Entry<String, String>> entrySet = map.entrySet();
         Set<Map.Entry<String, String>> testEntrySet = testMap.entrySet();
-        Map.Entry<String, String> toRemove = null;
-        for (Entry<String, String> next : entrySet) {
-            if ("one".equals(next.getKey())) {
-                toRemove = next;
-                break;
-            }
-        }
+        // Not an entry of the map, Hashtable clears the value of a removed entry.
+        Map.Entry<String, String> toRemove = Map.entry("one", "111");
         boolean result1 = entrySet.remove(toRemove);
         boolean result2 = testEntrySet.remove(toRemove);
         assertEquals(map, testMap);
@@ -293,21 +305,39 @@ public class IndirectMapTest {
     public void testEntrySetRemoveAll() {
         Set<Map.Entry<String, String>> entrySet = map.entrySet();
         Set<Map.Entry<String, String>> testEntrySet = testMap.entrySet();
-        Collection<Map.Entry<String, String>> toRemove = new HashSet<>();
-        for (Entry<String, String> next : entrySet) {
-            if ("one".equals(next.getKey()) || "two".equals(next.getKey())) {
-                toRemove.add(next);
-            }
-            if (toRemove.size() == 2) {
-                break;
-            }
-        }
+        // Not entries of the map, Hashtable clears the value of a removed entry.
+        Collection<Map.Entry<String, String>> toRemove = Set.of(Map.entry("one", "111"), Map.entry("two", "222"));
         boolean result1 = entrySet.removeAll(toRemove);
         boolean result2 = testEntrySet.removeAll(toRemove);
         assertEquals(map, testMap);
         assertEquals(result1, result2);
         assertNull(testMap.get("one"));
         assertRemoveEvents(2);
+    }
+
+    @Test
+    public void testEntrySetRemoveOtherValue() {
+        for (Object other : new Object[] {Map.entry("one", "222"), new MapEntry<>("one", null), Map.entry("other", "111"), "one"}) {
+            assertFalse(map.entrySet().remove(other));
+            assertFalse(testMap.entrySet().remove(other));
+        }
+        assertEquals(map, testMap);
+        assertNoEvents();
+    }
+
+    @Test
+    public void testEntrySetRemoveAllOtherValue() {
+        Collection<Map.Entry<String, String>> toRemove = List.of(Map.entry("one", "222"), Map.entry("two", "222"));
+        assertTrue(map.entrySet().removeAll(toRemove));
+        assertTrue(testMap.entrySet().removeAll(toRemove));
+        assertEquals(map, testMap);
+        assertEquals("111", testMap.get("one"));
+        assertRemoveEvents(1);
+
+        assertFalse(map.entrySet().removeAll(toRemove));
+        assertFalse(testMap.entrySet().removeAll(toRemove));
+        assertEquals(map, testMap);
+        assertRemoveEvents(1);
     }
 
     @Test
@@ -502,6 +532,12 @@ public class IndirectMapTest {
         assertEquals(result1, result2);
         assertNull(testMap.get("six"));
         assertRemoveEvents(8);
+        if (useListener) {
+            Map<String, String> before = setUpMap();
+            for (MapChangeEvent event : testMapLsn.events) {
+                assertEquals("removed value of " + event.getKey(), before.get(event.getKey()), event.getNewValue());
+            }
+        }
     }
 
     @Test
@@ -658,6 +694,81 @@ public class IndirectMapTest {
         assertEquals(result1, result2);
         assertNull(testMap.get("one"));
         assertRemoveEvents(2);
+    }
+
+    @Test
+    public void testValuesRemoveAllEqualValues() {
+        map.put("uno", "111");
+        testMap.getDelegateObject().put("uno", "111");
+        assertTrue(map.values().removeAll(List.of("111", "other")));
+        assertTrue(testMap.values().removeAll(List.of("111", "other")));
+        assertEquals(map, testMap);
+        assertRemoveEvents(2);
+    }
+
+    @Test
+    public void testValuesIteratorRemoveEqualValue() {
+        testMap.getDelegateObject().put("uno", "111");
+        Iterator<String> values = testMap.values().iterator();
+        while (!"111".equals(values.next())) {
+            // Find the first of the two values.
+        }
+        values.remove();
+        assertEquals(10, testMap.size());
+        assertRemoveEvents(1);
+        if (useListener) {
+            assertFalse(testMap.containsKey(testMapLsn.events.get(0).getKey()));
+            assertEquals("111", testMapLsn.events.get(0).getNewValue());
+        }
+    }
+
+    @Test
+    public void testEntrySetValue() {
+        List<Function<Set<Map.Entry<String, String>>, List<Object>>> views = List.of(
+                entries -> {
+                    List<Object> list = new ArrayList<>();
+                    for (Object entry : entries) {
+                        list.add(entry);
+                    }
+                    return list;
+                },
+                entries -> {
+                    List<Object> list = new ArrayList<>();
+                    entries.iterator().forEachRemaining(list::add);
+                    return list;
+                },
+                entries -> {
+                    List<Object> list = new ArrayList<>();
+                    entries.forEach(list::add);
+                    return list;
+                },
+                entries -> Arrays.asList(entries.toArray()),
+                entries -> Arrays.<Object>asList(entries.toArray(new Map.Entry<?, ?>[20])).subList(0, entries.size()),
+                entries -> entries.stream().collect(Collectors.toList()),
+                entries -> entries.parallelStream().collect(Collectors.toList()));
+        for (int i = 0; i < views.size(); i++) {
+            List<Object> entries = views.get(i).apply(testMap.entrySet());
+            assertEquals(map.entrySet(), new HashSet<>(entries));
+            for (Object object : entries) {
+                @SuppressWarnings("unchecked")
+                Map.Entry<String, String> entry = (Map.Entry<String, String>) object;
+                String value = entry.getValue() + i;
+                assertEquals(map.put(entry.getKey(), value), entry.setValue(value));
+                assertEquals(value, entry.getValue());
+            }
+            assertEquals(map, testMap);
+            assertRemoveAddEvents(10 * (i + 1));
+        }
+    }
+
+    @Test
+    public void testEntrySetValueOfRemovedEntry() {
+        Iterator<Map.Entry<String, String>> entries = testMap.entrySet().iterator();
+        Map.Entry<String, String> entry = entries.next();
+        entries.remove();
+        entry.setValue("new");
+        assertFalse(testMap.containsKey(entry.getKey()));
+        assertRemoveEvents(1);
     }
 
     @Test
