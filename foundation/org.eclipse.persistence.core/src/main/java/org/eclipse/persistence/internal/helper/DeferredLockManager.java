@@ -17,6 +17,8 @@ package org.eclipse.persistence.internal.helper;
 
 import java.util.*;
 
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
+
 /**
  * INTERNAL:
  * <p>
@@ -113,18 +115,59 @@ public class DeferredLockManager {
     }
 
     /**
-     * Release the active lock on the DLM
+     * Interceptors delegate release to their wrapped key, but inherit a separate depth.
+     */
+    private static ConcurrencyManager lockFor(ConcurrencyManager manager) {
+        while (manager instanceof CacheKey) {
+            CacheKey wrapped = ((CacheKey) manager).getWrappedCacheKey();
+            if (wrapped == manager) {
+                break;
+            }
+            manager = wrapped;
+        }
+        return manager;
+    }
+
+    /**
+     * Release each recorded hold once, even when error recovery resumes cleanup.
      */
     public void releaseActiveLocksOnThread() {
         Vector<ConcurrencyManager> activeLocks = getActiveLocks();
-        if (!activeLocks.isEmpty()) {
-            for (Enumeration<ConcurrencyManager> activeLocksEnum = activeLocks.elements();
-                     activeLocksEnum.hasMoreElements();) {
-                ConcurrencyManager manager = activeLocksEnum.nextElement();
-                // One acquire can be listed twice. release() throws when depth is already 0.
-                if (manager.isAcquired()) {
-                    manager.release();
+        if (activeLocks.size() > 1) {
+            // Limit duplicate listings before releasing anything. A later writer can
+            // acquire a key as soon as its last hold is released.
+            Map<ConcurrencyManager, Integer> listed = new IdentityHashMap<>();
+            activeLocks.removeIf(manager -> {
+                ConcurrencyManager key = lockFor(manager);
+                return listed.merge(key, 1, Integer::sum) > key.getDepth();
+            });
+        }
+
+        int completed = 0;
+        try {
+            for (Enumeration<ConcurrencyManager> locks = activeLocks.elements(); locks.hasMoreElements();) {
+                ConcurrencyManager manager = locks.nextElement();
+                ConcurrencyManager key = lockFor(manager);
+                int depth = key.getDepth();
+                if (depth > 0) {
+                    try {
+                        manager.release();
+                    } catch (Error error) {
+                        // An interceptor may fail after releasing its wrapped key.
+                        if (key.getDepth() < depth) {
+                            completed++;
+                        }
+                        throw error;
+                    }
                 }
+                completed++;
+            }
+        } finally {
+            // A retry must see only the unfinished entries.
+            if (completed == activeLocks.size()) {
+                activeLocks.clear();
+            } else if (completed > 0) {
+                activeLocks.subList(0, completed).clear();
             }
         }
         setIsThreadComplete(true);
