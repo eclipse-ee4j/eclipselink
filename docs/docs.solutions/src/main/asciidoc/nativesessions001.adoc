@@ -1,0 +1,74 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the native sessions chapter, written with assistance
+        from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[NATIVESESSIONS001]]
+=== Introduction to the Solution
+
+A session is EclipseLink's runtime view of a database: it holds the
+descriptors of a `Project`, the login, the connection pools, the shared
+object cache and the event listeners. JPA builds a session for every
+persistence unit behind the `EntityManagerFactory`. A native
+application creates and uses the sessions itself.
+
+EclipseLink provides these session types:
+
+* *Server session* (`org.eclipse.persistence.sessions.server.Server`).
+The session to use in a multi-threaded application. It owns the
+connection pools and the shared cache. Threads never use it directly
+for writes. Each thread acquires a client session from it.
+* *Client session* (`ClientSession`). A lightweight session acquired
+from a server session for one request or one transaction. It shares the
+server session's cache and borrows a connection from its pools only
+while it needs one. A client session must be released when the request
+ends.
+* *Database session* (`org.eclipse.persistence.sessions.DatabaseSession`).
+A single-user session with one connection. It suits batch jobs,
+tools and tests that run on one thread.
+* *Session broker* (`org.eclipse.persistence.sessions.broker.SessionBroker`).
+A session that combines several sessions, usually on different
+databases, so that one unit of work can span them. In JPA, a composite
+persistence unit gives the same result; see
+xref:{relativedir}/usingmultipledbs.adoc#USINGMULTIDBS["Using Multiple
+Databases with a Composite Persistence Unit"].
+
+All persistence operations go through a unit of work
+(`UnitOfWork`), acquired from a client session or a database session.
+The unit of work tracks the objects that you register in it and writes
+the changes in one transaction when you commit it.
+
+You can define sessions in two ways:
+
+* In a `sessions.xml` file, read by the `SessionManager`. The file names
+each session, its type, its project, its login and its other options.
+The `SessionManager` loads each named session once and returns the same
+instance to every caller, so the whole application shares one server
+session.
+* In Java, by creating the session from a `Project` with
+`createServerSession()` or `createDatabaseSession()`. You can then add
+the session to the `SessionManager` so that other code finds it by name.
+
+When several sessions in a cluster cache the same data, cache
+coordination keeps their caches consistent. Each session has a
+`RemoteCommandManager` that sends the changes of each committed
+transaction to the other sessions on the same channel, over RMI, JMS,
+JGroups or a transport that you provide. See
+xref:{relativedir}/nativesessions003.adoc#NATIVESESSIONS003[Coordinating
+the Caches of Native Sessions].

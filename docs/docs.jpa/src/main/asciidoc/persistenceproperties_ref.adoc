@@ -19,6 +19,9 @@
     Contributors:
         Doug Clarke - corrected the PerformanceMonitor profiler value, written with assistance from
         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+        Doug Clarke - cache coordination fixes (JGroups, packet time-to-live),
+        written with assistance from Claude Code (Anthropic), per the Eclipse
+        Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -1218,13 +1221,19 @@ link:#BABCEGFF[Table 5-12] describes this persistence property's values.
 |`jms-publishing` |Use an EJB MessageDrivenBean to be used to broadcast
 changes. You must configure the MessageDrivenBean separately.
 
+|`jgroups` |Use JGroups to broadcast changes. Requires the
+`org.eclipse.persistence.extension` module and the JGroups library. Set
+`eclipselink.cache.coordination.jgroups.config` to the name of a JGroups
+configuration file to replace the default JGroups configuration.
+
 |`rmi` |Use Java Remote Method Invocation (RMI) to broadcast changes.
 
 |`rmi-iiop` |Use RMI over the Internet Inter-Orb Protocol (IIOP) to
 broadcast changes.
 
 |ClassName |The name of a subclass implementation of the
-`TransportManager` abstract class
+`TransportManager` abstract class, with a public no-argument constructor.
+See "Writing a Custom Transport" in _Solutions Guide for EclipseLink_.
 |=======================================================================
 
 [[sthref792]]
@@ -1330,7 +1339,7 @@ value="1000" />
 value="239.192.0.0" />
 <property name="eclipselink.cache.coordination.rmi.multicast-group.port"
 value="3121" />
-<property name="eclipselink.cache.coordination.packet-time-to-live" value="2" />
+<property name="eclipselink.cache.coordination.rmi.packet-time-to-live" value="2" />
 ----
 
 [[sthref794]]
