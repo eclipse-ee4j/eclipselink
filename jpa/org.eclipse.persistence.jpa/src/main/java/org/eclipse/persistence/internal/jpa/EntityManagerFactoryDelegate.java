@@ -146,14 +146,8 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     /** Persistence unit properties from create factory. */
     protected Map<String, Object> properties;
 
-    /**
-     * The schema generation properties that the factory was created with or got from a refresh, without inherited ones.
-     * Set before the session is available, or null as long as the factory has not inherited any.
-     */
-    private volatile Map<String, Object> schemaGenerationProperties;
-
-    /** The metadata source that the factory was created with or got from a refresh, not an inherited one. */
-    private EntityManagerSetupImpl.MetadataSourceSelection metadataSource;
+    /** The schema generation that the factory asked for itself. Set before the session is available. */
+    private volatile EntityManagerSetupImpl.OwnSchemaGeneration schemaGeneration;
 
     /**
      * INTERNAL: The following properties passed to createEMF cached and
@@ -238,10 +232,8 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
      */
     EntityManagerFactoryDelegate(EntityManagerSetupImpl setupImpl, Map<String, Object> properties, EntityManagerFactoryDelegate oldDelegate, Map<String, Object> refreshProperties) {
         this(setupImpl, properties, oldDelegate.owner);
-        if (oldDelegate.schemaGenerationProperties != null) {
-            this.schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(
-                    EntityManagerSetupImpl.overrideProperties(oldDelegate.schemaGenerationProperties, refreshProperties));
-            this.metadataSource = oldDelegate.metadataSource.withOverrides(refreshProperties);
+        if (oldDelegate.schemaGeneration != null) {
+            this.schemaGeneration = oldDelegate.schemaGeneration.forNewVersion(refreshProperties);
         }
     }
 
@@ -297,20 +289,13 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                     // supportedNonServerSessionProperties; [1] - all the rest.
                     Map[] splitProperties = EntityManagerFactoryProvider.splitSpecifiedProperties(properties, supportedNonServerSessionProperties);
                     Map serverSessionProperties = splitProperties[1];
-                    if (schemaGenerationProperties == null) {
-                        // A refresh in another thread reads both, and this one only if the other is set.
-                        metadataSource = EntityManagerSetupImpl.MetadataSourceSelection.of(setupImpl.mergeWithExistingMap(properties));
-                        schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(properties);
+                    if (schemaGeneration == null) {
+                        schemaGeneration = new EntityManagerSetupImpl.OwnSchemaGeneration(properties,
+                                EntityManagerSetupImpl.MetadataSourceSelection.of(setupImpl.mergeWithExistingMap(properties)));
                     }
 
                     // the call to setupImpl.deploy() finishes the session creation
-                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties, metadataSource);
-
-                    // The session may not know the source, because another factory can deploy this version first.
-                    if (setupImpl.usesMetadataSource(metadataSource)) {
-                        schemaGenerationProperties = EntityManagerSetupImpl.overrideProperties(schemaGenerationProperties,
-                                setupImpl.getMetadataSourceSchemaGeneration());
-                    }
+                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties, schemaGeneration);
 
                     // discard all but non server session properties from server
                     // session properties.
@@ -735,8 +720,7 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     @Override
     public SchemaManager getSchemaManager() {
         if (schemaManager == null) {
-            // The load script may be one that the factory which deployed the session did not inherit.
-            schemaManager = new SchemaManagerImpl(getDatabaseSession(), EntityManagerSetupImpl.restoreSchemaGeneration(owner.getProperties()));
+            schemaManager = new SchemaManagerImpl(getDatabaseSession(), owner.getProperties());
         }
         return schemaManager;
     }
@@ -836,13 +820,11 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     }
 
     /**
-     * Return the properties for a new version of the metadata. The session may have been deployed by another factory, so
-     * its schema generation properties are not necessarily those of this one. The properties given to a refresh replace both.
+     * Return whether a refresh has to deploy the new version because of the schema generation that the factory asked for
+     * itself. The given properties may contain that of another factory.
      */
-    Map<String, Object> getPropertiesForNewVersion(Map<String, Object> refreshProperties) {
-        Map<String, Object> currentProperties = EntityManagerSetupImpl.overrideProperties(getProperties(), refreshProperties);
-        return schemaGenerationProperties == null ? currentProperties : setupImpl.replaceInheritedSchemaGeneration(currentProperties,
-                EntityManagerSetupImpl.overrideProperties(schemaGenerationProperties, refreshProperties));
+    boolean generatesOwnSchemaOnCreateFactory(Map<String, Object> properties) {
+        return setupImpl.shouldGetSessionOnCreateFactory(setupImpl.chooseSchemaGeneration(properties, schemaGeneration));
     }
 
     /**

@@ -147,8 +147,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.StringTokenizer;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import org.eclipse.persistence.annotations.CacheIsolationType;
 import org.eclipse.persistence.annotations.IdValidation;
@@ -548,11 +550,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_TERMINATE_STATEMENTS);
 
     /**
-     * Session property with the schema generation properties that the factory which deployed this version did not inherit.
-     */
-    private static final String REPLACED_SCHEMA_GENERATION = "eclipselink.internal.replaced-schema-generation";
-
-    /**
      * The properties of the last schema generation that this version has completed, or null.
      */
     private volatile Map<String, Object> completedSchemaGeneration;
@@ -571,6 +568,52 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         MetadataSourceSelection withOverrides(Map<String, Object> overrides) {
             return new MetadataSourceSelection(overrides.getOrDefault(PersistenceUnitProperties.METADATA_SOURCE, metadataSource),
                     overrides.getOrDefault(PersistenceUnitProperties.METADATA_SOURCE_PROPERTIES_FILE, propertiesFile));
+        }
+    }
+
+    /**
+     * The schema generation that a factory asked for itself, without inherited properties.
+     */
+    static final class OwnSchemaGeneration {
+
+        private final MetadataSourceSelection metadataSource;
+        private final boolean isMovedToNewVersion;
+        /** Replaces a script that must not run. Without a value, the one of a system property would run. */
+        private static final Reader NO_SCRIPT = new StringReader("");
+
+        /** The scripts that this factory has already run, without those that it got again from a refresh. */
+        private final Map<String, Object> finishedScripts = new ConcurrentHashMap<>();
+        private volatile Map<String, Object> properties;
+
+        private OwnSchemaGeneration(Map<String, Object> properties, MetadataSourceSelection metadataSource, boolean isMovedToNewVersion) {
+            this.properties = keepSchemaGenerationProperties(properties);
+            this.metadataSource = metadataSource;
+            this.isMovedToNewVersion = isMovedToNewVersion;
+        }
+
+        OwnSchemaGeneration(Map<String, Object> properties, MetadataSourceSelection metadataSource) {
+            this(properties, metadataSource, false);
+        }
+
+        /**
+         * Return the schema generation of the same factory for a newer version of the metadata.
+         */
+        OwnSchemaGeneration forNewVersion(Map<String, Object> refreshProperties) {
+            OwnSchemaGeneration newSchemaGeneration = new OwnSchemaGeneration(mergeMaps(refreshProperties, properties),
+                    metadataSource.withOverrides(refreshProperties), true);
+            newSchemaGeneration.finishedScripts.putAll(finishedScripts);
+            newSchemaGeneration.finishedScripts.keySet().removeAll(refreshProperties.keySet());
+            return newSchemaGeneration;
+        }
+
+        private void finish(Map<String, Object> schemaProperties) {
+            Map<String, Object> scripts = executedScripts(schemaProperties);
+            scripts.values().removeIf(script -> script == NO_SCRIPT);
+            finishedScripts.putAll(scripts);
+        }
+
+        private void override(Map<String, Object> overrides) {
+            properties = keepSchemaGenerationProperties(mergeMaps(overrides, properties));
         }
     }
 
@@ -770,10 +813,9 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     /**
      * Deploy for a factory.
      *
-     * @param ownMetadataSource the metadata source that this factory chose itself, or null if the one of this version
-     *              cannot belong to another factory
+     * @param ownSchemaGeneration the schema generation that this factory asked for itself, or null
      */
-    AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties, MetadataSourceSelection ownMetadataSource) {
+    AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties, OwnSchemaGeneration ownSchemaGeneration) {
         // Read the fields only once for the checks below: another thread that deploys at the same time changes them.
         String currentState = this.state;
         MetadataProcessor currentProcessor = this.processor;
@@ -818,21 +860,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                                 Map metadataProperties = this.processor.getMetadataSource().getPropertyOverrides(deployProperties, classLoaderToUse, this.session.getSessionLog());
                                 if (metadataProperties != null && !metadataProperties.isEmpty()) {
                                     translateOldProperties(metadataProperties, this.session);
-                                    Map<String, Object> ownProperties = keepSchemaGenerationProperties(deployProperties);
-                                    deployProperties = overrideProperties(deployProperties, metadataProperties);
-                                    if (ownMetadataSource != null && !usesMetadataSource(ownMetadataSource)
-                                            && deployProperties.containsKey(REPLACED_SCHEMA_GENERATION)
-                                            && !dropsTablesFromMetadata(ownProperties) && replacesSchemaGeneration(ownProperties, deployProperties)) {
-                                        // The factory uses its own schema generation, and this source belongs to another one.
-                                        deployProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
-                                        deployProperties.putAll(ownProperties);
-                                    } else if (deployProperties.containsKey(REPLACED_SCHEMA_GENERATION)) {
-                                        // The overrides change both, so the inherited schema generation may be the one that keeps rows now.
-                                        Map<String, Object> inheritedProperties = restoreSchemaGeneration(deployProperties);
-                                        if (!replacesSchemaGeneration(deployProperties, inheritedProperties)) {
-                                            deployProperties = inheritedProperties;
-                                        }
-                                    }
+                                    deployProperties = mergeMaps(metadataProperties, deployProperties);
                                     metadataSourceSchemaGeneration = keepSchemaGenerationProperties(metadataProperties);
                                 }
                             }
@@ -913,11 +941,16 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             throw persistenceException;
                         }
                         // Not only once: after a failed login another factory with other properties can try again.
-                        verifySchemaGenerationAllowed(deployProperties);
+                        Map<String, Object> schemaProperties = chooseSchemaGeneration(deployProperties, ownSchemaGeneration);
+                        verifySchemaGenerationAllowed(schemaProperties);
                         this.session.setProperties(deployProperties);
                         this.session.setProperty(PersistenceUnitListener.DEFINITIONS_PROPERTY, persistenceUnitListeners);
                         this.session.setProperty(PersistenceUnitListener.NAME_PROPERTY, persistenceUnitInfo.getPersistenceUnitName());
                         updateSession(deployProperties, classLoaderToUse);
+                        if (ownSchemaGeneration != null) {
+                            // A session customizer can change the properties for the next version.
+                            ownSchemaGeneration.override(changedSchemaGenerationProperties(deployProperties, session.getProperties()));
+                        }
                         if (isValidationOnly(deployProperties, false)) {
                             /*
                              * for 324213 we could add a session.loginAndDetectDatasource() call
@@ -988,7 +1021,10 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             }
 
                             // Generate the DDL using the correct connection.
-                            writeDDL(deployProperties, classLoaderToUse);
+                            writeDDL(schemaProperties, classLoaderToUse);
+                            if (ownSchemaGeneration != null) {
+                                ownSchemaGeneration.finish(schemaProperties);
+                            }
                         }
                     }
                     // Initialize platform specific identity sequences plus connect accessor to DB (in case of remote disconnected session).
@@ -1015,9 +1051,13 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     //
                     // An old version must not generate its schema again, a newer one may have stored data since then.
 
-                    if (!isMetadataExpired || !generatesSchema(deployProperties)) {
-                        writeDDL(deployProperties, classLoaderToUse);
-                    } else if (schemaGenerationProperties(deployProperties).equals(completedSchemaGeneration)) {
+                    Map<String, Object> schemaProperties = chooseSchemaGeneration(deployProperties, ownSchemaGeneration);
+                    if (!isMetadataExpired || !generatesSchema(schemaProperties)) {
+                        writeDDL(schemaProperties, classLoaderToUse);
+                        if (ownSchemaGeneration != null) {
+                            ownSchemaGeneration.finish(schemaProperties);
+                        }
+                    } else if (schemaGenerationProperties(schemaProperties).equals(completedSchemaGeneration)) {
                         session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_old_version", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
                     } else {
                         // Skipping could leave the factory without its tables, data or validation.
@@ -1229,79 +1269,79 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Return the given properties with those of a refresh or a metadata source, which also replace schema generation
-     * properties that were not inherited.
+     * Return the schema generation properties that differ in the changed properties. A removed one is null.
      */
-    @SuppressWarnings("unchecked")
-    static Map<String, Object> overrideProperties(Map<String, Object> properties, Map<String, Object> overrides) {
-        Map<String, Object> newProperties = mergeMaps(overrides, properties);
-        newProperties.computeIfPresent(REPLACED_SCHEMA_GENERATION, (name, replacedProperties) ->
-                overrideProperties((Map<String, Object>) replacedProperties, keepSchemaGenerationProperties(overrides)));
-        return newProperties;
-    }
-
-    /**
-     * Return whether a factory that chose the given metadata source itself chose the one of this version.
-     */
-    boolean usesMetadataSource(MetadataSourceSelection ownSelection) {
-        return ownSelection.metadataSource() != null && ownSelection.equals(metadataSourceSelection);
-    }
-
-    Map<String, Object> getMetadataSourceSchemaGeneration() {
-        return metadataSourceSchemaGeneration;
-    }
-
-    /**
-     * Return the given session properties with the schema generation properties that the factory which deployed the session
-     * did not inherit. Another factory may need them.
-     */
-    @SuppressWarnings("unchecked")
-    static Map<String, Object> restoreSchemaGeneration(Map<String, Object> sessionProperties) {
-        Map<String, Object> inheritedProperties = EntityManagerFactoryProvider.copyWithDefaults(sessionProperties);
-        Map<String, Object> replacedProperties = (Map<String, Object>) inheritedProperties.remove(REPLACED_SCHEMA_GENERATION);
-        if (replacedProperties != null) {
-            inheritedProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
-            inheritedProperties.putAll(replacedProperties);
+    private static Map<String, Object> changedSchemaGenerationProperties(Map<String, Object> properties, Map<String, Object> changedProperties) {
+        Map<String, Object> oldValues = keepSchemaGenerationProperties(properties);
+        Map<String, Object> newValues = keepSchemaGenerationProperties(changedProperties);
+        Map<String, Object> changes = new HashMap<>();
+        for (String property : SCHEMA_GENERATION_PROPERTIES) {
+            if (!Objects.equals(oldValues.get(property), newValues.get(property))) {
+                changes.put(property, newValues.get(property));
+            }
         }
-        return inheritedProperties;
+        return changes;
     }
 
     /**
-     * Return the properties for a factory that has used this version and moves to a newer one. The newer version may have
-     * stored data already, so the factory uses its own schema generation properties if those of the session could delete it.
+     * Return the properties with the schema generation to run for a factory. If it has moved to this version from an older
+     * one, it has inherited the given properties, maybe from another factory. This version may have stored data already, so
+     * the factory uses its own schema generation if the inherited one could delete more. The session keeps the inherited one.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    Map<String, Object> replaceInheritedSchemaGeneration(Map<String, Object> sessionProperties, Map<String, Object> factoryProperties) {
-        if (compositeMemberEmSetupImpls != null) {
-            // The members have the schema generation properties.
-            return sessionProperties;
+    Map<String, Object> chooseSchemaGeneration(Map<String, Object> inheritedProperties, OwnSchemaGeneration ownSchemaGeneration) {
+        if (ownSchemaGeneration == null || compositeMemberEmSetupImpls != null) {
+            // The members of a composite unit have the schema generation properties.
+            return inheritedProperties;
         }
-        Map<String, Object> inheritedProperties = restoreSchemaGeneration(sessionProperties);
-        Map<String, Object> ownProperties = mergeMaps(factoryProperties, (Map) persistenceUnitInfo.getProperties());
-        if (!replacesSchemaGeneration(ownProperties, inheritedProperties)) {
+        MetadataSourceSelection ownMetadataSource = ownSchemaGeneration.metadataSource;
+        if (ownMetadataSource.metadataSource() != null && ownMetadataSource.equals(metadataSourceSelection)) {
+            ownSchemaGeneration.override(metadataSourceSchemaGeneration);
+        }
+        if (!ownSchemaGeneration.isMovedToNewVersion) {
+            return inheritedProperties;
+        }
+        Map<String, Object> ownProperties = mergeMaps(ownSchemaGeneration.properties, (Map) persistenceUnitInfo.getProperties());
+        Map<String, Object> ownScripts = executedScripts(ownProperties);
+        Map<String, Object> inheritedScripts = executedScripts(inheritedProperties);
+        if (!dropsTablesFromMetadata(inheritedProperties) && ownScripts.entrySet().containsAll(inheritedScripts.entrySet())) {
+            return inheritedProperties;
+        }
+        Map<String, Object> newScripts = new HashMap<>(ownScripts);
+        newScripts.entrySet().retainAll(inheritedScripts.entrySet());
+        newScripts.entrySet().removeAll(ownSchemaGeneration.finishedScripts.entrySet());
+        if (!replacesSchemaGeneration(ownProperties, inheritedProperties, newScripts)) {
             return inheritedProperties;
         }
         Map<String, Object> newProperties = EntityManagerFactoryProvider.copyWithDefaults(inheritedProperties);
         newProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
         newProperties.putAll(keepSchemaGenerationProperties(ownProperties));
-        newProperties.put(REPLACED_SCHEMA_GENERATION, keepSchemaGenerationProperties(inheritedProperties));
+        // The factory has run its other scripts for an older version. Again, they could delete rows or insert them twice.
+        ownScripts.keySet().removeAll(newScripts.keySet());
+        ownScripts.keySet().forEach(property -> newProperties.put(property, OwnSchemaGeneration.NO_SCRIPT));
+        // It has also written its DDL scripts, and a Writer is closed after that.
+        if (Stream.of(SCHEMA_GENERATION_SCRIPTS_ACTION, SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, SCHEMA_GENERATION_SCRIPTS_DROP_TARGET)
+                .anyMatch(property -> !Objects.equals(getConfigProperty(property, ownProperties), getConfigProperty(property, inheritedProperties)))) {
+            newProperties.put(SCHEMA_GENERATION_SCRIPTS_ACTION, SCHEMA_GENERATION_NONE_ACTION);
+        }
         return newProperties;
     }
 
     /**
-     * Return whether a factory uses its own schema generation properties instead of the inherited ones: if those drop the
-     * tables from the metadata, or if they execute more scripts than its own ones. A script may delete rows or keep them,
-     * so neither a script that the inherited ones do not execute nor a drop from the metadata must replace it.
+     * Return whether a factory uses its own schema generation properties instead of inherited ones that could delete more.
+     * If its own ones drop the tables too, they are used only if the inherited ones do not create the tables again. And
+     * nothing that may delete rows must move to another schema generation connection, it can lead to another database.
      */
-    private static boolean replacesSchemaGeneration(Map<String, ?> ownProperties, Map<String, ?> inheritedProperties) {
-        if (dropsTablesFromMetadata(inheritedProperties)) {
-            return true;
+    private static boolean replacesSchemaGeneration(Map<String, ?> ownProperties, Map<String, ?> inheritedProperties, Map<String, ?> newScripts) {
+        boolean dropsTables = dropsTablesFromMetadata(ownProperties);
+        if ((dropsTables || !newScripts.isEmpty())
+                && getConfigProperty(PersistenceUnitProperties.SCHEMA_GENERATION_CONNECTION, ownProperties)
+                != getConfigProperty(PersistenceUnitProperties.SCHEMA_GENERATION_CONNECTION, inheritedProperties)) {
+            return false;
         }
-        Map<String, Object> ownScripts = executedScripts(ownProperties);
-        Map<String, Object> inheritedScripts = executedScripts(inheritedProperties);
-        return !dropsTablesFromMetadata(ownProperties)
-                && inheritedScripts.size() > ownScripts.size()
-                && inheritedScripts.entrySet().containsAll(ownScripts.entrySet());
+        return !dropsTables || dropsTablesFromMetadata(inheritedProperties) && (hasConfigProperty(DDL_GENERATION, inheritedProperties)
+                ? PersistenceUnitProperties.DROP_ONLY.equalsIgnoreCase(getConfigPropertyAsString(DDL_GENERATION, inheritedProperties))
+                : hasDatabaseAction(inheritedProperties, SCHEMA_GENERATION_DROP_ACTION));
     }
 
     /**
@@ -1354,13 +1394,6 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             case SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE -> List.of(SCHEMA_GENERATION_SCRIPT_SOURCE, SCHEMA_GENERATION_METADATA_SOURCE);
             default -> List.of();
         };
-    }
-
-    /**
-     * Return whether the tables are dropped. A drop script counts, whatever it contains.
-     */
-    private static boolean dropsTables(Map<String, ?> props) {
-        return dropsTablesFromMetadata(props) || executedScripts(props).containsKey(SCHEMA_GENERATION_DROP_SCRIPT_SOURCE);
     }
 
     private static boolean dropsTablesFromMetadata(Map<String, ?> props) {
