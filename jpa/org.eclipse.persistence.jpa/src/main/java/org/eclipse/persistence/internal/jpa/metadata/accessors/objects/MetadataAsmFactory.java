@@ -28,6 +28,7 @@
 //       - 480787 : Wrap several privileged method calls with a doPrivileged block
 package org.eclipse.persistence.internal.jpa.metadata.accessors.objects;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.AccessController;
@@ -146,6 +147,18 @@ public class MetadataAsmFactory extends MetadataFactory {
     @Override
     public Map<String, Throwable> getReadFailures() {
         return readFailures;
+    }
+
+    /**
+     * Build the metadata of a module descriptor. It isn't registered with this
+     * factory, because the class files of all modules have the same name.
+     */
+    public MetadataClass buildModuleMetadata(String moduleName, byte[] descriptor) throws IOException {
+        MetadataClass metadataClass = new MetadataClass(this, "module-info");
+        ASMFactory.createClassReader(new ByteArrayInputStream(descriptor)).accept(new ClassMetadataVisitor(metadataClass, false),
+                new Attribute[0], ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        metadataClass.setName(moduleName + "/module-info");
+        return metadataClass;
     }
 
     /**

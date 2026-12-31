@@ -1,0 +1,57 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the security manager chapter, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[SECURITY]]
+== Running EclipseLink with a Java Security Manager
+
+This chapter describes how EclipseLink behaves when the application runs
+with a Java Security Manager, which permissions it needs, and how to
+use the `eclipselink.security.usedoprivileged` system property.
+
+This chapter includes the following sections:
+
+* xref:{relativedir}/security001.adoc#SECURITY001[Security Manager Support in the JDK]
+* xref:{relativedir}/security001.adoc#SECURITY001A[How EclipseLink Uses doPrivileged]
+* xref:{relativedir}/security001.adoc#SECURITY001B[Granting Permissions]
+
+*Use Case*
+
+An application that runs on JDK 21 with a Security Manager enabled uses
+EclipseLink, and its security policy must grant the permissions
+EclipseLink needs.
+
+*Solution*
+
+Grant the EclipseLink libraries the permissions they need, and decide
+whether EclipseLink runs its privileged operations in `doPrivileged`
+blocks. Set the `eclipselink.security.usedoprivileged` system property
+to `true` so that application code does not need the permissions
+EclipseLink itself uses.
+
+*Components*
+
+* EclipseLink 6.0 or later.
+* JDK 21 started with a Security Manager. From JDK 24 a Security
+Manager can't be enabled at all (JEP 486), so this chapter doesn't
+apply there.
+
+//Security Manager Support in the JDK
+include::{rootdir}/security001.adoc[]

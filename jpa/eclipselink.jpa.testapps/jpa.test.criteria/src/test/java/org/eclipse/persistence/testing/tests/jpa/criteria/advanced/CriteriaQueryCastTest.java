@@ -59,7 +59,7 @@ public class CriteriaQueryCastTest extends JUnitTestCase {
         suite.addTest(new CriteriaQueryCastTest("testDowncastManyToManyExpressionBuilder"));
         suite.addTest(new CriteriaQueryCastTest("testDowncastInSelect"));
         suite.addTest(new CriteriaQueryCastTest("testSelectCast"));
-//        suite.addTest(new CriteriaQueryCastTest("testCastInSubselect")); // see https://github.com/eclipse-ee4j/eclipselink/issues/1680
+        suite.addTest(new CriteriaQueryCastTest("testCastInSubselect"));
         return suite;
     }
 
@@ -311,7 +311,7 @@ public class CriteriaQueryCastTest extends JUnitTestCase {
             Root<Employee> root = cq.from(Employee.class);
             Subquery<Number> sq = cq.subquery(Number.class);
             Root<Employee> sRoot = sq.from(Employee.class);
-            Join l = qb.treat(root.join("projects"), LargeProject.class);
+            Join l = qb.treat(sRoot.join("projects"), LargeProject.class);
             sq.select(qb.max(l.get("budget")));
             cq.where(qb.gt(root.get("salary"), sq));
 

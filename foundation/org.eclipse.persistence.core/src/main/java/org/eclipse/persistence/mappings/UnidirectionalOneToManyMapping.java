@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -44,6 +45,8 @@ import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.tools.schemaframework.ForeignKeyConstraint;
 
 import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
 import java.util.Vector;
 
 /**
@@ -266,6 +269,7 @@ public class UnidirectionalOneToManyMapping extends OneToManyMapping {
                 ((org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet)change.getUOWChangeSet()).addObjectChangeSet(change, uow, false);
             }
         }
+        Map<Object, List<Object>> currentKeys = getKeysOfCurrentValues(collectionChangeRecord, collectionChangeRecord.getOwnerClone(), uow);
         // in the mapping is privately owned then the target will be deleted - no need to modify target version.
         it = collectionChangeRecord.getRemoveObjectList().values().iterator();
         while(it.hasNext()) {
@@ -275,7 +279,8 @@ public class UnidirectionalOneToManyMapping extends OneToManyMapping {
                     change.setShouldModifyVersionField(Boolean.TRUE);
                     ((org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet)change.getUOWChangeSet()).addObjectChangeSet(change, uow, false);
                 }
-            }else{
+            } else if (!currentKeys.containsKey(change.getUnitOfWorkClone())) {
+                // An object that is still in the map with another key must not be deleted.
                 containerPolicy.postCalculateChanges(change, referenceDescriptor, this, uow);
             }
         }

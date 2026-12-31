@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -17,12 +18,15 @@ package org.eclipse.persistence.indirection;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.MapChangeEvent;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 
 import java.beans.PropertyChangeListener;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Enumeration;
 import java.util.Hashtable;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -67,6 +71,9 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
 
     /** The mapping attribute name, used to raise change events. */
     private transient String attributeName;
+
+    /** Other attributes that got this map before, null if there are none. They can still have it. */
+    private transient List<OtherUse> otherUses;
 
     /** Store initial size for lazy init. */
     protected int initialCapacity = 11;
@@ -130,6 +137,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         if (value == null) {
             value = new Hashtable<>(this.initialCapacity, this.loadFactor);
         }
+        // This can be another indirect map because the mapping's query uses the same container policy. Unwrap it if both
+        // maps report to the same listener and attribute, each change would be reported twice. In an embeddable, only the
+        // nested map can have a listener. A map that is used in two attributes has to report its changes for both.
+        while (value instanceof IndirectMap<K, V> nested && this.changeListener != null
+                && (nested.changeListener == null || nested.changeListener == this.changeListener
+                        && Objects.equals(nested.attributeName, this.attributeName))) {
+            value = nested.getDelegate();
+        }
         return value;
     }
 
@@ -182,6 +197,7 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         result.valueHolder = new ValueHolder<>(result.delegate);
         result.attributeName = null;
         result.changeListener = null;
+        result.otherUses = null;
         return result;
     }
 
@@ -243,7 +259,9 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             public Iterator<Map.Entry<K, V>> iterator() {
                 return new Iterator<>() {
-                    Iterator<Map.Entry<K, V>> delegateIterator = delegateSet.iterator();
+                    // The delegate can be another one than when the view was created.
+                    final Hashtable<K, V> iterated = IndirectMap.this.getDelegate();
+                    Iterator<Map.Entry<K, V>> delegateIterator = iterated.entrySet().iterator();
                     Map.Entry<K, V> currentObject;
 
                     @Override
@@ -261,7 +279,7 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
                     public void remove() {
                         this.delegateIterator.remove();
                         if (currentObject != null) {
-                            raiseRemoveChangeEvent(currentObject.getKey(), currentObject.getValue());
+                            raiseIteratorRemoveChangeEvent(iterated, currentObject.getKey(), currentObject.getValue());
                         }
                     }
 
@@ -308,7 +326,7 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             public boolean retainAll(Collection<?> c) {
                 boolean result = false;
-                Iterator<Map.Entry<K, V>> objects = delegateSet.iterator();
+                Iterator<Map.Entry<K, V>> objects = IndirectMap.this.getDelegate().entrySet().iterator();
                 while (objects.hasNext()) {
                     Map.Entry<K, V> object = objects.next();
                     if (!c.contains(object)) {
@@ -555,29 +573,21 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             public Iterator<K> iterator() {
                 return new Iterator<>() {
-                    Iterator<K> delegateIterator = delegateSet.iterator();
-                    K currentObject;
+                    final Iterator<Map.Entry<K, V>> entryIterator = IndirectMap.this.entrySet().iterator();
 
                     @Override
                     public boolean hasNext() {
-                        return this.delegateIterator.hasNext();
+                        return this.entryIterator.hasNext();
                     }
 
                     @Override
                     public K next() {
-                        this.currentObject = this.delegateIterator.next();
-                        return this.currentObject;
+                        return this.entryIterator.next().getKey();
                     }
 
                     @Override
                     public void remove() {
-                        IndirectMap.this.raiseRemoveChangeEvent(currentObject, IndirectMap.this.getDelegate().get(currentObject));
-                        this.delegateIterator.remove();
-                    }
-
-                    @Override
-                    public void forEachRemaining(Consumer<? super K> action) {
-                        this.delegateIterator.forEachRemaining(action);
+                        this.entryIterator.remove();
                     }
                 };
             }
@@ -615,12 +625,13 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             public boolean retainAll(Collection<?> c) {
                 boolean result = false;
-                Iterator<K> objects = delegateSet.iterator();
+                Iterator<K> objects = IndirectMap.this.getDelegate().keySet().iterator();
                 while (objects.hasNext()) {
-                    Object object = objects.next();
+                    K object = objects.next();
                     if (!c.contains(object)) {
+                        V value = IndirectMap.this.getDelegate().get(object);
                         objects.remove();
-                        IndirectMap.this.raiseRemoveChangeEvent(object, IndirectMap.this.getDelegate().get(object));
+                        IndirectMap.this.raiseRemoveChangeEvent(object, value);
                         result = true;
                     }
                 }
@@ -823,8 +834,8 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         if (hasTrackedPropertyChangeListener()) {
             Map<K, V> del = getDelegate();
             if (del.containsKey(key) && Objects.equals(del.get(key), value)) {
-                del.remove(key);
-                raiseRemoveChangeEvent(key, value);
+                // The argument can be another object that is equal to the removed value.
+                raiseRemoveChangeEvent(key, del.remove(key));
                 return true;
             }
             return false;
@@ -889,6 +900,7 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
     protected void raiseAddChangeEvent(Object key, Object value) {
         if (hasTrackedPropertyChangeListener()) {
             _persistence_getPropertyChangeListener().propertyChange(new MapChangeEvent(this, getTrackedAttributeName(), this, key, value, CollectionChangeEvent.ADD, true));
+            raiseChangeEventForOtherUses(key, value, CollectionChangeEvent.ADD);
         }
         // this is where relationship maintenance would go
     }
@@ -899,8 +911,64 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
     protected void raiseRemoveChangeEvent(Object key, Object value) {
         if (hasTrackedPropertyChangeListener()) {
             _persistence_getPropertyChangeListener().propertyChange(new MapChangeEvent(this, getTrackedAttributeName(), this, key, value, CollectionChangeEvent.REMOVE, true));
+            raiseChangeEventForOtherUses(key, value, CollectionChangeEvent.REMOVE);
         }
         // this is where relationship maintenance would go
+    }
+
+    /**
+     * The map has only one listener. If it is used in several attributes or entities, raise the event for the others too,
+     * unless a nested map does it.
+     */
+    private void raiseChangeEventForOtherUses(Object key, Object value, int changeType) {
+        if (this.otherUses == null) {
+            return;
+        }
+        for (OtherUse use : this.otherUses) {
+            if (!isReportedFor(use) && use.listener().isAttributeValue(use.attributeName(), this)) {
+                use.listener().propertyChange(new MapChangeEvent(this, use.attributeName(), this, key, value, changeType, true));
+            }
+        }
+    }
+
+    /** Return true if this map or a nested one has the listener and the name of the attribute. */
+    private boolean isReportedFor(OtherUse use) {
+        return this.changeListener == use.listener() && Objects.equals(this.attributeName, use.attributeName())
+                || getDelegate() instanceof IndirectMap<K, V> nested && nested.isReportedFor(use);
+    }
+
+    /** Remember the current attribute before the map gets another one. */
+    private void addOtherUse() {
+        if (this.changeListener instanceof AttributeChangeListener listener) {
+            OtherUse use = new OtherUse(listener, this.attributeName);
+            if (this.otherUses == null) {
+                this.otherUses = new ArrayList<>(2);
+            } else {
+                this.otherUses.removeIf(other -> other.equals(use) || !other.listener().isAttributeValue(other.attributeName(), this));
+            }
+            this.otherUses.add(use);
+        }
+    }
+
+    private record OtherUse(AttributeChangeListener listener, String attributeName) {
+    }
+
+    /**
+     * Raise the event for an entry that an iterator removed from the map it goes over. Indirect maps that were nested
+     * after the iterator was created don't know about the removal, they have to report it too.
+     */
+    private void raiseIteratorRemoveChangeEvent(Hashtable<K, V> iterated, K key, V value) {
+        raiseRemoveChangeEvent(key, value);
+        List<IndirectMap<K, V>> nestedMaps = new ArrayList<>();
+        Hashtable<K, V> current = getDelegate();
+        while (current != iterated && current instanceof IndirectMap<K, V> nested) {
+            nestedMaps.add(nested);
+            current = nested.getDelegate();
+        }
+        // It is a different map after a refresh.
+        if (current == iterated) {
+            nestedMaps.forEach(nested -> nested.raiseRemoveChangeEvent(key, value));
+        }
     }
 
     /**
@@ -922,6 +990,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
      */
     @Override
      public void setTrackedAttributeName(String attributeName) {
+         if (this.delegate != null && this.changeListener != null && !Objects.equals(this.attributeName, attributeName)
+                 && getValueHolder().getValue() instanceof IndirectMap) {
+             // Get the delegate again, the nested map reports the changes of another attribute.
+             this.delegate = null;
+         }
+         if (!Objects.equals(this.attributeName, attributeName)) {
+             addOtherUse();
+         }
          this.attributeName = attributeName;
      }
 
@@ -931,6 +1007,15 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
      */
     @Override
      public void _persistence_setPropertyChangeListener(PropertyChangeListener changeListener) {
+         if (this.delegate != null && this.changeListener != changeListener && getValueHolder().getValue() instanceof IndirectMap) {
+             // Get the delegate again, it depends on the listeners if the nested map has to be unwrapped.
+             this.delegate = null;
+         }
+         if (changeListener == null) {
+             this.otherUses = null;
+         } else if (this.changeListener != changeListener) {
+             addOtherUse();
+         }
          this.changeListener = changeListener;
      }
 
@@ -1033,33 +1118,22 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             public Iterator<V> iterator() {
                 return new Iterator<>() {
-                    Iterator<V> delegateIterator = delegateCollection.iterator();
-                    V currentObject;
+                    // The entries have the key of the removed value, several keys can have an equal value.
+                    final Iterator<Map.Entry<K, V>> entryIterator = IndirectMap.this.entrySet().iterator();
 
                     @Override
                     public boolean hasNext() {
-                        return this.delegateIterator.hasNext();
+                        return this.entryIterator.hasNext();
                     }
 
                     @Override
                     public V next() {
-                        this.currentObject = this.delegateIterator.next();
-                        return this.currentObject;
+                        return this.entryIterator.next().getValue();
                     }
 
                     @Override
                     public void remove() {
-                        for (Map.Entry entry : IndirectMap.this.getDelegate().entrySet()) {
-                            if (entry.getValue().equals(currentObject)) {
-                                IndirectMap.this.raiseRemoveChangeEvent(entry.getKey(), entry.getValue());
-                            }
-                        }
-                        this.delegateIterator.remove();
-                    }
-
-                    @Override
-                    public void forEachRemaining(Consumer<? super V> action) {
-                        this.delegateIterator.forEachRemaining(action);
+                        this.entryIterator.remove();
                     }
                 };
             }

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,6 +16,7 @@
 package org.eclipse.persistence.internal.descriptors.changetracking;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.ClassConstants;
@@ -96,6 +98,18 @@ public class AttributeChangeListener extends ObjectChangeListener {
      */
     public void setUnitOfWork(UnitOfWorkImpl uow) {
         this.uow = uow;
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if the owner still has this listener, and the value in the attribute.
+     */
+    public boolean isAttributeValue(String attributeName, Object value) {
+        if (!(this.owner instanceof ChangeTracker tracker) || tracker._persistence_getPropertyChangeListener() != this) {
+            return false;
+        }
+        DatabaseMapping mapping = this.descriptor.getObjectBuilder().getMappingForAttributeName(attributeName);
+        return mapping != null && mapping.getAttributeValueFromObject(this.owner) == value;
     }
 
     /**

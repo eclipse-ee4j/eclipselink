@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -205,11 +206,12 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     public boolean addAll(Collection<? extends E> c) {
         // Must trigger add events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            boolean hasChanged = false;
             Iterator<? extends E> objects = c.iterator();
             while (objects.hasNext()) {
-                this.add(objects.next());
+                hasChanged |= this.add(objects.next());
             }
-            return true;
+            return hasChanged;
         }
 
         return getDelegate().addAll(c);
@@ -514,6 +516,12 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     }
 
     /**
+     * Removes the element from this set.
+     * <p>If the set is change tracked and has not been read from the database yet, the removal may only be
+     * recorded, to avoid the read. In that case it is not known whether the element is in the set,
+     * and {@code true} is returned even if it is not.
+     *
+     * @return {@code true} if the element was removed, or if its removal was recorded
      * @see java.util.Set#remove(java.lang.Object)
      */
     @Override
@@ -544,11 +552,12 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     public boolean removeAll(Collection<?> c) {
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            boolean hasChanged = false;
             Iterator<?> objects = c.iterator();
             while (objects.hasNext()) {
-                this.remove(objects.next());
+                hasChanged |= this.remove(objects.next());
             }
-            return true;
+            return hasChanged;
         }
         return this.getDelegate().removeAll(c);
     }
@@ -560,15 +569,17 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     public boolean retainAll(Collection<?> c) {
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            boolean hasChanged = false;
             Iterator<E> objects = getDelegate().iterator();
             while (objects.hasNext()) {
                 Object object = objects.next();
                 if (!c.contains(object)) {
                     objects.remove();
+                    hasChanged = true;
                     this.raiseRemoveChangeEvent(object);
                 }
             }
-            return true;
+            return hasChanged;
         }
         return this.getDelegate().retainAll(c);
     }

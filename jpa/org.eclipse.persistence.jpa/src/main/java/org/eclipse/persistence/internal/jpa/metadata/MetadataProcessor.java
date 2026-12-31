@@ -43,9 +43,12 @@
 package org.eclipse.persistence.internal.jpa.metadata;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLConnection;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -59,6 +62,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.regex.Pattern;
 
 import jakarta.persistence.EntityListeners;
 import jakarta.persistence.NamedNativeStatement;
@@ -70,6 +74,7 @@ import org.eclipse.persistence.descriptors.DescriptorCustomizer;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.jpa.exceptions.PersistenceUnitLoadingException;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider;
 import org.eclipse.persistence.internal.jpa.EntityManagerSetupImpl;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor;
 import org.eclipse.persistence.internal.jpa.deployment.PersistenceUnitProcessor.Mode;
@@ -111,8 +116,10 @@ import org.eclipse.persistence.logging.SessionLog;
  * @since TopLink EJB 3.0 Reference Implementation
  */
 public class MetadataProcessor {
+    private static final Pattern VERSIONED_ROOT = Pattern.compile("META-INF/versions/\\d+/$");
+
     protected ClassLoader m_loader;
-    protected MetadataFactory m_factory;
+    protected MetadataAsmFactory m_factory;
     protected MetadataProject m_project;
     protected AbstractSession m_session;
     protected Map<String, Object> m_predeployProperties;
@@ -121,6 +128,8 @@ public class MetadataProcessor {
     protected MetadataSource m_metadataSource;
     private final Map<String, MetadataClass> m_discoveredEntityListeners = new HashMap<>();
     private final Set<String> m_packageDescriptors = new LinkedHashSet<>();
+    // Module descriptors of the persistence unit, keyed on the module name.
+    private final Map<String, ModuleMetadata> m_moduleDescriptors = new LinkedHashMap<>();
 
     /**
      * INTERNAL:
@@ -177,10 +186,18 @@ public class MetadataProcessor {
             Class<?> entityClass = PrivilegedAccessHelper.callDoPrivilegedWithException(
                     () -> PrivilegedAccessHelper.getClassForName(accessor.getJavaClassName(), false, m_loader),
                     exception -> ValidationException.unableToLoadClass(accessor.getJavaClassName(), exception));
-            if (!accessor.isMetadataComplete() && modules.add(entityClass.getModule())) {
-                addModuleStatements(accessor, entityClass.getModule());
+            MetadataClass moduleDescriptor = getModuleDescriptor(entityClass);
+            if (moduleDescriptor != null) {
+                MetadataAnnotation listeners = moduleDescriptor.getAnnotation(EntityListeners.class.getName());
+                if (listeners != null) {
+                    addDefaultListeners(accessor, listeners.getAttributeArray("value"));
+                }
+            } else if (usesLegacyPackageDiscovery() && entityClass.getModule().isNamed()) {
+                if (!accessor.isMetadataComplete() && modules.add(entityClass.getModule())) {
+                    addModuleStatements(accessor, entityClass.getModule());
+                }
+                addDefaultAnnotationListeners(accessor, entityClass.getModule().getAnnotation(EntityListeners.class));
             }
-            addDefaultAnnotationListeners(accessor, entityClass.getModule().getAnnotation(EntityListeners.class));
             if (entityClass.getPackage() != null && (usesLegacyPackageDiscovery()
                     || m_packageDescriptors.contains(entityClass.getPackageName()))) {
                 addDefaultAnnotationListeners(accessor, entityClass.getPackage().getAnnotation(EntityListeners.class));
@@ -189,10 +206,17 @@ public class MetadataProcessor {
     }
 
     private void addDefaultAnnotationListeners(EntityAccessor accessor, EntityListeners annotation) {
-        if (annotation != null && !accessor.isMetadataComplete()) {
-            for (Class<?> listenerClass : annotation.value()) {
+        // value() fails for an absent class, so only read it for listeners that apply.
+        if (annotation != null && takesDefaultListeners(accessor)) {
+            addDefaultListeners(accessor, Arrays.stream(annotation.value()).map(Class::getName).toArray());
+        }
+    }
+
+    private void addDefaultListeners(EntityAccessor accessor, Object[] listenerClassNames) {
+        if (takesDefaultListeners(accessor)) {
+            for (Object listenerClassName : listenerClassNames) {
                 EntityListenerMetadata listener = new EntityListenerMetadata(null,
-                        m_factory.getMetadataClass(listenerClass.getName(), false), accessor);
+                        m_factory.getMetadataClass((String) listenerClassName, false), accessor);
                 listener.setListenerType(JPAEntityListenerHolder.PACKAGE_LISTENER);
                 listener.process(accessor, m_loader, true);
             }
@@ -200,7 +224,25 @@ public class MetadataProcessor {
     }
 
     /**
-     * Before 4.0 package metadata was inferred from ordinary managed classes.
+     * Returns whether the listeners declared by module and package descriptors apply to the entity.
+     * The metadata-complete flag of an entity only covers annotations of that class, but before 4.0
+     * it also suppressed these listeners. Excluding default listeners covers subclasses too.
+     */
+    private boolean takesDefaultListeners(EntityAccessor accessor) {
+        if (usesLegacyPackageDiscovery() ? accessor.isMetadataComplete() : m_project.isXMLMappingMetadataComplete()) {
+            return false;
+        }
+        for (MetadataDescriptor descriptor = accessor.getDescriptor(); descriptor != null;
+                descriptor = descriptor.getInheritanceParentDescriptor()) {
+            if (descriptor.getClassDescriptor().getEventManager().excludeDefaultListeners()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Before 4.0 package and module metadata was inferred from ordinary managed classes.
      * Keep that behavior for older descriptors and legacy SPI implementations.
      */
     private boolean usesLegacyPackageDiscovery() {
@@ -340,6 +382,88 @@ public class MetadataProcessor {
         // This runs during predeployment, before class transformers are registered.
         // Query metadata must not load entity classes here.
         m_project.processQueries();
+    }
+
+    /**
+     * Find the class files of the module descriptors that belong to the
+     * persistence unit. They are read as resources, because reflection would
+     * load the classes that the annotations refer to.
+     */
+    private void loadModuleDescriptors() {
+        m_moduleDescriptors.clear();
+        Set<String> moduleNames = PersistenceUnitProcessor.getModuleDescriptors(
+                m_project.getPersistenceUnitInfo(), m_loader, m_predeployProperties);
+        if (moduleNames.isEmpty()) {
+            return;
+        }
+        try {
+            // All modules use the same resource name, those of the JDK too.
+            Enumeration<URL> urls = m_loader.getResources(PersistenceUnitProcessor.MODULE_DESCRIPTOR);
+            while (urls.hasMoreElements() && m_moduleDescriptors.size() < moduleNames.size()) {
+                URL url = urls.nextElement();
+                URLConnection connection = url.openConnection();
+                connection.setUseCaches(false);
+                byte[] descriptor;
+                try (InputStream stream = connection.getInputStream()) {
+                    descriptor = stream.readAllBytes();
+                }
+                String name = PersistenceUnitProcessor.getModuleName(descriptor);
+                if (moduleNames.contains(name) && !m_moduleDescriptors.containsKey(name)) {
+                    m_moduleDescriptors.put(name, new ModuleMetadata(
+                            m_factory.buildModuleMetadata(name, descriptor), getRoot(url, PersistenceUnitProcessor.MODULE_DESCRIPTOR)));
+                }
+            }
+        } catch (IOException exception) {
+            throw PersistenceUnitLoadingException.exceptionSearchingForPersistenceResources(m_loader, exception);
+        }
+        for (String name : moduleNames) {
+            if (!m_moduleDescriptors.containsKey(name)) {
+                m_project.getLogger().log(SessionLog.WARNING, MetadataLogger.MODULE_DESCRIPTOR_NOT_FOUND,
+                        new Object[] {name});
+            }
+        }
+    }
+
+    /**
+     * Return the descriptor of the module that contains the entity, or null if
+     * it doesn't belong to the persistence unit. On the class path there is no
+     * named module, there the descriptor applies to the classes next to it.
+     */
+    private MetadataClass getModuleDescriptor(Class<?> entityClass) {
+        if (m_moduleDescriptors.isEmpty()) {
+            return null;
+        }
+        if (entityClass.getModule().isNamed()) {
+            ModuleMetadata module = m_moduleDescriptors.get(entityClass.getModule().getName());
+            return module == null ? null : module.descriptor();
+        }
+        String resource = entityClass.getName().replace('.', '/') + ".class";
+        URL url = m_loader.getResource(resource);
+        if (url != null) {
+            String root = getRoot(url, resource);
+            for (ModuleMetadata module : m_moduleDescriptors.values()) {
+                if (module.root().equals(root)) {
+                    return module.descriptor();
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Return the directory or jar that a resource comes from.
+     */
+    private static String getRoot(URL url, String resource) {
+        String location = url.toExternalForm();
+        // The URL may be encoded, so go up by the number of path segments.
+        int end = location.length();
+        for (int segments = resource.split("/").length; segments > 0; segments--) {
+            end = location.lastIndexOf('/', end - 1);
+        }
+        return VERSIONED_ROOT.matcher(location.substring(0, end + 1)).replaceFirst("");
+    }
+
+    private record ModuleMetadata(MetadataClass descriptor, String root) {
     }
 
     private void addModuleStatements(EntityAccessor accessor, Module module) {
@@ -638,6 +762,7 @@ public class MetadataProcessor {
                 persistenceUnitInfo, m_loader, m_predeployProperties));
         Set<String> packageNames = new LinkedHashSet<>(m_packageDescriptors);
         boolean legacyPackageDiscovery = usesLegacyPackageDiscovery();
+        loadModuleDescriptors();
 
         // Add all the classes from the <jar> specifications.
         for (URL url : persistenceUnitInfo.getJarFileUrls()) {
@@ -719,7 +844,13 @@ public class MetadataProcessor {
             if (metadataPackageInfo.getSuperclassName() != null) {
                 m_project.addPackageAccessor(new PackageAccessor(null, metadataPackageInfo, m_project));
                 new NamedQueryAccessor(metadataPackageInfo, m_project).process();
+            } else if (m_packageDescriptors.contains(packageName)) {
+                m_project.getLogger().log(SessionLog.WARNING, MetadataLogger.PACKAGE_DESCRIPTOR_NOT_FOUND,
+                        new Object[] {packageName});
             }
+        }
+        for (ModuleMetadata module : m_moduleDescriptors.values()) {
+            new NamedQueryAccessor(module.descriptor(), m_project).process();
         }
     }
 
@@ -743,7 +874,7 @@ public class MetadataProcessor {
         // metadata where necessary. Note: we want the eclipselink orm
         // metadata to merge into standard jpa files and not vice versa.
         // Loading them last will ensure this happens.
-        Boolean excludeEclipseLinkORM = Boolean.valueOf((String) m_project.getPersistenceUnitInfo().getProperties().get(PersistenceUnitProperties.EXCLUDE_ECLIPSELINK_ORM_FILE));
+        Boolean excludeEclipseLinkORM = Boolean.valueOf((String) EntityManagerFactoryProvider.withDefaults(m_project.getPersistenceUnitInfo().getProperties()).get(PersistenceUnitProperties.EXCLUDE_ECLIPSELINK_ORM_FILE));
         if (! excludeEclipseLinkORM) {
             loadStandardMappingFiles(MetadataHelper.ECLIPSELINK_ORM_FILE);
         }
@@ -784,7 +915,7 @@ public class MetadataProcessor {
                     }
 
                     // Read the document through OX and add it to the project.
-                    m_project.addEntityMappings(XMLEntityMappingsReader.read(nextURL, m_loader, m_project.getPersistenceUnitInfo().getProperties()));
+                    m_project.addEntityMappings(XMLEntityMappingsReader.read(nextURL, m_loader, EntityManagerFactoryProvider.withDefaults(m_project.getPersistenceUnitInfo().getProperties())));
                 } else {
                     //look into referenced jar files
                     loadMappingFiles(null, throwExceptionOnFail);
@@ -838,7 +969,7 @@ public class MetadataProcessor {
                             }
 
                             // Read the document through OX and add it to the project., pass persistence unit properties for any orm properties set there
-                            XMLEntityMappings entityMappings = XMLEntityMappingsReader.read(ormURL, m_loader, puInfo.getProperties());
+                            XMLEntityMappings entityMappings = XMLEntityMappingsReader.read(ormURL, m_loader, EntityManagerFactoryProvider.withDefaults(puInfo.getProperties()));
                             entityMappings.setIsEclipseLinkORMFile(MetadataHelper.ECLIPSELINK_ORM_FILE.equals(mappingFileName));
                             m_project.addEntityMappings(entityMappings);
                         } else {

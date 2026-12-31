@@ -358,6 +358,7 @@ public class EntityManagerImpl implements JpaEntityManager {
                 em.commitWithoutPersistRules = "true".equalsIgnoreCase(getPropertiesHandlerProperty(name, (String)value));
                 if (em.hasActivePersistenceContext()) {
                     em.extendedPersistenceContext.setDiscoverUnregisteredNewObjectsWithoutPersist(em.commitWithoutPersistRules);
+                    em.extendedPersistenceContext.setKeepExplicitDelete(em.commitWithoutPersistRules);
                 }
             }});
             put(EntityManagerProperties.VALIDATE_EXISTENCE, new PropertyProcessor() {
@@ -568,9 +569,9 @@ public class EntityManagerImpl implements JpaEntityManager {
         // bug 236249: In JPA session.setProperty() throws
         // UnsupportedOperationException.
         if (properties != null) {
-            this.properties = new HashMap<>(properties);
+            this.properties = EntityManagerFactoryProvider.copyWithDefaults(properties);
             copyLegacyConnectionProperties(this.properties);
-            if(!properties.isEmpty()) {
+            if(!this.properties.isEmpty()) {
                 processProperties();
             }
         }
@@ -845,6 +846,7 @@ public class EntityManagerImpl implements JpaEntityManager {
      */
     @Override
     public <T> T find(Class<T> entityClass, Object primaryKey, LockModeType lockMode, Map<String, Object> properties) {
+        properties = EntityManagerFactoryProvider.withDefaults(properties);
         try {
             verifyOpen();
             if (lockMode != null && !lockMode.equals(LockModeType.NONE)){
@@ -1254,6 +1256,7 @@ public class EntityManagerImpl implements JpaEntityManager {
      */
     @Override
     public void refresh(Object entity, LockModeType lockMode, Map<String, Object> properties) {
+        properties = EntityManagerFactoryProvider.withDefaults(properties);
         try {
             verifyOpen();
             boolean validateExistence =  (lockMode != null && !lockMode.equals(LockModeType.NONE));
@@ -1834,7 +1837,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
             return this.readOnlySession;
         } else if(this.databaseSession.isBroker()) {
-            Map memberProperties = properties == null ? null : (Map) properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+            Map memberProperties = getCompositeMemberProperties();
             createConnectionPolicies(memberProperties);
             this.readOnlySession = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, memberProperties);
             factory.bindEntityListener((AbstractSession) this.readOnlySession);
@@ -2400,6 +2403,7 @@ public class EntityManagerImpl implements JpaEntityManager {
      */
     @Override
     public void lock(Object entity, LockModeType lockMode, Map<String, Object> properties) {
+        properties = EntityManagerFactoryProvider.withDefaults(properties);
         try {
             verifyOpen();
 
@@ -2498,10 +2502,7 @@ public class EntityManagerImpl implements JpaEntityManager {
                 createConnectionPolicy();
                 client = ((ServerSession)this.databaseSession).acquireClientSession(this.connectionPolicy, this.properties);
             } else if(this.databaseSession.isBroker()) {
-                Map mapOfProperties = null;
-                if (properties != null) {
-                    mapOfProperties = (Map)this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
-                }
+                Map mapOfProperties = getCompositeMemberProperties();
                 createConnectionPolicies(mapOfProperties);
                 client = ((SessionBroker)this.databaseSession).acquireClientSessionBroker(this.connectionPolicies, mapOfProperties);
             } else {
@@ -2516,6 +2517,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             this.extendedPersistenceContext.setResumeUnitOfWorkOnTransactionCompletion(!this.closeOnCommit);
             this.extendedPersistenceContext.setShouldDiscoverNewObjects(this.persistOnCommit);
             this.extendedPersistenceContext.setDiscoverUnregisteredNewObjectsWithoutPersist(this.commitWithoutPersistRules);
+            this.extendedPersistenceContext.setKeepExplicitDelete(this.commitWithoutPersistRules);
             this.extendedPersistenceContext.setFlushClearCache(this.flushClearCache);
             this.extendedPersistenceContext.setShouldValidateExistence(this.shouldValidateExistence);
             this.extendedPersistenceContext.setCommitOrder(this.commitOrder);
@@ -2551,6 +2553,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             // The new properties may not contain them, then they are not processed below.
             resetConnectionPolicies();
         }
+        properties = EntityManagerFactoryProvider.withDefaults(properties);
         this.properties = properties;
         if(this.hasActivePersistenceContext()) {
             this.extendedPersistenceContext.getParent().setProperties(properties);
@@ -2769,6 +2772,20 @@ public class EntityManagerImpl implements JpaEntityManager {
         if (this.connectionPolicy == null) {
             this.connectionPolicy = createConnectionPolicy((ServerSession)this.databaseSession, this.properties);
         }
+    }
+
+    /**
+     * Return the supplied properties of the composite members by the name of the member, or null if there are none.
+     */
+    private Map<Object, Map<?, ?>> getCompositeMemberProperties() {
+        Map<?, ?> supplied = this.properties == null ? null
+                : (Map<?, ?>) this.properties.get(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES);
+        if (supplied == null) {
+            return null;
+        }
+        Map<Object, Map<?, ?>> members = new HashMap<>();
+        supplied.forEach((name, member) -> members.put(name, EntityManagerFactoryProvider.withDefaults((Map<?, ?>) member)));
+        return members;
     }
 
     /**

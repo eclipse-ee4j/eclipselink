@@ -172,7 +172,9 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                 emSetupImpl.preInitializeCanonicalMetamodel(factory);
                 // This code has been added to allow validation to occur without actually calling createEntityManager
 
-                if (emSetupImpl.shouldGetSessionOnCreateFactory(properties)) {
+                // An explicit schema generation request also has to deploy when ordinary factory startup is lazy.
+                if (emSetupImpl.shouldGetSessionOnCreateFactory(properties)
+                        || (!requiresConnection && emSetupImpl.isSchemaGenerationRequested(properties))) {
                     factory.getDatabaseSession();
                 }
 
@@ -199,7 +201,7 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
 
     @Override
     public EntityManagerFactory createEntityManagerFactory(String emName, Map<?, ?> properties) {
-        Map<?, ?> nonNullProperties = (properties == null) ? new HashMap<>() : properties;
+        Map<?, ?> nonNullProperties = (properties == null) ? new HashMap<>() : EntityManagerFactoryProvider.withDefaults(properties);
         if (checkForProviderProperty(nonNullProperties)){
             String name = (emName == null) ? "" : emName;
             JPAInitializer initializer = getInitializer(name, nonNullProperties);
@@ -352,20 +354,20 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
     @Override
     public boolean generateSchema(String persistenceUnitName, Map properties) {
         String puName = (persistenceUnitName == null) ? "" : persistenceUnitName;
-        Map nonNullProperties = (properties == null) ? new HashMap<>() : properties;
+        Map nonNullProperties = (properties == null) ? new HashMap<>() : EntityManagerFactoryProvider.withDefaults(properties);
 
         // If not EclipseLink, do nothing.
         if (checkForProviderProperty(nonNullProperties)) {
             JPAInitializer initializer = getInitializer(puName, nonNullProperties);
             SEPersistenceUnitInfo puInfo = initializer.findPersistenceUnitInfo(puName, nonNullProperties);
 
-            if (puInfo != null && checkForProviderProperty(properties)) {
+            if (puInfo != null && checkForProviderProperty(nonNullProperties)) {
                 // Will cause a login if necessary, generate the DDL and then close.
                 // The false indicates that we do not require a connection if
                 // generating only to script. Since the user may have connected with
                 // specific database credentials for DDL generation or even provided
                 // a specific connection, close the emf once we're done.
-                createEntityManagerFactoryImpl(puInfo, properties, false).close();
+                createEntityManagerFactoryImpl(puInfo, nonNullProperties, false).close();
                 return true;
             }
         }
@@ -414,8 +416,9 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
      * Need to check that the provider property is null or set for EclipseLink
      */
     public static boolean checkForProviderProperty(Map<?, ?> properties) {
-        return !properties.containsKey(PersistenceUnitProperties.PROVIDER)
-                || isProviderPropertyEclipseLink(properties.get(PersistenceUnitProperties.PROVIDER));
+        Map<?, ?> allProperties = EntityManagerFactoryProvider.withDefaults(properties);
+        return !allProperties.containsKey(PersistenceUnitProperties.PROVIDER)
+                || isProviderPropertyEclipseLink(allProperties.get(PersistenceUnitProperties.PROVIDER));
     }
 
     // Check whether provided jakarta persistence provider property value matches any of known classes.
@@ -439,10 +442,12 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
     // The integration-level properties as createContainerEntityManagerFactory and getClassTransformer
     // pass them to predeploy.
     private static Map containerProperties(Map<?, ?> properties) {
-        Map nonNullProperties = (properties == null) ? new HashMap<>() : properties;
+        Map nonNullProperties = (properties == null) ? new HashMap<>() : EntityManagerFactoryProvider.withDefaults(properties);
 
         String forceTargetServer = EntityManagerFactoryProvider.getConfigPropertyAsString(SystemProperties.ENFORCE_TARGET_SERVER, null);
         if ("true".equalsIgnoreCase(forceTargetServer)) {
+            // A plain copy, because removing a property from Properties would uncover its default.
+            nonNullProperties = EntityManagerFactoryProvider.mergeMaps(nonNullProperties, null);
             nonNullProperties.remove(PersistenceUnitProperties.TARGET_SERVER);
         }
 
@@ -540,7 +545,9 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
             emSetupImpl.preInitializeCanonicalMetamodel(factory);
 
             // This code has been added to allow validation to occur without actually calling createEntityManager
-            if (emSetupImpl.shouldGetSessionOnCreateFactory(nonNullProperties)) {
+            // An explicit schema generation request also has to deploy when ordinary factory startup is lazy.
+            if (emSetupImpl.shouldGetSessionOnCreateFactory(nonNullProperties)
+                    || (!requiresConnection && emSetupImpl.isSchemaGenerationRequested(nonNullProperties))) {
                 factory.getDatabaseSession();
             }
             return factory;

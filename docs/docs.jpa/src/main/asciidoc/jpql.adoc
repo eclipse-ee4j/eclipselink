@@ -18,6 +18,8 @@
     Contributors:
         Doug Clarke - added AS OF, written with assistance from
         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+        Doug Clarke - added CONNECT BY, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -68,6 +70,7 @@ operations that would not be possible in standard JPQL:
 
 * link:#asof[AS OF]
 * link:#cast[CAST]
+* link:#connectby[CONNECT BY]
 * link:#except[EXCEPT]
 * link:#extract[EXTRACT]
 * link:#intersect[INTERSECT]
@@ -357,6 +360,83 @@ SELECT e FROM Employee e WHERE COLUMN('ROWID', e) = :id
 For more information, see:
 
 * xref:{relativedir}/annotations_ref.adoc#additionalcriteria["@AdditionalCriteria"]
+
+'''''
+
+[[connectby]]
+=== CONNECT BY
+
+Use `START WITH`, `CONNECT BY` and `ORDER SIBLINGS BY` to read the
+entities of a self-referencing relationship in hierarchical (tree)
+order. EclipseLink translates the clauses to an Oracle Database
+hierarchical query.
+
+[[connectby-usage]]
+
+*Usage*
+
+The hierarchical query clause is part of the `FROM` clause. It follows
+the identification variable declarations and comes before the `WHERE`
+clause:
+
+[source,oac_no_warn]
+----
+from_clause ::= FROM identification_variable_declaration
+    [hierarchical_query_clause]
+hierarchical_query_clause ::= [START WITH conditional_expression]
+    CONNECT BY single_valued_or_collection_valued_path_expression
+    [ORDER SIBLINGS BY orderby_item {, orderby_item}*]
+----
+
+`START WITH` selects the root entities. `CONNECT BY` names the
+relationship between a parent and its children: a collection walks down
+the tree from parents to children, and a single-valued relationship
+walks up from children to parents. `ORDER SIBLINGS BY` sorts the
+children of each parent and keeps the tree order. A `WHERE` clause
+removes rows from the result after the hierarchy is built, so the
+children of a removed row are still returned.
+
+Hierarchical queries require Oracle Database. They work with
+`setFirstResult` and `setMaxResults`.
+
+[[connectby-examples]]
+
+*Examples*
+
+The following example reads employee 1 and everyone
+who reports to them, directly or indirectly, sorting the employees that
+have the same manager by name.
+
+[[connectby-example1]]
+
+*_Using CONNECT BY EQL_*
+
+[source,oac_no_warn]
+----
+SELECT e FROM Employee e
+START WITH e.id = 1
+CONNECT BY e.managedEmployees
+ORDER SIBLINGS BY e.name
+----
+
+The following example reads employee 6 and the chain
+of their managers.
+
+[[connectby-example2]]
+
+*_Using CONNECT BY with a Single-Valued Relationship_*
+
+[source,oac_no_warn]
+----
+SELECT e FROM Employee e START WITH e.id = 6 CONNECT BY e.manager
+----
+
+[[connectby-seealso]]
+
+*See Also*
+
+For more information, see "Using Hierarchical Queries" in _Solutions
+Guide for EclipseLink_.
 
 [[except]][[TLJPA611]]
 

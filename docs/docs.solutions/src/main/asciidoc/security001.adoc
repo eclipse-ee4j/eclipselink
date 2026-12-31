@@ -1,0 +1,159 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - added the security manager chapter, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
+
+///////////////////////////////////////////////////////////////////////////////
+[[SECURITY001]]
+=== Security Manager Support in the JDK
+
+The Security Manager was deprecated for removal in JDK 17 (JEP 411). It
+is permanently disabled from JDK 24 (JEP 486):
+
+* On JDK 21, you can still enable it, for example with
+`-Djava.security.manager` and `-Djava.security.policy`. The JVM prints a
+warning that the Security Manager is deprecated.
+* On JDK 24 and later, including JDK 25, the JVM refuses to start when
+a command line option tries to enable or allow a Security Manager, and
+`System.getSecurityManager()` always returns `null`. EclipseLink then
+never uses `doPrivileged` blocks, whatever the value of
+`eclipselink.security.usedoprivileged`, and no permissions need to be
+granted.
+
+If you plan to move to a newer JDK, don't build new security
+requirements on the Security Manager. Use the security features of your
+operating system, container platform or application server instead.
+
+[[SECURITY001A]]
+==== How EclipseLink Uses doPrivileged
+
+EclipseLink runs its own sensitive operations, such as reflective access
+to entity fields and methods, class loading and reading system
+properties, through an internal helper. The helper runs each operation
+in an `AccessController.doPrivileged` block only when both of these are
+true:
+
+* A Security Manager is installed.
+* The `eclipselink.security.usedoprivileged` system property is `true`.
+
+The property is a Java system property, not a persistence unit
+property; its name is also available as the constant
+`org.eclipse.persistence.config.SystemProperties.SECURITY_USE_DO_PRIVILEGED`.
+Set it on the command line:
+
+[source,oac_no_warn]
+----
+java -Djava.security.manager -Djava.security.policy==app.policy \
+     -Declipselink.security.usedoprivileged=true ...
+----
+
+EclipseLink reads the property the first time it needs it, so set it
+before the first persistence unit is deployed.
+
+The default is `false`, except on the GlassFish and WebSphere 7 server
+platforms, which change the default to `true`. The WebSphere Liberty
+and WebSphere EJB embeddable platforms extend the WebSphere 7 platform,
+so they also default to `true`. A value set on the command line still
+wins. Without a Security Manager the property has no effect, so it has
+no effect on JDK 24 and later.
+
+With `doPrivileged` blocks, the JVM checks EclipseLink's own operations
+against the permissions of the EclipseLink libraries only, so you grant
+those permissions to EclipseLink rather than to all of your application
+code. Without them, every class on the call stack, including your
+application classes, needs every permission that EclipseLink uses.
+The property only changes the operations that EclipseLink wraps in
+`doPrivileged` blocks; it doesn't reduce the permissions needed by
+anything else the application calls.
+
+NOTE: `doPrivileged` blocks add overhead to every reflective call, so
+use them only when your policy requires them. Using them doesn't make
+EclipseLink code safe to call from untrusted code: consider them as part
+of your overall security policy.
+
+[[SECURITY001B]]
+==== Granting Permissions
+
+The simplest policy grants the EclipseLink, Jakarta Persistence and JDBC
+driver libraries all permissions, and grants the application only what
+it needs. The policy below is a test example: its recursive
+`AllPermission` grant covers every JAR under `/opt/app/lib`, so put only
+trusted libraries there, and for production grant the libraries only the
+permissions they need (see the `java.security.AllPermission` Javadoc).
+For example, for a Java SE application that keeps its
+libraries in `/opt/app/lib` and its classes and `META-INF/persistence.xml`
+in `/opt/app/classes`:
+
+[[SECURITY001C]]
+
+*_Security Policy With doPrivileged Enabled_*
+
+[source,oac_no_warn]
+----
+grant codeBase "file:/opt/app/lib/-" {
+    permission java.security.AllPermission;
+};
+
+grant codeBase "file:/opt/app/classes/" {
+    // Jakarta Persistence bootstrap finds the provider and the
+    // persistence unit with the application on the call stack.
+    permission java.io.FilePermission "/opt/app/classes", "read";
+    permission java.io.FilePermission "/opt/app/classes/-", "read";
+    permission java.io.FilePermission "/opt/app/lib/-", "read";
+    // A few EclipseLink operations still run outside doPrivileged blocks.
+    permission java.lang.reflect.ReflectPermission "suppressAccessChecks";
+    permission java.util.PropertyPermission "eclipselink.*", "read";
+    permission java.lang.RuntimePermission "getenv.*";
+};
+----
+
+With `eclipselink.security.usedoprivileged` left at `false`, the
+application classes also need the permissions that EclipseLink uses
+directly, for example:
+
+[source,oac_no_warn]
+----
+    permission java.util.PropertyPermission "*", "read";
+    permission java.lang.RuntimePermission "accessSystemModules";
+----
+
+These lists come from a Java SE application on JDK 21 that creates an
+entity manager factory, writes and reads entities. Your application may
+use features that need more permissions, for example:
+
+* Database connections over the network:
+`java.net.SocketPermission "dbhost:1521", "connect,resolve"`. In an
+application server, the server's data source usually holds this
+permission.
+* Cache coordination: `java.net.SocketPermission` for the RMI or JMS
+hosts and ports, and the multicast group and port used for discovery,
+with `"accept,connect,listen,resolve"`.
+* Logging to a file with `eclipselink.logging.file`:
+`java.io.FilePermission` with `"write"` for that file.
+* Logging through `java.util.logging`:
+`java.util.logging.LoggingPermission "control"`.
+* Weaving: `java.lang.RuntimePermission "createClassLoader"` and the
+permissions of your Java agent.
+* Reading `project.xml` or `sessions.xml` files, or mapping files
+outside the application archive: `java.io.FilePermission` with
+`"read"` for their location.
+
+To find the permissions that your application needs, run it with
+`-Djava.security.debug=access,failure`. The JVM then prints each denied
+permission together with the call stack, which also shows whether the
+check happened inside EclipseLink, in your code or in another library.

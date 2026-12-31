@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -436,6 +437,9 @@ class PersistenceUnitProcessorTest {
                         <package-descriptor> example.listeners </package-descriptor>
                         <package-descriptor>example.other</package-descriptor>
                         <package-descriptor>example.listeners</package-descriptor>
+                        <module-descriptor> example.module </module-descriptor>
+                        <module-descriptor>example.other.module</module-descriptor>
+                        <module-descriptor>example.module</module-descriptor>
                         <exclude-unlisted-classes>true</exclude-unlisted-classes>
                     </persistence-unit>
                     <persistence-unit name="empty"/>
@@ -446,6 +450,11 @@ class PersistenceUnitProcessorTest {
         Assertions.assertEquals(units.getFirst().getManagedPackageDescriptors(),
                 units.getFirst().getAllPackageDescriptors());
         Assertions.assertTrue(units.get(1).getManagedPackageDescriptors().isEmpty());
+        Assertions.assertEquals(List.of("example.module", "example.other.module"),
+                units.getFirst().getManagedModuleDescriptors());
+        Assertions.assertEquals(units.getFirst().getManagedModuleDescriptors(),
+                units.getFirst().getAllModuleDescriptors());
+        Assertions.assertTrue(units.get(1).getAllModuleDescriptors().isEmpty());
     }
 
     @Test

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -231,11 +232,13 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         Iterator<? extends E> objects = c.iterator();
         // Must trigger add events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            boolean hasChanged = false;
             while (objects.hasNext()) {
                 this.add(index, objects.next());
                 index++;
+                hasChanged = true;
             }
-            return true;
+            return hasChanged;
         }
 
         return getDelegate().addAll(index, c);
@@ -249,11 +252,12 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     public boolean addAll(Collection<? extends E> c) {
         // Must trigger add events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            boolean hasChanged = false;
             Iterator<? extends E> objects = c.iterator();
             while (objects.hasNext()) {
-                this.add(objects.next());
+                hasChanged |= this.add(objects.next());
             }
-            return true;
+            return hasChanged;
         }
 
         return getDelegate().addAll(c);
@@ -672,6 +676,12 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     }
 
     /**
+     * Removes the element from this list.
+     * <p>If the list is change tracked and has not been read from the database yet, the removal may only be
+     * recorded, to avoid the read. In that case it is not known whether the element is in the list,
+     * and {@code true} is returned even if it is not.
+     *
+     * @return {@code true} if the element was removed, or if its removal was recorded
      * @see java.util.Vector#remove(java.lang.Object)
      */
     @Override
@@ -759,15 +769,17 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     public boolean retainAll(Collection<?> c) {
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            boolean hasChanged = false;
             Iterator<E> objects = getDelegate().iterator();
             while (objects.hasNext()) {
                 E object = objects.next();
                 if (!c.contains(object)) {
                     objects.remove();
+                    hasChanged = true;
                     raiseRemoveChangeEvent(object, null);
                 }
             }
-            return true;
+            return hasChanged;
         }
         return getDelegate().retainAll(c);
     }

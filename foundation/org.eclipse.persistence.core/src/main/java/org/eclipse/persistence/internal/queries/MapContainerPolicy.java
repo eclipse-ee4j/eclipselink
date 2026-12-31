@@ -752,10 +752,10 @@ public class MapContainerPolicy extends InterfaceContainerPolicy {
             key = ((MapChangeEvent)event).getKey();
         }
         if (event.getChangeType() == CollectionChangeEvent.ADD) {
-            recordAddToCollectionInChangeRecord(changeSet, collectionChangeRecord);
+            collectionChangeRecord.recordMapAddition(changeSet, key);
             changeSet.setNewKey(key);
         } else if (event.getChangeType() == CollectionChangeEvent.REMOVE) {
-            recordRemoveFromCollectionInChangeRecord(changeSet, collectionChangeRecord);
+            collectionChangeRecord.recordMapRemoval(changeSet, key);
             changeSet.setOldKey(key);
         } else {
             throw ValidationException.wrongCollectionChangeEventType(event.getChangeType());

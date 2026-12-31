@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -45,6 +46,7 @@ public class PersistenceContentHandler implements ContentHandler {
     private static final String ELEMENT_JAR_FILE = "jar-file";
     private static final String ELEMENT_CLASS = "class";
     private static final String ELEMENT_PACKAGE_DESCRIPTOR = "package-descriptor";
+    private static final String ELEMENT_MODULE_DESCRIPTOR = "module-descriptor";
     private static final String ELEMENT_EXCLUDE_UNLISTED_CLASSES = "exclude-unlisted-classes";
     private static final String ELEMENT_CACHING = "shared-cache-mode";
     private static final String ELEMENT_VALIDATION_MODE = "validation-mode";
@@ -157,6 +159,9 @@ public class PersistenceContentHandler implements ContentHandler {
                     break;
                 case ELEMENT_PACKAGE_DESCRIPTOR:
                     persistenceUnitInfo.addManagedPackageDescriptor(content);
+                    break;
+                case ELEMENT_MODULE_DESCRIPTOR:
+                    persistenceUnitInfo.addManagedModuleDescriptor(content);
                     break;
                 case ELEMENT_EXCLUDE_UNLISTED_CLASSES:
                     // default <exclude-unlisted-classes/>  to true as well (an empty content)

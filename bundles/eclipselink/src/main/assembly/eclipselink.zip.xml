@@ -68,6 +68,7 @@
             <outputDirectory>eclipselink/jlib/jpa/</outputDirectory>
             <outputFileNameMapping>${artifact.artifactId}${dashClassifier?}.${artifact.extension}</outputFileNameMapping>
             <includes>
+                <include>jakarta.transaction:jakarta.transaction-api</include>
                 <include>${project.groupId}:org.eclipse.persistence.jpa.modelgen.processor</include>
                 <include>${project.groupId}:org.eclipse.persistence.jpars</include>
             </includes>

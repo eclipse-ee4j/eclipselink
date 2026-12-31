@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -92,6 +93,12 @@ public class PersistenceXMLMappings {
         packagesMapping.setXPath("package-descriptor/text()");
         packagesMapping.useCollectionClass(ArrayList.class);
         descriptor.addMapping(packagesMapping);
+
+        XMLCompositeDirectCollectionMapping modulesMapping = new XMLCompositeDirectCollectionMapping();
+        modulesMapping.setAttributeName("managedModuleDescriptors");
+        modulesMapping.setXPath("module-descriptor/text()");
+        modulesMapping.useCollectionClass(ArrayList.class);
+        descriptor.addMapping(modulesMapping);
 
         XMLCompositeDirectCollectionMapping mappingFilesMapping = new XMLCompositeDirectCollectionMapping();
         mappingFilesMapping.setAttributeName("mappingFiles");
