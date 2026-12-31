@@ -14,6 +14,7 @@ package org.eclipse.persistence.internal.queries;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.PersistenceObject;
 import org.eclipse.persistence.internal.expressions.ConstantExpression;
 import org.eclipse.persistence.internal.expressions.ExpressionIterator;
@@ -32,7 +33,9 @@ import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * INTERNAL:
@@ -80,8 +83,11 @@ public final class DetachedArguments {
             return value;
         }
         if (value instanceof Collection<?> elements) {
-            List<Object> result = new ArrayList<>(elements.size());
-            boolean changed = false;
+            // A lazy collection of an entity references the unit of work, whatever its elements are.
+            boolean changed = value instanceof IndirectContainer<?>;
+            // A converter can expect a set.
+            Collection<Object> result = changed && value instanceof Set<?>
+                    ? new LinkedHashSet<>() : new ArrayList<>(elements.size());
             for (Object element : elements) {
                 Object detached = detachArgument(element, session);
                 changed |= detached != element;
@@ -131,10 +137,19 @@ public final class DetachedArguments {
         }
         Object copy = descriptor.getObjectBuilder().buildNewInstance();
         for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isTransformationMapping() && !mapping.getFields().isEmpty()) {
+                // The code that writes the columns can read anything that is reachable from the object.
+                return null;
+            }
             if (mapping.isWriteOnly()) {
                 continue;
             }
             boolean isKey = descriptor.getObjectBuilder().isPrimaryKeyMapping(mapping);
+            if (!isKey && descriptor.hasFetchGroupManager()
+                    && !descriptor.getFetchGroupManager().isAttributeFetched(object, mapping.getAttributeName())) {
+                // Reading it would load the object. The query was executed without it, so the copy does not need it.
+                continue;
+            }
             Object attribute;
             if (mapping.isAbstractDirectMapping()) {
                 attribute = mapping.getAttributeValueFromObject(object);
@@ -169,7 +184,7 @@ public final class DetachedArguments {
                 } else {
                     return null;
                 }
-            } else if (isKey) {
+            } else if (isKey || !mapping.getFields().isEmpty()) {
                 return null;
             } else {
                 // No column of the entity.

@@ -21,14 +21,21 @@ import junit.framework.Test;
 import junit.framework.TestSuite;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.jpa.JpaHelper;
+import org.eclipse.persistence.queries.FetchGroupTracker;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.BatchFetchCacheTableCreator;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Child;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Parent;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Place;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Ticket;
+import org.eclipse.persistence.testing.models.jpa.batchfetch.Token;
+import org.eclipse.persistence.testing.models.jpa.batchfetch.Topic;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Visit;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -53,6 +60,9 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchCacheJUnitTest("testSelectChildren"));
         suite.addTest(new BatchFetchCacheJUnitTest("testUnitOfWorkReleasedAfterEviction"));
         suite.addTest(new BatchFetchCacheJUnitTest("testUnitOfWorkOfParameterReleased"));
+        suite.addTest(new BatchFetchCacheJUnitTest("testUnfetchedAttributeOfParameterNotRead"));
+        suite.addTest(new BatchFetchCacheJUnitTest("testDetachedReferenceAsParameter"));
+        suite.addTest(new BatchFetchCacheJUnitTest("testParameterWithTransformedColumn"));
         return suite;
     }
 
@@ -88,7 +98,11 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
                 em.persist(place);
                 Ticket ticket = new Ticket(parent, "T" + parent.getId());
                 em.persist(ticket);
-                em.persist(new Visit(parent.getId(), parent, place, ticket));
+                Topic topic = new Topic(parent.getId(), "N" + parent.getId());
+                em.persist(topic);
+                Token token = new Token(parent.getId(), "K" + parent.getId());
+                em.persist(token);
+                em.persist(new Visit(parent.getId(), parent, place, ticket, topic, token));
             }
 
             commitTransaction(em);
@@ -154,18 +168,102 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
      * parameter again, but must not keep that unit of work in memory (issue 1862).
      */
     public void testUnitOfWorkOfParameterReleased() throws InterruptedException {
-        checkParameter("v.place = :parameter", em -> visit(em).getPlace(), 1);
-        checkParameter("v.place <> :parameter", em -> visit(em).getPlace(), 2);
-        checkParameter("v.ticket IN :parameter", em -> List.of(visit(em).getTicket()), 1);
-        checkParameter("v.place.id = :parameter", em -> visit(em).getPlace().getId(), 1);
-        checkParameter("v.ticketByCode = :parameter", em -> visit(em).getTicket(), 1);
-        checkParameter("v.ticket = :parameter", em -> visit(em).getTicket(), 1);
-        checkParameter("v.host = :parameter", em -> visit(em).getHost(), 1);
+        // The parameters are read without the visits, because a query does not build managed visits again.
+        checkParameter("v.place = :parameter", Entities::place, 1);
+        checkParameter("v.place <> :parameter", Entities::place, 2);
+        checkParameter("v.ticket IN :parameter", em -> List.of(em.find(Ticket.class, Entities.id(em))), 1);
+        checkParameter("v.place.id = :parameter", em -> Entities.place(em).getId(), 1);
+        checkParameter("v.ticketByCode = :parameter", em -> em.find(Ticket.class, Entities.id(em)), 1);
+        checkParameter("v.ticket = :parameter", em -> em.find(Ticket.class, Entities.id(em)), 1);
+        checkParameter("v.host = :parameter", em -> em.find(Parent.class, Entities.id(em)), 1);
+        checkParameter("v.topic = :parameter", em -> em.find(Topic.class, Entities.id(em)), 1);
+        checkParameter("v.id IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getVisitList(), 1);
+        checkParameter("v.id IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getVisitSet(), 1);
     }
 
-    private static Visit visit(EntityManager em) {
-        return em.createQuery("SELECT v FROM Visit v WHERE v.parent.id = (SELECT MIN(p.id) FROM Parent p)", Visit.class)
-                .getSingleResult();
+    /**
+     * The query needs only the id of a reference, so it must not load the other attributes.
+     */
+    public void testUnfetchedAttributeOfParameterNotRead() {
+        EntityManager em = createEntityManager();
+        try {
+            long id = Entities.id(em);
+            clearIdentityMaps();
+            Topic topic = em.getReference(Topic.class, id);
+            if (!isWeavingEnabled(getPersistenceUnitName())) {
+                // There are no references that are not loaded.
+                return;
+            }
+            assertFalse("The reference is loaded", Entities.isNameFetched(topic));
+            checkRelationships(em, "v.topic = :parameter", topic);
+            checkRelationships(em, "v.topic IN :parameter", List.of(topic));
+            assertFalse("The query loaded the reference", Entities.isNameFetched(topic));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The attributes of a reference cannot be loaded after its serialization, and the query does not need them.
+     */
+    public void testDetachedReferenceAsParameter() throws Exception {
+        EntityManager em = createEntityManager();
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try {
+            long id = Entities.id(em);
+            clearIdentityMaps();
+            try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+                out.writeObject(em.getReference(Topic.class, id));
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+        Topic topic;
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+            topic = (Topic) in.readObject();
+        }
+        em = createEntityManager();
+        try {
+            checkRelationships(em, "v.topic = :parameter", topic);
+            checkRelationships(em, "v.topic IN :parameter", List.of(topic));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The batch queries need the same value of the transformed column as the query.
+     */
+    public void testParameterWithTransformedColumn() {
+        EntityManager em = createEntityManager();
+        try {
+            checkRelationships(em, "v.token = :parameter", em.find(Token.class, Entities.id(em)));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    // An eviction only invalidates the objects, and a reference to an invalid object is loaded.
+    private void clearIdentityMaps() {
+        getServerSession(getPersistenceUnitName()).getIdentityMapAccessor().initializeAllIdentityMaps();
+    }
+
+    private void checkRelationships(EntityManager em, String condition, Object parameter) {
+        long id = Entities.id(em);
+        // Both relationships have the same target, so each one is loaded with an empty cache.
+        for (Function<Visit, Parent> relationship : List.<Function<Visit, Parent>>of(Visit::getParent, Visit::getHost)) {
+            em.getEntityManagerFactory().getCache().evictAll();
+            EntityManager reader = createEntityManager();
+            try {
+                Visit visit = reader.createQuery("SELECT v FROM Visit v WHERE " + condition, Visit.class)
+                        .setParameter("parameter", parameter).getSingleResult();
+                assertEquals(condition, id, visit.getId());
+                assertNotNull(condition, relationship.apply(visit));
+                assertEquals(condition, id, relationship.apply(visit).getId());
+            } finally {
+                closeEntityManager(reader);
+            }
+        }
     }
 
     private void checkParameter(String condition, Function<EntityManager, Object> parameter, int count) throws InterruptedException {
@@ -229,5 +327,24 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
     @Override
     public String getPersistenceUnitName() {
         return "batchfetch";
+    }
+
+    /**
+     * JUnit reads the methods of the test class, and that loads the classes in their signatures before they are woven.
+     */
+    private static final class Entities {
+        static Place place(EntityManager em) {
+            long id = id(em);
+            return em.find(Place.class, new Place.PlaceId("C" + id, id));
+        }
+
+        /** The ids of the parents are generated, and the other entities have the same ones. */
+        static long id(EntityManager em) {
+            return em.createQuery("SELECT MIN(p.id) FROM Parent p", Long.class).getSingleResult();
+        }
+
+        static boolean isNameFetched(Topic topic) {
+            return !(topic instanceof FetchGroupTracker tracker) || tracker._persistence_isAttributeFetched("name");
+        }
     }
 }

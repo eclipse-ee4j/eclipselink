@@ -50,16 +50,26 @@ public class Visit {
     @JoinColumn(name = "TICKET_CODE", referencedColumnName = "CODE")
     private Ticket ticketByCode;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "TOPIC_ID")
+    private Topic topic;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "TOKEN_CODE", referencedColumnName = "CODE")
+    private Token token;
+
     public Visit() {
     }
 
-    public Visit(long id, Parent parent, Place place, Ticket ticket) {
+    public Visit(long id, Parent parent, Place place, Ticket ticket, Topic topic, Token token) {
         this.id = id;
         this.parent = parent;
         this.host = parent;
         this.place = place;
         this.ticket = ticket;
         this.ticketByCode = ticket;
+        this.topic = topic;
+        this.token = token;
     }
 
     public long getId() {
@@ -84,5 +94,13 @@ public class Visit {
 
     public Ticket getTicketByCode() {
         return ticketByCode;
+    }
+
+    public Topic getTopic() {
+        return topic;
+    }
+
+    public Token getToken() {
+        return token;
     }
 }

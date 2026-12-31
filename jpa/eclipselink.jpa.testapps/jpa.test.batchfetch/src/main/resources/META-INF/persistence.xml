@@ -26,6 +26,8 @@
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.Place</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.Place$PlaceId</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.Ticket</class>
+		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.Token</class>
+		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.Topic</class>
 		<class>org.eclipse.persistence.testing.models.jpa.batchfetch.Visit</class>
 		<properties>
 			<property name="eclipselink.logging.level" value="${eclipselink.logging.level}"/>
