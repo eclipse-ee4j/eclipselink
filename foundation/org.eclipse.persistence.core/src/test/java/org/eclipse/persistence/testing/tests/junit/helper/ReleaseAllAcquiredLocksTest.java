@@ -184,6 +184,35 @@ public class ReleaseAllAcquiredLocksTest {
         assertEquals(0, second.getDepth());
     }
 
+    @Test
+    public void copiedKeyListedBeforeTransition_keepsTheOuterHold() {
+        MergeManager mergeManager = new MergeManager(null);
+        CacheKey first = acquiredKey(15L);
+        first.acquire();
+        first.acquire();
+        assertEquals(3, first.getDepth());
+        CacheKey second = acquiredKey(16L);
+        mergeManager.getAcquiredLocks().add(first);
+        mergeManager.getAcquiredLocks().add(second);
+        mergeManager.getAcquiredLocks().add(first);
+        writeLockManager.transitionToDeferredLocks(mergeManager);
+
+        try {
+            writeLockManager.releaseAllAcquiredLocks(mergeManager);
+
+            // Two listings release two levels. The third acquire stays with this thread.
+            assertEquals(1, first.getDepth());
+            assertTrue(first.isAcquired());
+            assertSame(Thread.currentThread(), first.getActiveThread());
+            assertFree(second);
+            assertEquals(0, second.getDepth());
+        } finally {
+            while (first.getActiveThread() == Thread.currentThread()) {
+                first.release();
+            }
+        }
+    }
+
     private static CacheKey acquiredKey(Object primaryKey) {
         CacheKey key = new CacheKey(primaryKey);
         key.acquire();
