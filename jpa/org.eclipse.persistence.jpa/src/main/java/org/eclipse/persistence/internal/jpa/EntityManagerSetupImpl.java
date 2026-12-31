@@ -558,9 +558,26 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     private volatile Map<String, Object> completedSchemaGeneration;
 
     /**
-     * The value of the property that selected the metadata source of this version, or null.
+     * The properties that select a metadata source and its property overrides. Two factories can use the same source with
+     * different properties files.
      */
-    private Object metadataSource;
+    record MetadataSourceSelection(Object metadataSource, Object propertiesFile) {
+
+        static MetadataSourceSelection of(Map<String, ?> properties) {
+            return new MetadataSourceSelection(getConfigProperty(PersistenceUnitProperties.METADATA_SOURCE, properties),
+                    getConfigProperty(PersistenceUnitProperties.METADATA_SOURCE_PROPERTIES_FILE, properties));
+        }
+
+        MetadataSourceSelection withOverrides(Map<String, Object> overrides) {
+            return new MetadataSourceSelection(overrides.getOrDefault(PersistenceUnitProperties.METADATA_SOURCE, metadataSource),
+                    overrides.getOrDefault(PersistenceUnitProperties.METADATA_SOURCE_PROPERTIES_FILE, propertiesFile));
+        }
+    }
+
+    /**
+     * The metadata source that this version was predeployed with, and the properties file that it was deployed with.
+     */
+    private volatile MetadataSourceSelection metadataSourceSelection;
 
     /**
      * The schema generation properties that the metadata source of this version returned.
@@ -747,15 +764,16 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * @return An EntityManagerFactory to be used by the Container to obtain EntityManagers
      */
     public AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties) {
-        return deploy(realClassLoader, additionalProperties, true);
+        return deploy(realClassLoader, additionalProperties, null);
     }
 
     /**
      * Deploy for a factory.
      *
-     * @param usesOwnMetadataSource whether this factory chose the metadata source of this version, not another one
+     * @param ownMetadataSource the metadata source that this factory chose itself, or null if the one of this version
+     *              cannot belong to another factory
      */
-    AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties, boolean usesOwnMetadataSource) {
+    AbstractSession deploy(ClassLoader realClassLoader, Map additionalProperties, MetadataSourceSelection ownMetadataSource) {
         // Read the fields only once for the checks below: another thread that deploys at the same time changes them.
         String currentState = this.state;
         MetadataProcessor currentProcessor = this.processor;
@@ -794,16 +812,26 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                             deployCompositeMembers(deployProperties, classLoaderToUse);
                         } else {
                             if (this.processor.getMetadataSource() != null) {
+                                // The factory that deploys this version may use another properties file than the one that refreshed.
+                                metadataSourceSelection = new MetadataSourceSelection(metadataSourceSelection.metadataSource(),
+                                        getConfigProperty(PersistenceUnitProperties.METADATA_SOURCE_PROPERTIES_FILE, deployProperties));
                                 Map metadataProperties = this.processor.getMetadataSource().getPropertyOverrides(deployProperties, classLoaderToUse, this.session.getSessionLog());
                                 if (metadataProperties != null && !metadataProperties.isEmpty()) {
                                     translateOldProperties(metadataProperties, this.session);
                                     Map<String, Object> ownProperties = keepSchemaGenerationProperties(deployProperties);
                                     deployProperties = overrideProperties(deployProperties, metadataProperties);
-                                    if (!usesOwnMetadataSource && deployProperties.containsKey(REPLACED_SCHEMA_GENERATION)
-                                            && !dropsTables(ownProperties) && replacesSchemaGeneration(ownProperties, deployProperties)) {
+                                    if (ownMetadataSource != null && !usesMetadataSource(ownMetadataSource)
+                                            && deployProperties.containsKey(REPLACED_SCHEMA_GENERATION)
+                                            && !dropsTablesFromMetadata(ownProperties) && replacesSchemaGeneration(ownProperties, deployProperties)) {
                                         // The factory uses its own schema generation, and this source belongs to another one.
                                         deployProperties.keySet().removeAll(SCHEMA_GENERATION_PROPERTIES);
                                         deployProperties.putAll(ownProperties);
+                                    } else if (deployProperties.containsKey(REPLACED_SCHEMA_GENERATION)) {
+                                        // The overrides change both, so the inherited schema generation may be the one that keeps rows now.
+                                        Map<String, Object> inheritedProperties = restoreSchemaGeneration(deployProperties);
+                                        if (!replacesSchemaGeneration(deployProperties, inheritedProperties)) {
+                                            deployProperties = inheritedProperties;
+                                        }
                                     }
                                     metadataSourceSchemaGeneration = keepSchemaGenerationProperties(metadataProperties);
                                 }
@@ -1212,8 +1240,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         return newProperties;
     }
 
-    Object getMetadataSource() {
-        return metadataSource;
+    /**
+     * Return whether a factory that chose the given metadata source itself chose the one of this version.
+     */
+    boolean usesMetadataSource(MetadataSourceSelection ownSelection) {
+        return ownSelection.metadataSource() != null && ownSelection.equals(metadataSourceSelection);
     }
 
     Map<String, Object> getMetadataSourceSchemaGeneration() {
@@ -1259,23 +1290,39 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
     /**
      * Return whether a factory uses its own schema generation properties instead of the inherited ones: if those drop the
-     * tables, or if they run a script and its own ones neither do that nor drop the tables. A script may delete rows.
-     * If the inherited ones only run a drop script, it may keep rows, so its own ones must not drop the tables instead.
+     * tables from the metadata, or if they execute more scripts than its own ones. A script may delete rows or keep them,
+     * so neither a script that the inherited ones do not execute nor a drop from the metadata must replace it.
      */
-    private boolean replacesSchemaGeneration(Map<String, ?> ownProperties, Map<String, ?> inheritedProperties) {
-        return dropsTablesFromMetadata(inheritedProperties)
-                || dropsTables(inheritedProperties) && !dropsTablesFromMetadata(ownProperties)
-                || runsScript(inheritedProperties) && !runsScript(ownProperties) && !dropsTables(ownProperties);
+    private static boolean replacesSchemaGeneration(Map<String, ?> ownProperties, Map<String, ?> inheritedProperties) {
+        if (dropsTablesFromMetadata(inheritedProperties)) {
+            return true;
+        }
+        Map<String, Object> ownScripts = executedScripts(ownProperties);
+        Map<String, Object> inheritedScripts = executedScripts(inheritedProperties);
+        return !dropsTablesFromMetadata(ownProperties)
+                && inheritedScripts.size() > ownScripts.size()
+                && inheritedScripts.entrySet().containsAll(ownScripts.entrySet());
     }
 
     /**
-     * Return whether a create or load script is executed in the database. A drop script counts as dropping the tables.
+     * Return the scripts that the JPA properties execute in the database, by the name of their property.
      */
-    private static boolean runsScript(Map<String, ?> props) {
-        return !hasConfigProperty(DDL_GENERATION, props)
-                && (runsLoadScript(props) && hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props)
-                || hasDatabaseAction(props, SCHEMA_GENERATION_CREATE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
-                && runsScript(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props));
+    private static Map<String, Object> executedScripts(Map<String, ?> props) {
+        Map<String, Object> scripts = new HashMap<>();
+        if (!hasConfigProperty(DDL_GENERATION, props)) {
+            if (hasDatabaseAction(props, SCHEMA_GENERATION_DROP_ACTION, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
+                    && runsScript(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, props)) {
+                scripts.put(SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, getConfigProperty(SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, props));
+            }
+            if (hasDatabaseAction(props, SCHEMA_GENERATION_CREATE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
+                    && runsScript(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props)) {
+                scripts.put(SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, getConfigProperty(SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props));
+            }
+            if (runsLoadScript(props) && hasConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props)) {
+                scripts.put(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, getConfigProperty(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, props));
+            }
+        }
+        return scripts;
     }
 
     private static boolean runsScript(String sourceProperty, String scriptProperty, Map<String, ?> props) {
@@ -1309,11 +1356,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         };
     }
 
+    /**
+     * Return whether the tables are dropped. A drop script counts, whatever it contains.
+     */
     private static boolean dropsTables(Map<String, ?> props) {
-        return dropsTablesFromMetadata(props)
-                || !hasConfigProperty(DDL_GENERATION, props)
-                && hasDatabaseAction(props, SCHEMA_GENERATION_DROP_ACTION, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
-                && runsScript(SCHEMA_GENERATION_DROP_SOURCE, SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, props);
+        return dropsTablesFromMetadata(props) || executedScripts(props).containsKey(SCHEMA_GENERATION_DROP_SCRIPT_SOURCE);
     }
 
     private static boolean dropsTablesFromMetadata(Map<String, ?> props) {
@@ -2492,7 +2539,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
                         //need to use the real classloader to create the repository class
                         updateMetadataRepository(predeployProperties, classLoaderToUse);
-                        metadataSource = getConfigProperty(PersistenceUnitProperties.METADATA_SOURCE, predeployProperties);
+                        metadataSourceSelection = MetadataSourceSelection.of(predeployProperties);
 
                         //bug:299926 - Case insensitive table / column matching with native SQL queries
                         EntityManagerSetupImpl.updateCaseSensitivitySettings(predeployProperties, processor.getProject(), session);

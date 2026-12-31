@@ -150,10 +150,10 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
      * The schema generation properties that the factory was created with or got from a refresh, without inherited ones.
      * Set before the session is available, or null as long as the factory has not inherited any.
      */
-    private Map<String, Object> schemaGenerationProperties;
+    private volatile Map<String, Object> schemaGenerationProperties;
 
     /** The metadata source that the factory was created with or got from a refresh, not an inherited one. */
-    private Object metadataSource;
+    private EntityManagerSetupImpl.MetadataSourceSelection metadataSource;
 
     /**
      * INTERNAL: The following properties passed to createEMF cached and
@@ -241,7 +241,7 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
         if (oldDelegate.schemaGenerationProperties != null) {
             this.schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(
                     EntityManagerSetupImpl.overrideProperties(oldDelegate.schemaGenerationProperties, refreshProperties));
-            this.metadataSource = refreshProperties.getOrDefault(PersistenceUnitProperties.METADATA_SOURCE, oldDelegate.metadataSource);
+            this.metadataSource = oldDelegate.metadataSource.withOverrides(refreshProperties);
         }
     }
 
@@ -298,18 +298,16 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                     Map[] splitProperties = EntityManagerFactoryProvider.splitSpecifiedProperties(properties, supportedNonServerSessionProperties);
                     Map serverSessionProperties = splitProperties[1];
                     if (schemaGenerationProperties == null) {
+                        // A refresh in another thread reads both, and this one only if the other is set.
+                        metadataSource = EntityManagerSetupImpl.MetadataSourceSelection.of(setupImpl.mergeWithExistingMap(properties));
                         schemaGenerationProperties = EntityManagerSetupImpl.keepSchemaGenerationProperties(properties);
-                        metadataSource = EntityManagerFactoryProvider.getConfigProperty(PersistenceUnitProperties.METADATA_SOURCE,
-                                setupImpl.mergeWithExistingMap(properties));
                     }
 
-                    // The session may not know the source, because another factory can deploy this version first.
-                    boolean usesOwnMetadataSource = metadataSource != null && metadataSource.equals(setupImpl.getMetadataSource());
-
                     // the call to setupImpl.deploy() finishes the session creation
-                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties, usesOwnMetadataSource);
+                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties, metadataSource);
 
-                    if (usesOwnMetadataSource) {
+                    // The session may not know the source, because another factory can deploy this version first.
+                    if (setupImpl.usesMetadataSource(metadataSource)) {
                         schemaGenerationProperties = EntityManagerSetupImpl.overrideProperties(schemaGenerationProperties,
                                 setupImpl.getMetadataSourceSchemaGeneration());
                     }
