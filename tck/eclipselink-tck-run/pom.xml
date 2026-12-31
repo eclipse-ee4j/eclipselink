@@ -397,6 +397,14 @@
                 <groupId>io.fabric8</groupId>
                 <artifactId>docker-maven-plugin</artifactId>
                 <configuration>
+                    <!--
+                        The postgres image declares /var/lib/postgresql/data as a volume, so
+                        every run creates an anonymous volume. Without this docker:stop
+                        leaves it behind, and over many runs they fill the Docker VM disk.
+                        Postgres then fails to create tables partway through a run, and
+                        tests fail with "relation ... does not exist".
+                    -->
+                    <removeVolumes>true</removeVolumes>
                     <images>
                         <image>
                             <alias>postgres</alias>
