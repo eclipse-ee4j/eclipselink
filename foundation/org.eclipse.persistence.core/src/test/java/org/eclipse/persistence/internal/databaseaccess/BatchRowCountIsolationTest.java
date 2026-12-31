@@ -11,6 +11,9 @@
  */
 package org.eclipse.persistence.internal.databaseaccess;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.io.ObjectInputStream;
 import java.lang.reflect.Proxy;
 import java.sql.Statement;
 import java.util.List;
@@ -27,6 +30,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BatchRowCountIsolationTest {
@@ -58,8 +62,12 @@ class BatchRowCountIsolationTest {
                     resultA.rowCounts(), List.of("sql-0", "sql-1")));
             assertEquals(List.of("sql-0"), DynamicSQLBatchWritingMechanism.failedSqlStrings(
                     resultB.rowCounts(), List.of("sql-0", "sql-1")));
+            assertEquals(List.of("sql-0", "sql-1"), DynamicSQLBatchWritingMechanism.failedSqlStrings(
+                    new int[] {2, 0}, List.of("sql-0", "sql-1")));
 
-            platform.executeBatch(countingStatement(new int[] {9, 9}, null), true);
+            DatabasePlatform.BatchResult allPositive = platform.executeBatch(countingStatement(new int[] {9, 9}, null), true);
+            assertEquals(2, allPositive.returnedCount());
+            assertArrayEquals(new int[] {9, 9}, allPositive.rowCounts());
             assertArrayEquals(new int[] {1, 0}, resultA.rowCounts());
         } finally {
             stop(executor);
@@ -91,6 +99,27 @@ class BatchRowCountIsolationTest {
         assertEquals(List.of(), plain.getFailedBatchStatements());
     }
 
+    /**
+     * The resource is a no-arg 5011 written before failedBatchStatements existed.
+     */
+    @Test
+    void reads5011WrittenBeforeTheStatementList() throws Exception {
+        byte[] previous;
+        try (InputStream input = BatchRowCountIsolationTest.class.getResourceAsStream("batch-5011-parent.ser")) {
+            assertNotNull(input);
+            previous = input.readAllBytes();
+        }
+        OptimisticLockException restored;
+        try (ObjectInputStream objects = new ObjectInputStream(new ByteArrayInputStream(previous))) {
+            restored = (OptimisticLockException) objects.readObject();
+        }
+        OptimisticLockException fresh = OptimisticLockException.batchStatementExecutionFailure();
+        assertEquals(OptimisticLockException.STATEMENT_NOT_EXECUTED_IN_BATCH, restored.getErrorCode());
+        assertEquals(fresh.getMessage(), restored.getMessage());
+        assertTrue(restored.getMessage().endsWith(SENTENCE));
+        assertEquals(List.of(), restored.getFailedBatchStatements());
+    }
+
     @Test
     void hanaSumTreatsSuccessNoInfoAsOneWithoutRewritingTheArray() throws Exception {
         int[] counts = {-2, 1};
@@ -100,6 +129,11 @@ class BatchRowCountIsolationTest {
         assertArrayEquals(new int[] {-2, 1}, result.rowCounts());
         assertEquals(List.of(List.of("row-0")), ParameterizedSQLBatchWritingMechanism.failedParameterLists(
                 result.rowCounts(), List.of(List.of("row-0"), List.of("row-1"))));
+
+        int[] coerced = {-2, 2};
+        DatabasePlatform.BatchResult summed = platform.executeBatch(countingStatement(coerced, null), true);
+        assertEquals(3, summed.returnedCount());
+        assertArrayEquals(new int[] {-2, 2}, summed.rowCounts());
     }
 
     private static Statement countingStatement(int[] rowCounts, CyclicBarrier barrier) {

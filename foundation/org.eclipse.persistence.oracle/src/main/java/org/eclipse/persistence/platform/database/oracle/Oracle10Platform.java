@@ -14,6 +14,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.platform.database.oracle;
 
+import java.io.Serial;
 import java.sql.Statement;
 import java.util.Map;
 
@@ -28,6 +29,12 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * Supports usage of certain Oracle JDBC specific APIs.
  */
 public class Oracle10Platform extends Oracle9Platform  {
+
+    /**
+     * Computed before executeBatch returned BatchResult, so a serialized Oracle login still reads.
+     */
+    @Serial
+    private static final long serialVersionUID = 4885955248574018366L;
 
     public Oracle10Platform(){
         super();

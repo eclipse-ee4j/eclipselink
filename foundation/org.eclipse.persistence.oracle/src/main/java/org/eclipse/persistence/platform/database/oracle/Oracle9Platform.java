@@ -21,6 +21,7 @@
 package org.eclipse.persistence.platform.database.oracle;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.security.AccessController;
@@ -87,6 +88,12 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * <p> Supports Oracle JDBC TIMESTAMP, TIMESTAMPTZ, TIMESTAMPLTZ types.
  */
 public class Oracle9Platform extends Oracle8Platform {
+
+    /**
+     * Computed before executeBatch returned BatchResult, so a serialized Oracle login still reads.
+     */
+    @Serial
+    private static final long serialVersionUID = -2784929587572531308L;
 
     public static final Class<NCharacter> NCHAR = NCharacter.class;
     public static final Class<NString> NSTRING = NString.class;

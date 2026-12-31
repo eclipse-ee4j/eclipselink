@@ -282,10 +282,7 @@ public class ParameterizedSQLBatchWritingMechanism extends BatchWritingMechanism
         return statement;
     }
 
-    /**
-     * Bind lists whose statement did not update exactly one row.
-     * The index is not clamped, so a longer driver array still fails as before.
-     */
+    /** Bind lists whose count is not 1. A longer driver array is not truncated. */
     static List<List> failedParameterLists(int[] rowCounts, List<List> parameters) {
         List<List> failureParametersList = new ArrayList<>();
         for (int i = 0; i < rowCounts.length; i++) {

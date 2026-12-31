@@ -18,6 +18,7 @@ import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
 import org.eclipse.persistence.sessions.SessionProfiler;
 
+import java.io.Serial;
 import java.util.List;
 
 /**
@@ -26,6 +27,12 @@ import java.util.List;
  * it as last read.
  */
 public class OptimisticLockException extends EclipseLinkException {
+
+    /**
+     * Computed before the transient 5011 statement list existed, so a previously serialized 5011 still reads.
+     */
+    @Serial
+    private static final long serialVersionUID = 5919101679028618156L;
 
     /** Store the query that raised the optimistic violation. */
     protected transient ObjectLevelModifyQuery query;

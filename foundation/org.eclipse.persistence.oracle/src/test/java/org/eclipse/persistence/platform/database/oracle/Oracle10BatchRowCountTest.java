@@ -52,10 +52,10 @@ class Oracle10BatchRowCountTest {
     void nativeBatchWritingUsesTheDriverArrayWhenTheStatementIsNotPrepared() throws Exception {
         Oracle10Platform platform = new Oracle10Platform();
         platform.setUsesNativeBatchWriting(true);
-        int[] counts = {1, 0};
+        int[] counts = {2, 1};
         DatabasePlatform.BatchResult result = platform.executeBatch(countingStatement(counts, null), false);
         assertEquals(-1, result.returnedCount());
-        assertArrayEquals(new int[] {1, 0}, result.rowCounts());
+        assertArrayEquals(new int[] {2, 1}, result.rowCounts());
     }
 
     private static Statement countingStatement(int[] rowCounts, CyclicBarrier barrier) {
