@@ -15,6 +15,7 @@
 //       - #3454: one history time per transaction
 //     12/30/2026-6.0 Doug Clarke
 //       - #3454: closed join and collection rows tracked per owner
+//       - bulk queries write history (#3596)
 // Generated with the assistance of Claude Code (Anthropic)
 package org.eclipse.persistence.internal.history;
 
@@ -62,6 +63,9 @@ public class HistoryTransaction {
 
     /** History tables in which this transaction ended open versions of rows it does not name. */
     private Set<String> closedTables;
+
+    /** History tables whose source tables a bulk update of this transaction changed. */
+    private Set<String> bulkUpdatedTables;
 
     public HistoryTransaction() {
     }
@@ -225,6 +229,24 @@ public class HistoryTransaction {
 
     private boolean isClosedTable(String historyTable) {
         return (closedTables != null) && closedTables.contains(historyTable);
+    }
+
+    /**
+     * Record that a bulk update of this transaction changed rows of the source table of this history table.
+     */
+    public void addBulkUpdatedTable(String historyTable) {
+        if (bulkUpdatedTables == null) {
+            bulkUpdatedTables = new HashSet<>();
+        }
+        bulkUpdatedTables.add(historyTable);
+    }
+
+    /**
+     * Return true if a bulk update of this transaction changed rows of the source table of this history table,
+     * so an object's state may not be the row's.
+     */
+    public boolean isBulkUpdatedTable(String historyTable) {
+        return (bulkUpdatedTables != null) && bulkUpdatedTables.contains(historyTable);
     }
 
     private record VersionKey(String historyTable, Object primaryKey) {

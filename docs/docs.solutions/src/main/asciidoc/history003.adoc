@@ -72,7 +72,8 @@ NOTE: Releases before 6.0 read a new time for each history row (and,
 with database time, run one time query for each row), so the rows of one
 transaction can have different times; with database time on PostgreSQL
 the time is the start of the transaction, and a second flush that
-changes the same row fails on the history table's primary key.
+changes the same row fails on the history table's primary key. Bulk
+`UPDATE` and `DELETE` queries write no history before 6.0.
 
 The recorded time is the time the transaction wrote its history, which
 is shortly before it commits. A query as of a time between the two does
@@ -139,12 +140,67 @@ to about 2 milliseconds earlier, so two transactions that close together can
 be ordered the wrong way. Use bind parameters, the default, to keep the
 full precision of the history columns.
 
+[[HISTORY003C]]
+
+==== Bulk Updates and Deletes
+
+A JPQL or Criteria bulk `UPDATE` or `DELETE` of a class with history
+writes its history too, as do `UpdateAllQuery` and `DeleteAllQuery` of
+the native API. EclipseLink first reads the primary keys of the rows
+the query selects. Then, for each of those rows, it reads the row, runs
+the query's statements for that row alone (the query's own condition and
+the row's primary key), and writes the row's history if the statements
+changed it:
+
+* For an update, it ends the open version of each table whose values
+changed and starts one with the new values, or updates the version in
+place when the same transaction started it.
+* For a delete, it ends the open versions of the row in every table of
+the class and its subclasses, and those of its join and collection
+table rows.
+
+A row with no version gets the version it is missing (see
+link:#HISTORY003B[Rows Without a Version]). A version that another
+transaction started after this transaction's time is refused, as for any
+change (error 5013, see above).
+
+Because the statements run for each row that was read, a row that
+another transaction inserts after the keys are read is not changed, and
+a row that another transaction changes so that the query no longer
+selects it is left as that transaction wrote it. The history always
+matches the rows. On MariaDB 11.6 and later, whose snapshot isolation is
+on by default, a transaction that reads a row another transaction then
+changes cannot lock it, so the database refuses the query (error 1020,
+"Record has changed since last read") and the transaction must be
+retried.
+
+If the query runs outside a transaction, EclipseLink runs its statements
+and their history in a transaction of their own, so a statement that the
+database refuses, for example for a foreign key, leaves both the rows
+and the history as they were. In a transaction, a refused statement
+leaves the rows before it changed: roll the transaction back, as JPA
+does.
+
+When an object is changed in the same transaction as a bulk update of
+its class, its new version is read from the table, which holds the
+columns that the bulk update changed and that the object does not know
+about.
+
+A bulk query with custom SQL, a stored procedure or an SQL statement of
+its own changes rows that EclipseLink does not know, so it runs as it is
+and writes no history; a warning is logged once.
+
+So a bulk query of a class with history runs its statements, and reads
+and writes history, once for each row it changes, and its cost grows
+with the number of rows. For large changes, consider running them in
+smaller batches.
+
 [[HISTORY003B]]
 
 ==== Rows Without a Version
 
 A row has no open version in its history table when it was written
-before history was turned on, by native SQL, or by a bulk query. When
+before history was turned on, or by native SQL. When
 EclipseLink updates or deletes such a row, ending its open version
 changes no history row. EclipseLink then writes the version the row is
 missing: the row's values before the transaction, with the

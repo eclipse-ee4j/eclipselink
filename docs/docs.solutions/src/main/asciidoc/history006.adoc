@@ -27,9 +27,10 @@ constraints.
 * Only the tables of entities, join tables, and collection tables of
 basic values have history. Element collections of embeddables have no
 history.
-* Bulk `UPDATE` and `DELETE` queries, native SQL, and changes made
-outside EclipseLink write no history, unless the database maintains the
-history tables (see `setShouldHandleWrites(false)` in
+* Native SQL, bulk queries with custom SQL (see
+xref:{relativedir}/history003.adoc#HISTORY003C[Bulk Updates and Deletes]),
+and changes made outside EclipseLink write no history, unless the
+database maintains the history tables (see `setShouldHandleWrites(false)` in
 xref:{relativedir}/history002.adoc#HISTORY002B[Task 2: Add a HistoryPolicy]).
 A row they change gets the version it is missing when EclipseLink next
 changes it (see
