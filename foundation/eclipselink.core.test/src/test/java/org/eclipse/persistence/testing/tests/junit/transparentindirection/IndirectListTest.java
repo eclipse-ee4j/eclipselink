@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -37,6 +38,7 @@ import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.indirection.IndirectCollectionsFactory;
 import org.eclipse.persistence.indirection.IndirectList;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.indirection.QueryBasedValueHolder;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
@@ -154,7 +156,7 @@ public class IndirectListTest {
         temp.addElement("bar");
 
         list.addAll(temp);
-        testList.addAll(temp);
+        assertTrue(testList.addAll(temp));
         assertEquals(list, testList);
         assertTrue(testList.containsAll(temp));
         assertAddEvents(2);
@@ -167,10 +169,28 @@ public class IndirectListTest {
         temp.addElement("bar");
 
         list.addAll(3, temp);
-        testList.addAll(3, temp);
+        assertTrue(testList.addAll(3, temp));
         assertEquals(list, testList);
         assertTrue(testList.containsAll(temp));
         assertAddEvents(2);
+    }
+
+    @Test
+    public void testAddAllNoChange() {
+        assertFalse(testList.addAll(List.of()));
+        assertFalse(testList.addAll(3, List.of()));
+        assertEquals(list, testList);
+        assertNoEvents();
+    }
+
+    @Test
+    public void testAddAllDuplicate() {
+        // a list accepts duplicates, so this is a change
+        List<String> temp = List.of("one");
+        assertTrue(list.addAll(temp));
+        assertTrue(testList.addAll(temp));
+        assertEquals(list, testList);
+        assertAddEvents(1);
     }
 
     @Test
@@ -359,6 +379,24 @@ public class IndirectListTest {
     }
 
     @Test
+    public void testRemoveAllNoChange() {
+        assertFalse(testList.removeAll(List.of()));
+        assertFalse(testList.removeAll(List.of("foo", "bar")));
+        assertEquals(list, testList);
+        assertNoEvents();
+    }
+
+    @Test
+    public void testRemoveAllPartialChange() {
+        // the last element is not there, the result must not depend on it
+        List<String> temp = List.of("one", "foo");
+        assertTrue(list.removeAll(temp));
+        assertTrue(testList.removeAll(temp));
+        assertEquals(list, testList);
+        assertRemoveEvents(1);
+    }
+
+    @Test
     public void testRemoveAllElements() {
         int originalSize = testList.size();
         list.removeAllElements();
@@ -401,6 +439,24 @@ public class IndirectListTest {
         assertTrue(testList.containsAll(temp));
         assertEquals(temp.size(), testList.size());
         assertRemoveEvents(originalSize - temp.size());
+    }
+
+    @Test
+    public void testRetainAllNoChange() {
+        assertFalse(testList.retainAll(new ArrayList<>(list)));
+        assertEquals(list, testList);
+        assertNoEvents();
+    }
+
+    @Test
+    public void testRetainAllOnEmpty() {
+        testList.clear();
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+        assertFalse(testList.retainAll(List.of("one")));
+        assertTrue(testList.isEmpty());
+        assertNoEvents();
     }
 
     @Test
@@ -538,6 +594,38 @@ public class IndirectListTest {
         assertArrayEquals(list.toArray(), testList.toArray());
         assertEquals(sw1.toString(), sw2.toString());
         assertNoEvents();
+    }
+
+    /**
+     * The bulk methods must not read the collection from the database only to calculate the result.
+     */
+    @Test
+    public void testBulkMethodsWithoutInstantiation() {
+        List<CollectionChangeEvent> events = new ArrayList<>();
+        testList._persistence_setPropertyChangeListener(new AttributeChangeListener(null, null, null) {
+            @Override
+            public void propertyChange(PropertyChangeEvent evt) {
+                events.add((CollectionChangeEvent) evt);
+            }
+        });
+        testList.setUseLazyInstantiation(true);
+
+        assertFalse(testList.addAll(List.of()));
+        assertFalse(testList.removeAll(List.of()));
+        assertEquals(0, events.size());
+
+        assertTrue(testList.addAll(List.of("foo")));
+        assertEquals(1, events.size());
+        // not known without reading the collection, so the removal is recorded and reported as a change
+        assertTrue(testList.removeAll(List.of("bar")));
+        assertEquals(2, events.size());
+        // already recorded
+        assertFalse(testList.removeAll(List.of("bar")));
+        assertEquals(2, events.size());
+        assertFalse(testList.isInstantiated());
+
+        list.add("foo");
+        assertEquals(list, testList);
     }
 
     private void assertNoEvents() {
