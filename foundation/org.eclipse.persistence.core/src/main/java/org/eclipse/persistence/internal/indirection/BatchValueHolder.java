@@ -15,8 +15,11 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.internal.indirection;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.EclipseLinkException;
+import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
+import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -27,7 +30,9 @@ import org.eclipse.persistence.queries.ReadQuery;
 
 import java.io.Serializable;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 /**
  * BatchValueHolder is used by the mappings that use indirection when using query optimization (batch reading).
@@ -39,10 +44,13 @@ import java.util.List;
 public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
     private static final long serialVersionUID = -4955294616212586177L;
     private static final String IN_BATCH_STATE_PROPERTY = BatchValueHolder.class.getName() + ".inBatchState";
+    /** Set on batch queries, so that the nested batches know which query they belong to, and their place in it. */
+    private static final String BATCH_PATH_PROPERTY = BatchValueHolder.class.getName() + ".batchPath";
 
     protected transient ForeignReferenceMapping mapping;
     protected transient ObjectLevelReadQuery originalQuery;
     protected transient CacheKey parentCacheKey;
+    private transient BatchReads.Path batchPath;
 
     /**
      * Initialize the query-based value holder.
@@ -55,6 +63,8 @@ public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
         this.mapping = mapping;
         this.originalQuery = originalQuery;
         this.parentCacheKey = parentCacheKey;
+        this.batchPath = originalQuery.getProperty(BATCH_PATH_PROPERTY) instanceof BatchReads.Path parent
+                ? parent.append(mapping) : new BatchReads.Path(originalQuery.getQueryId(), List.of(mapping));
     }
 
     protected ForeignReferenceMapping getMapping() {
@@ -94,7 +104,10 @@ public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
     @SuppressWarnings({"unchecked"})
     public T instantiateForUnitOfWorkValueHolder(UnitOfWorkValueHolder<T> unitOfWorkValueHolder) {
         UnitOfWorkImpl unitOfWork = unitOfWorkValueHolder.getUnitOfWork();
-        ReadQuery localQuery = unitOfWork.getBatchQueries().get(this.query);
+        // Detached owners have a batch of their own, because the objects it reads are detached.
+        boolean detached = unitOfWorkValueHolder.isDetachedOnInstantiation();
+        Map<ReadQuery, ReadQuery> batchQueries = detached ? unitOfWork.getDetachedBatchQueries() : unitOfWork.getBatchQueries();
+        ReadQuery localQuery = batchQueries.get(this.query);
         if (localQuery == null) {
             localQuery = (ReadQuery)this.query.clone();
             // Query cloning retains the batch results, but those objects belong to the original session.
@@ -102,7 +115,25 @@ public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
             if (this.originalQuery.getBatchFetchPolicy().isIN()) {
                 localQuery.setProperty(IN_BATCH_STATE_PROPERTY, new INBatchState(this.originalQuery));
             }
-            unitOfWork.getBatchQueries().put(this.query, localQuery);
+            localQuery.setProperty(BATCH_PATH_PROPERTY, this.batchPath);
+            batchQueries.put(this.query, localQuery);
+        }
+        BatchReads batchReads = unitOfWork.getBatchReads(this.batchPath.queryId());
+        batchReads.prepare(localQuery, this.batchPath, detached, unitOfWork);
+        boolean separate = detached && unitOfWork.hasEventManager() && unitOfWork.getEventManager().hasListeners();
+        if (batchReads.hasSeparateRefresh() && (separate || !isBatchRead(localQuery, unitOfWork))) {
+            // The separate read did not refresh the objects of the other owners. This read does, but it must not
+            // discard changes that were made since then.
+            unitOfWork.keepPendingChanges(localQuery);
+        }
+        if (separate) {
+            // A listener can find objects of managed owners while the batch is read. They must stay managed.
+            T value = instantiateIndependently(unitOfWork, localQuery);
+            if (UnitOfWorkImpl.isRefreshing(localQuery)) {
+                batchReads.addSeparateRefresh();
+                unitOfWork.setHasSeparateRefresh();
+            }
+            return value;
         }
         ObjectLevelReadQuery localOriginalQuery = this.originalQuery;
         if (this.originalQuery.getBatchFetchPolicy().isIN()) {
@@ -110,7 +141,101 @@ public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
             state.update(this.originalQuery.getBatchFetchPolicy(), this.mapping);
             localOriginalQuery = state.originalQuery;
         }
-        return (T) this.mapping.extractResultFromBatchQuery(localQuery, this.parentCacheKey, this.row, unitOfWork, localOriginalQuery);
+        if (detached) {
+            return instantiateDetached(localQuery, unitOfWork, localOriginalQuery);
+        }
+        T result = (T) this.mapping.extractResultFromBatchQuery(localQuery, this.parentCacheKey, this.row, unitOfWork, localOriginalQuery);
+        // The batch keeps objects that were detached after it was read.
+        return hasDetachedObject(result, unitOfWork) ? instantiateIndependently(unitOfWork, localQuery) : result;
+    }
+
+    /**
+     * Return whether a read of this value does not execute the batch query.
+     */
+    private boolean isBatchRead(ReadQuery localQuery, UnitOfWorkImpl unitOfWork) {
+        Map<Object, Object> batchObjects = localQuery.getBatchObjects();
+        if (batchObjects == null || !this.originalQuery.getBatchFetchPolicy().isIN()) {
+            return batchObjects != null;
+        }
+        Object key = this.mapping.getBatchKey(this.row, unitOfWork);
+        return key == null || batchObjects.containsKey(key);
+    }
+
+    /**
+     * Read the batch of the detached owners and detach everything it returns, not only the value of this owner.
+     */
+    @SuppressWarnings({"unchecked"})
+    private T instantiateDetached(ReadQuery batchQuery, UnitOfWorkImpl unitOfWork, ObjectLevelReadQuery batchOriginalQuery) {
+        return unitOfWork.loadDetached(this.mapping,
+                () -> (T) this.mapping.extractResultFromBatchQuery(batchQuery, this.parentCacheKey, this.row, unitOfWork, batchOriginalQuery),
+                value -> {
+                    Map<Object, Object> batchObjects = batchQuery.getBatchObjects();
+                    if (batchObjects == null) {
+                        return Collections.singletonList(value);
+                    }
+                    List<Object> values = new ArrayList<>(batchObjects.values());
+                    values.removeIf(each -> each == Helper.NULL_VALUE);
+                    return values;
+                });
+    }
+
+    /**
+     * Read the value of this owner only, with the settings that the batch query took over from the original query.
+     */
+    @SuppressWarnings({"unchecked"})
+    private T instantiateIndependently(UnitOfWorkImpl unitOfWork, ReadQuery localQuery) {
+        if (this.mapping.isObjectReferenceMapping() && this.mapping.getBatchKey(this.row, unitOfWork) == null) {
+            return null;
+        }
+        ReadQuery independentQuery = getQueryForIndependentInstantiation();
+        if (independentQuery.shouldPrepare()) {
+            independentQuery.checkPrepare(unitOfWork, this.row);
+        }
+        independentQuery = (ReadQuery) independentQuery.clone();
+        independentQuery.setIsExecutionClone(true);
+        // Objects that were read since the batch are not refreshed again, they can have pending changes.
+        independentQuery.setQueryId(localQuery.getQueryId());
+        independentQuery.setProperty(BATCH_PATH_PROPERTY, this.batchPath);
+        if (independentQuery instanceof ObjectLevelReadQuery target && this.query instanceof ObjectLevelReadQuery batch) {
+            target.setShouldRefreshIdentityMapResult(batch.shouldRefreshIdentityMapResult());
+            target.setCascadePolicy(batch.getCascadePolicy());
+            if (target.shouldMaintainCache()) {
+                target.setShouldMaintainCache(batch.shouldMaintainCache());
+            }
+            if (batch.hasAsOfClause()) {
+                target.setSelectionCriteria(target.getSelectionCriteria().clone());
+                target.setAsOfClause(batch.getAsOfClause());
+            }
+            if (batch.getFetchGroup() != null) {
+                target.setFetchGroup(batch.getFetchGroup());
+            }
+        }
+        return (T) unitOfWork.executeQuery(independentQuery, this.row);
+    }
+
+    private boolean hasDetachedObject(Object result, UnitOfWorkImpl unitOfWork) {
+        ClassDescriptor descriptor = this.mapping.getReferenceDescriptor();
+        if (result == null || descriptor == null || descriptor.isAggregateDescriptor() || descriptor.isAggregateCollectionDescriptor()) {
+            return false;
+        }
+        if (!this.mapping.isCollectionMapping()) {
+            return isDetached(result, descriptor, unitOfWork);
+        }
+        ContainerPolicy containerPolicy = this.mapping.getContainerPolicy();
+        for (Object iterator = containerPolicy.iteratorFor(result); containerPolicy.hasNext(iterator);) {
+            if (isDetached(containerPolicy.next(iterator, unitOfWork), descriptor, unitOfWork)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isDetached(Object object, ClassDescriptor descriptor, UnitOfWorkImpl unitOfWork) {
+        if (object == null) {
+            return false;
+        }
+        Object implementation = descriptor.getObjectBuilder().unwrapObject(object, unitOfWork);
+        return !unitOfWork.getCloneMapping().containsKey(implementation) && !unitOfWork.isClassReadOnly(implementation.getClass());
     }
 
     /** Keeps row consumption local while allowing a cursor to supply more source rows. */
@@ -156,6 +281,7 @@ public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
         super.resetFields();
         this.mapping = null;
         this.originalQuery = null;
+        this.batchPath = null;
     }
 
     protected void setMapping(ForeignReferenceMapping mapping) {

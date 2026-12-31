@@ -170,7 +170,12 @@ public class QueryBasedValueHolder<T> extends DatabaseValueHolder<T> {
      */
     @Override
     public T instantiateForUnitOfWorkValueHolder(UnitOfWorkValueHolder<T> unitOfWorkValueHolder) {
-        return instantiate(unitOfWorkValueHolder.getUnitOfWork());
+        UnitOfWorkImpl unitOfWork = unitOfWorkValueHolder.getUnitOfWork();
+        if (unitOfWork.hasSeparateRefresh() && this.query.getQueryId() == 0 && this.query.isExecutionClone()) {
+            // Without the separate read of a detached owner this value could have been refreshed by a batch before.
+            unitOfWork.keepPendingChanges(this.query);
+        }
+        return instantiate(unitOfWork);
     }
 
     /**

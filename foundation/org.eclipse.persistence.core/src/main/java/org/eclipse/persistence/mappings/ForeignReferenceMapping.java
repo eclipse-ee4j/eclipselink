@@ -699,6 +699,14 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
 
     /**
      * INTERNAL:
+     * Return the key of the source row in the objects of a batch query, or null if batch reading finds nothing for it.
+     */
+    public Object getBatchKey(AbstractRecord sourceRow, AbstractSession session) {
+        return extractBatchKeyFromRow(sourceRow, session);
+    }
+
+    /**
+     * INTERNAL:
      * Extract the batch key value from the source row.
      * Used for batch reading, most following same order and fields as in the mapping.
      * The method should be overridden by classes that support batch reading.

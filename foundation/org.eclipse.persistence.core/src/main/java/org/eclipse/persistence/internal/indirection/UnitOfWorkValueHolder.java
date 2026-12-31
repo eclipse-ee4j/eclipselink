@@ -24,6 +24,7 @@ import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.internal.sessions.remote.RemoteValueHolder;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.ObjectReferenceMapping;
 
 import java.io.IOException;
 import java.io.ObjectInputStream;
@@ -83,6 +84,9 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
         private String attributeName;
         private ObjID wrappedValueHolderID;
     }
+
+    /** Set if the owner was detached with cascade before the value was read, so the value has to be detached too. */
+    private transient boolean detachOnInstantiation;
 
     protected UnitOfWorkValueHolder() {
         super();
@@ -260,6 +264,13 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
      */
     @Override
     protected T instantiate() {
+        if (isDetachedOnInstantiation()) {
+            return getUnitOfWork().loadDetached(this.mapping, this::instantiateValue);
+        }
+        return instantiateValue();
+    }
+
+    private T instantiateValue() {
         T originalAttributeValue;
         T cloneAttributeValue;
         if (isSerializedRemoteUnitOfWorkValueHolder()) {
@@ -273,6 +284,59 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
         }
 
         return initializeBackup(cloneAttributeValue);
+    }
+
+    /**
+     * INTERNAL:
+     * The owner was detached and the detach cascades to this relationship. Objects that are read by this
+     * value holder must not become managed by the unit of work.
+     */
+    public void detachOnInstantiation() {
+        this.detachOnInstantiation = true;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the objects that this value holder reads have to be detached.
+     */
+    public boolean isDetachedOnInstantiation() {
+        UnitOfWorkImpl unitOfWork = getUnitOfWork();
+        // The owner is registered again if it was persisted after the detach.
+        return this.detachOnInstantiation && unitOfWork != null
+                && !unitOfWork.getCloneMapping().containsKey(this.relationshipSourceObject);
+    }
+
+    /**
+     * INTERNAL:
+     * If the foreign key of a reference that is not read yet identifies an object that is registered in the unit of
+     * work, use this object as the value, without executing a query. Return whether this is the case.
+     */
+    @SuppressWarnings("unchecked")
+    public synchronized boolean initializeFromRegisteredTarget() {
+        if (!(this.mapping instanceof ObjectReferenceMapping referenceMapping) || !referenceMapping.isForeignKeyRelationship()
+                || !(this.wrappedValueHolder instanceof DatabaseValueHolder<T> wrapped) || isPessimisticLockingValueHolder()) {
+            return false;
+        }
+        ClassDescriptor referenceDescriptor = referenceMapping.getReferenceDescriptor();
+        if (referenceDescriptor == null) {
+            return false;
+        }
+        Object primaryKey = null;
+        if (wrapped.isInstantiated()) {
+            primaryKey = referenceMapping.extractPrimaryKeysFromRealReferenceObject(wrapped.getValue(), getSession());
+        } else if (wrapped.getRow() != null) {
+            primaryKey = referenceMapping.extractPrimaryKeysForReferenceObjectFromRow(wrapped.getRow());
+        }
+        if (primaryKey == null) {
+            return false;
+        }
+        Object target = getUnitOfWork().getIdentityMapAccessorInstance().getIdentityMapManager()
+                .getFromIdentityMap(primaryKey, referenceDescriptor.getJavaClass(), referenceDescriptor);
+        if (!referenceDescriptor.getJavaClass().isInstance(target)) {
+            return false;
+        }
+        super.setValue(initializeBackup((T) referenceDescriptor.getObjectBuilder().wrapObject(target, getUnitOfWork())));
+        return true;
     }
 
     /** Whether this holder still represents the relationship being populated. */

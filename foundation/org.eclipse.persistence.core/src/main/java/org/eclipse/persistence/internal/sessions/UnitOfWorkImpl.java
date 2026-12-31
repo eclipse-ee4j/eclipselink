@@ -67,6 +67,7 @@ import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceAccessor;
@@ -87,9 +88,11 @@ import org.eclipse.persistence.internal.helper.ReadLockReleaser;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.identitymaps.IdentityMapManager;
+import org.eclipse.persistence.internal.indirection.BatchReads;
 import org.eclipse.persistence.internal.indirection.DatabaseValueHolder;
 import org.eclipse.persistence.internal.indirection.UnitOfWorkQueryValueHolder;
 import org.eclipse.persistence.internal.indirection.UnitOfWorkTransformerValueHolder;
+import org.eclipse.persistence.internal.indirection.UnitOfWorkValueHolder;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
 import org.eclipse.persistence.internal.localization.LoggingLocalization;
 import org.eclipse.persistence.internal.sequencing.Sequencing;
@@ -121,6 +124,7 @@ import java.lang.reflect.Array;
 import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -131,6 +135,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.Vector;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -390,6 +395,21 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * to the unit of work.
      */
     protected Map<ReadQuery, ReadQuery> batchQueries;
+
+    /** The batch queries of detached owners, which return detached objects. */
+    private transient Map<ReadQuery, ReadQuery> detachedBatchQueries;
+
+    /** The state of the batches by the id of the query that they belong to. */
+    private transient Map<Long, BatchReads> batchReads;
+
+    /** Set if a detached owner was refreshed separately, and not by a batch query. */
+    private transient boolean hasSeparateRefresh;
+
+    /**
+     * Removed objects that are not registered any more: new ones, and deleted ones after a flush. In contrast to new
+     * and detached objects, they are not ignored by a detach.
+     */
+    private Set<Object> unregisteredRemovedObjects;
 
     /** Read-only class can be used for reference data to avoid cloning when not required. */
     protected Set<Class<?>> readOnlyClasses;
@@ -2453,7 +2473,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         // PERF: lazy-init (3286089)
         if (cloneMapping == null) {
             // 2612538 - the default size of Map (32) is appropriate
-            cloneMapping = createMap();
+            cloneMapping = (this.referenceMode != null && this.referenceMode != ReferenceMode.HARD) ? new WeakCloneMap() : new CloneMap();
         }
         return cloneMapping;
     }
@@ -4162,6 +4182,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
             if (hasNewObjects() && getNewObjectsCloneToOriginal().containsKey(registeredObject)){
                 unregisterObject(registeredObject, DescriptorIterator.NoCascading);
+                addUnregisteredRemovedObject(registeredObject);
             } else {
                 getDeletedObjects().put(toBeDeleted, toBeDeleted);
             }
@@ -4193,7 +4214,11 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         }
 
         // unregister object and cascade the removal
+        boolean registered = getCloneMapping().containsKey(toBeRemoved);
         unregisterObject(toBeRemoved, DescriptorIterator.NoCascading);
+        if (registered) {
+            addUnregisteredRemovedObject(toBeRemoved);
+        }
 
         descriptor.getObjectBuilder().cascadePerformRemovePrivateOwnedObjectFromChangeSet(toBeRemoved, this, visitedObjects);
     }
@@ -5123,6 +5148,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         }
         // To be safe clean up as much state as possible.
         this.batchQueries = null;
+        this.detachedBatchQueries = null;
+        this.batchReads = null;
+        this.hasSeparateRefresh = false;
         this.parent.releaseUnitOfWork(this);
         if (this.eventManager != null) {
             this.eventManager.postReleaseUnitOfWork();
@@ -5953,6 +5981,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         // The collections of clones may change in the new UnitOfWork
         this.allClones = null;
         this.removedObjects = null;
+        this.unregisteredRemovedObjects = null;
         //Reset lifecycle
         this.lifecycle = Birth;
         this.isSynchronized = false;
@@ -6022,7 +6051,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 this.unregisteredDeletedObjectsCloneToBackupAndOriginal.put(deletedObject, backupAndOriginal);
                 // If object exists in IM remove it from the IM and also from clone mapping.
                 getIdentityMapAccessorInstance().removeFromIdentityMap(deletedObject);
-                cloneMapping.remove(deletedObject);
+                if (cloneMapping.remove(deletedObject) != null) {
+                    addUnregisteredRemovedObject(deletedObject);
+                }
             }
         }
         this.objectsDeletedDuringCommit = null;
@@ -6092,6 +6123,12 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 }
 
                 if (forDetach) {
+                    if (!getCloneMapping().containsKey(object)
+                            && (unregisteredRemovedObjects == null || !unregisteredRemovedObjects.contains(object))) {
+                        // New and detached objects are ignored, so the detach does not cascade to their relationships.
+                        setShouldBreak(true);
+                        return;
+                    }
                     // Remove after the whole graph has been visited (#3038). Detach can instantiate
                     // lazy collections; their back references must still resolve to the registered
                     // clones, otherwise a second managed copy of an already detached object is
@@ -6102,30 +6139,246 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 }
                 removeUnregisteredObject(object, getCurrentDescriptor());
             }
+
+            @Override
+            public void iterateValueHolderForMapping(ValueHolderInterface valueHolder, DatabaseMapping mapping) {
+                if (forDetach && valueHolder instanceof UnitOfWorkValueHolder<?> unitOfWorkValueHolder && !valueHolder.isInstantiated()) {
+                    // A target that is managed already has to be detached now. It is not read for this, because the
+                    // query can refresh other managed objects.
+                    if (!unitOfWorkValueHolder.initializeFromRegisteredTarget()) {
+                        unitOfWorkValueHolder.detachOnInstantiation();
+                    }
+                }
+                super.iterateValueHolderForMapping(valueHolder, mapping);
+            }
+
+            @Override
+            public void iterateIndirectContainerForMapping(IndirectContainer container, DatabaseMapping mapping) {
+                if (forDetach) {
+                    // The iterator does not read all collections of a large graph.
+                    detachOnInstantiation(container.getValueHolder());
+                }
+                super.iterateIndirectContainerForMapping(container, mapping);
+            }
         };
 
         iterator.setSession(this);
         iterator.setCascadeDepth(cascadeDepth);
         iterator.setForDetach(forDetach);
         if (forDetach){
-            CascadeCondition detached = iterator.new CascadeCondition(){
-                @Override
-                public boolean shouldCascade(DatabaseMapping mapping){
-                    return mapping.isForeignReferenceMapping() && ((ForeignReferenceMapping)mapping).isCascadeDetach();
-                }
-
-                @Override
-                public boolean shouldNotCascade(DatabaseMapping mapping){
-                    return !shouldCascade(mapping);
-                }
-            };
-            iterator.setCascadeCondition(detached);
+            iterator.setCascadeCondition(detachCondition(iterator));
             iterator.setShouldIterateOverUninstantiatedIndirectionObjects(false);
         }
         iterator.setShouldIterateOnFetchGroupAttributesOnly(true);
         iterator.startIterationOn(implementation);
         for (int i = 0; i < detachedObjects.size(); i++) {
             removeUnregisteredObject(detachedObjects.get(i), detachedDescriptors.get(i));
+        }
+    }
+
+    private void addUnregisteredRemovedObject(Object object) {
+        if (this.unregisteredRemovedObjects == null) {
+            this.unregisteredRemovedObjects = Collections.newSetFromMap(new IdentityHashMap<>());
+        }
+        this.unregisteredRemovedObjects.add(object);
+    }
+
+    private static CascadeCondition detachCondition(DescriptorIterator iterator) {
+        return iterator.new CascadeCondition() {
+            @Override
+            public boolean shouldCascade(DatabaseMapping mapping) {
+                // Embedded objects have no cascade option, their relationships have.
+                return mapping.isAggregateObjectMapping()
+                        || (mapping.isForeignReferenceMapping() && ((ForeignReferenceMapping)mapping).isCascadeDetach());
+            }
+
+            @Override
+            public boolean shouldNotCascade(DatabaseMapping mapping) {
+                return !shouldCascade(mapping);
+            }
+        };
+    }
+
+    private static void detachOnInstantiation(ValueHolderInterface<?> valueHolder) {
+        if (valueHolder instanceof UnitOfWorkValueHolder<?> unitOfWorkValueHolder && !valueHolder.isInstantiated()) {
+            unitOfWorkValueHolder.detachOnInstantiation();
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Read the value of a relationship whose owner was detached (#289). The objects of its graph that are registered
+     * by the load are removed again, even if an event listener has found them during the load. Everything else stays
+     * registered: objects that were registered before, and objects outside of the graph that event listeners read or
+     * persist during the load. An object of the graph that a newly registered object of these refers to stays
+     * registered too.
+     */
+    public <T> T loadDetached(DatabaseMapping mapping, Supplier<T> load) {
+        return loadDetached(mapping, load, Collections::singletonList);
+    }
+
+    /**
+     * INTERNAL:
+     * Read the value of a relationship whose owner was detached together with the values of other owners.
+     * @param values returns all values that were read, so that all of them are detached
+     */
+    public <T> T loadDetached(DatabaseMapping mapping, Supplier<T> load, Function<T, Collection<?>> values) {
+        if (!(getCloneMapping() instanceof RecordingMap registered)) {
+            return load.get();
+        }
+        Set<Object> added = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Object> outerAdded = registered.record(added);
+        T value;
+        try {
+            value = load.get();
+        } finally {
+            registered.record(outerAdded);
+        }
+        // An event listener can detach objects or clear the unit of work during the load.
+        added.removeIf(object -> !getCloneMapping().containsKey(object));
+        if (added.isEmpty()) {
+            return value;
+        }
+
+        Set<Object> detached = Collections.newSetFromMap(new IdentityHashMap<>());
+        DescriptorIterator detachedIterator = addedObjectsIterator(added, detached);
+        for (Object each : values.apply(value)) {
+            mapping.iterateOnRealAttributeValue(detachedIterator, each);
+        }
+        if (detached.size() < added.size() || hasNewObjects()) {
+            Set<Object> managed = Collections.newSetFromMap(new IdentityHashMap<>());
+            DescriptorIterator iterator = addedObjectsIterator(added, managed);
+            for (Object object : added) {
+                if (!detached.contains(object) || isCloneNewObject(object)) {
+                    iterator.startIterationOn(object);
+                }
+            }
+            detached.removeIf(managed::contains);
+        }
+        for (Object object : detached) {
+            detachRelationshipsOnInstantiation(object);
+            removeUnregisteredObject(object, getDescriptor(object));
+        }
+        if (outerAdded != null) {
+            added.removeIf(detached::contains);
+            outerAdded.addAll(added);
+        }
+        return value;
+    }
+
+    /**
+     * Return an iterator that collects the added objects it reaches through relationships that are read.
+     */
+    private DescriptorIterator addedObjectsIterator(Set<Object> added, Set<Object> reached) {
+        DescriptorIterator iterator = new DescriptorIterator() {
+            @Override
+            protected void iterate(Object object) {
+                if (added.contains(object)) {
+                    reached.add(object);
+                } else {
+                    setShouldBreak(true);
+                }
+            }
+        };
+        iterator.setSession(this);
+        iterator.setShouldIterateOnFetchGroupAttributesOnly(true);
+        return iterator;
+    }
+
+    /**
+     * Relationships of a detached object that are not read yet have to return detached objects as well.
+     */
+    private void detachRelationshipsOnInstantiation(Object clone) {
+        DescriptorIterator iterator = new DescriptorIterator() {
+            @Override
+            protected void iterate(Object object) {
+                // Only the value holders are of interest.
+            }
+
+            @Override
+            public void iterateValueHolderForMapping(ValueHolderInterface valueHolder, DatabaseMapping mapping) {
+                detachOnInstantiation(valueHolder);
+            }
+
+            @Override
+            public void iterateIndirectContainerForMapping(IndirectContainer container, DatabaseMapping mapping) {
+                detachOnInstantiation(container.getValueHolder());
+            }
+
+            @Override
+            public void iterateReferenceObjectForMapping(Object referenceObject, DatabaseMapping mapping) {
+                // Objects that are already read were registered by the same load, or are managed independently.
+            }
+        };
+        iterator.setSession(this);
+        iterator.setCascadeCondition(detachCondition(iterator));
+        iterator.setShouldIterateOnFetchGroupAttributesOnly(true);
+        iterator.startIterationOn(clone);
+    }
+
+    /**
+     * A clone mapping that can record the objects that are added to it.
+     */
+    private interface RecordingMap {
+        /** Add new keys to the given set from now on, or stop recording if it is null. Return the previous set. */
+        Set<Object> record(Set<Object> added);
+    }
+
+    private static final class CloneMap extends IdentityHashMap<Object, Object> implements RecordingMap {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private transient Set<Object> added;
+
+        @Override
+        public Set<Object> record(Set<Object> added) {
+            Set<Object> previous = this.added;
+            this.added = added;
+            return previous;
+        }
+
+        @Override
+        public Object put(Object key, Object value) {
+            if (this.added != null && !containsKey(key)) {
+                this.added.add(key);
+            }
+            return super.put(key, value);
+        }
+
+        @Override
+        public Object clone() {
+            CloneMap clone = (CloneMap) super.clone();
+            clone.added = null;
+            return clone;
+        }
+    }
+
+    private static final class WeakCloneMap extends IdentityWeakHashMap<Object, Object> implements RecordingMap {
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private transient Set<Object> added;
+
+        @Override
+        public Set<Object> record(Set<Object> added) {
+            Set<Object> previous = this.added;
+            this.added = added;
+            return previous;
+        }
+
+        @Override
+        public Object put(Object key, Object value) {
+            if (this.added != null && !containsKey(key)) {
+                this.added.add(key);
+            }
+            return super.put(key, value);
+        }
+
+        @Override
+        public Object clone() {
+            WeakCloneMap clone = (WeakCloneMap) super.clone();
+            clone.added = null;
+            return clone;
         }
     }
 
@@ -6142,6 +6395,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             getIdentityMapAccessorInstance().removeFromIdentityMap(primaryKey, object.getClass(), descriptor, object);
         }
         getCloneMapping().remove(object);
+        if (this.unregisteredRemovedObjects != null) {
+            this.unregisteredRemovedObjects.remove(object);
+        }
 
         //remove from deleted objects.
         if (hasDeletedObjects()) {
@@ -6480,6 +6736,91 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
+     * Batch queries of detached owners. They are separate from the ones of managed owners, because the objects
+     * they return are detached.
+     */
+    public Map<ReadQuery, ReadQuery> getDetachedBatchQueries() {
+        if (detachedBatchQueries == null) {
+            detachedBatchQueries = createMap();
+        }
+        return detachedBatchQueries;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the state of the batches that belong to the query with the given id.
+     */
+    public BatchReads getBatchReads(long queryId) {
+        if (this.batchReads == null) {
+            this.batchReads = new HashMap<>();
+        }
+        return this.batchReads.computeIfAbsent(queryId, id -> new BatchReads());
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether a detached owner was refreshed separately, and not by a batch query.
+     */
+    public boolean hasSeparateRefresh() {
+        return this.hasSeparateRefresh;
+    }
+
+    public void setHasSeparateRefresh() {
+        this.hasSeparateRefresh = true;
+    }
+
+    /**
+     * INTERNAL:
+     * If the query refreshes, exclude objects with pending changes from it.
+     */
+    public void keepPendingChanges(ReadQuery query) {
+        if (!isRefreshing(query)) {
+            return;
+        }
+        if (query.getQueryId() == 0) {
+            // The query would get its id during the execution.
+            query.setQueryId(getNextQueryId());
+        }
+        long queryId = query.getQueryId();
+        for (Object clone : new ArrayList<>(getCloneMapping().keySet())) {
+            if (clone == null || isCloneNewObject(clone)) {
+                continue;
+            }
+            ClassDescriptor descriptor = getDescriptor(clone);
+            if (hasPendingChanges(clone, descriptor)) {
+                Object primaryKey = descriptor.getObjectBuilder().extractPrimaryKeyFromObject(clone, this, true);
+                CacheKey cacheKey = primaryKey == null ? null
+                        : getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, clone.getClass(), descriptor, false);
+                if (cacheKey != null && cacheKey.getLastUpdatedQueryId() < queryId) {
+                    cacheKey.setLastUpdatedQueryId(queryId);
+                }
+            }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the query refreshes managed objects.
+     */
+    public static boolean isRefreshing(ReadQuery query) {
+        return query instanceof ObjectLevelReadQuery objectQuery && objectQuery.shouldRefreshIdentityMapResult();
+    }
+
+    private boolean hasPendingChanges(Object clone, ClassDescriptor descriptor) {
+        ObjectChangePolicy policy = descriptor.getObjectChangePolicy();
+        if (!policy.shouldCompareExistingObjectForChange(clone, this, descriptor)) {
+            return false;
+        }
+        if (policy.isObjectChangeTrackingPolicy() || policy.isAttributeChangeTrackingPolicy()) {
+            return true;
+        }
+        // The change set is only used here, the changes are calculated again by the next flush.
+        return policy.createObjectChangeSetThroughComparison(clone, getBackupClone(clone, descriptor), new UnitOfWorkChangeSet(this),
+                false, this, descriptor).hasChanges();
+    }
+
+    /**
+     * INTERNAL:
      * When in transaction batch read objects must use query local
      * to the unit of work.
      */
@@ -6607,6 +6948,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         this.allClones = null;
         this.objectsDeletedDuringCommit = null;
         this.removedObjects = null;
+        this.unregisteredRemovedObjects = null;
         this.unregisteredNewObjects = null;
         this.unregisteredExistingObjects = null;
         this.newAggregates = null;
@@ -6614,6 +6956,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         this.pessimisticLockedObjects = null;
         this.optimisticReadLockObjects = null;
         this.batchQueries = null;
+        this.detachedBatchQueries = null;
+        this.batchReads = null;
+        this.hasSeparateRefresh = false;
         this.privateOwnedObjects = null;
         this.newObjectsCloneToMergeOriginal = null;
         if(shouldClearCache) {
