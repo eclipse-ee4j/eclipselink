@@ -30,6 +30,9 @@ import java.util.List;
  */
 public class OptimisticLockException extends EclipseLinkException {
 
+    /** The value computed for the class before #3454 added methods, so that serialized forms stay compatible. */
+    private static final long serialVersionUID = 5919101679028618156L;
+
     /** Store the query that raised the optimistic violation. */
     protected transient ObjectLevelModifyQuery query;
 
