@@ -25,6 +25,11 @@ import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.beans.PropertyChangeListener;
+import java.io.IOException;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.ObjectStreamField;
+import java.io.Serial;
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -87,6 +92,24 @@ import java.util.stream.Stream;
  */
 public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, IndirectCollection<E, Set<E>>, Cloneable, Serializable {
 
+    /** The value computed from the class before the size moved to the details, which keeps old streams readable. */
+    @Serial
+    private static final long serialVersionUID = -4035736605972207133L;
+
+    /** The size is part of the serialized form, although it is not a field any more. */
+    @Serial
+    private static final ObjectStreamField[] serialPersistentFields = {
+            new ObjectStreamField("delegate", Set.class),
+            new ObjectStreamField("valueHolder", ValueHolderInterface.class),
+            new ObjectStreamField("initialCapacity", int.class),
+            new ObjectStreamField("loadFactor", float.class),
+            new ObjectStreamField("useLazyInstantiation", boolean.class)
+    };
+
+    private static final int DEFAULT_INITIAL_CAPACITY = 10;
+
+    private static final float DEFAULT_LOAD_FACTOR = 0.75f;
+
     /** Reduce type casting */
     private volatile Set<E> delegate;
 
@@ -99,14 +122,8 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     /** The mapping attribute name, used to raise change events. */
     private transient String attributeName = null;
 
-    /** PERF: created by the first add or remove before instantiation, as most sets never need it. */
-    private transient DeferredChanges<E> deferredChanges = null;
-
-    /** Store initial size for lazy init. */
-    protected int initialCapacity = 10;
-
-    /** Store load factor for lazy init. */
-    protected float loadFactor = 0.75f;
+    /** PERF: only there for a size that is not the default, until the delegate is built, or for changes before instantiation. */
+    private transient Details<E> details = null;
 
     /**
      * This value is used to determine if we should attempt to do adds and removes from the list without
@@ -132,9 +149,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      *               is negative
      */
     public IndirectSet(int initialCapacity) {
-        this.delegate = null;
-        this.initialCapacity = initialCapacity;
-        this.valueHolder = null;
+        this(initialCapacity, DEFAULT_LOAD_FACTOR);
     }
 
     /**
@@ -148,8 +163,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     public IndirectSet(int initialCapacity, float loadFactor) {
         this.delegate = null;
-        this.initialCapacity = initialCapacity;
-        this.loadFactor = loadFactor;
+        this.details = createDetails(initialCapacity, loadFactor);
         this.valueHolder = null;
     }
 
@@ -221,7 +235,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
     protected Set<E> buildDelegate() {
         Set<E> newDelegate = getValueHolder().getValue();
         if (newDelegate == null) {
-            newDelegate = new HashSet<>(this.initialCapacity, this.loadFactor);
+            newDelegate = createEmptyDelegate();
         }
         // This can either be another indirect set or a HashSet.
         // It can be another indirect list because the mapping's query uses the same container policy.
@@ -240,6 +254,8 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
                 newDelegate.remove(iterator.next());
             }
         }
+        // PERF: the size was only needed until now, and most copies of a loaded set are created with one.
+        this.details = null;
         clearDeferredChanges();
         return newDelegate;
     }
@@ -267,7 +283,8 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public void clearDeferredChanges(){
-        this.deferredChanges = null;
+        // Not cleared in place, a clone can have the same details.
+        this.details = createDetails(getInitialCapacity(), getLoadFactor());
     }
 
     /**
@@ -295,6 +312,10 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
             result.valueHolder = new ValueHolder<>(result.delegate);
             result.attributeName = null;
             result.changeListener = null;
+            if (!hasDeferredChanges()) {
+                // Later changes of one set must not reach the other one.
+                result.details = createDetails(getInitialCapacity(), getLoadFactor());
+            }
             return result;
         } catch (CloneNotSupportedException e) {
             throw new InternalError("clone not supported");
@@ -437,7 +458,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
             synchronized(this){
                 vh = this.valueHolder;
                 if (vh == null) {
-                    this.valueHolder = vh = new ValueHolder<>(new HashSet<>(initialCapacity, loadFactor));
+                    this.valueHolder = vh = new ValueHolder<>(createEmptyDelegate());
                 }
             }
         }
@@ -726,11 +747,11 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public Collection<E> getRemovedElements() {
-        DeferredChanges<E> changes = getOrCreateDeferredChanges();
-        if (changes.removed == null) {
-            changes.removed = new HashSet<>();
+        Details<E> current = getOrCreateDetails();
+        if (current.removed == null) {
+            current.removed = new HashSet<>();
         }
-        return changes.removed;
+        return current.removed;
     }
 
     /**
@@ -739,11 +760,11 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public Collection<E> getAddedElements() {
-        DeferredChanges<E> changes = getOrCreateDeferredChanges();
-        if (changes.added == null) {
-            changes.added = new HashSet<>();
+        Details<E> current = getOrCreateDetails();
+        if (current.added == null) {
+            current.added = new HashSet<>();
         }
-        return changes.added;
+        return current.added;
     }
 
     /**
@@ -751,7 +772,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      * Return if any elements that have been added before instantiation.
      */
     public boolean hasAddedElements() {
-        return deferredChanges != null && deferredChanges.added != null && !deferredChanges.added.isEmpty();
+        return (this.details != null) && (this.details.added != null) && (!this.details.added.isEmpty());
     }
 
     /**
@@ -759,7 +780,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      * Return if any elements that have been removed before instantiation.
      */
     public boolean hasRemovedElements() {
-        return deferredChanges != null && deferredChanges.removed != null && !deferredChanges.removed.isEmpty();
+        return (this.details != null) && (this.details.removed != null) && (!this.details.removed.isEmpty());
     }
 
     /**
@@ -780,16 +801,66 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
         return (!isInstantiated()) && (shouldUseLazyInstantiation()) && (_persistence_getPropertyChangeListener() instanceof AttributeChangeListener) && ((WeavedAttributeValueHolderInterface)getValueHolder()).shouldAllowInstantiationDeferral();
     }
 
-    private DeferredChanges<E> getOrCreateDeferredChanges() {
-        if (this.deferredChanges == null) {
-            this.deferredChanges = new DeferredChanges<>();
+    private Details<E> getOrCreateDetails() {
+        if (this.details == null) {
+            this.details = new Details<>(DEFAULT_INITIAL_CAPACITY, DEFAULT_LOAD_FACTOR);
         }
-        return this.deferredChanges;
+        return this.details;
     }
 
-    /** Elements added or removed before instantiation. */
-    private static final class DeferredChanges<E> {
+    /** Return null for the default size. */
+    private static <E> Details<E> createDetails(int initialCapacity, float loadFactor) {
+        if (initialCapacity == DEFAULT_INITIAL_CAPACITY && loadFactor == DEFAULT_LOAD_FACTOR) {
+            return null;
+        }
+        return new Details<>(initialCapacity, loadFactor);
+    }
+
+    private int getInitialCapacity() {
+        Details<E> current = this.details;
+        return current == null ? DEFAULT_INITIAL_CAPACITY : current.initialCapacity;
+    }
+
+    private float getLoadFactor() {
+        Details<E> current = this.details;
+        return current == null ? DEFAULT_LOAD_FACTOR : current.loadFactor;
+    }
+
+    private Set<E> createEmptyDelegate() {
+        return new HashSet<>(getInitialCapacity(), getLoadFactor());
+    }
+
+    @Serial
+    private void writeObject(ObjectOutputStream out) throws IOException {
+        ObjectOutputStream.PutField fields = out.putFields();
+        fields.put("delegate", this.delegate);
+        fields.put("valueHolder", this.valueHolder);
+        fields.put("initialCapacity", getInitialCapacity());
+        fields.put("loadFactor", getLoadFactor());
+        fields.put("useLazyInstantiation", this.useLazyInstantiation);
+        out.writeFields();
+    }
+
+    @Serial
+    @SuppressWarnings("unchecked")
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        ObjectInputStream.GetField fields = in.readFields();
+        this.delegate = (Set<E>) fields.get("delegate", null);
+        this.valueHolder = (ValueHolderInterface<Set<E>>) fields.get("valueHolder", null);
+        this.details = createDetails(fields.get("initialCapacity", DEFAULT_INITIAL_CAPACITY), fields.get("loadFactor", DEFAULT_LOAD_FACTOR));
+        this.useLazyInstantiation = fields.get("useLazyInstantiation", false);
+    }
+
+    /** What most sets do not need: another size than the default, and changes before the instantiation. */
+    private static final class Details<E> {
+        private final int initialCapacity;
+        private final float loadFactor;
         private Set<E> added;
         private Set<E> removed;
+
+        private Details(int initialCapacity, float loadFactor) {
+            this.initialCapacity = initialCapacity;
+            this.loadFactor = loadFactor;
+        }
     }
 }
