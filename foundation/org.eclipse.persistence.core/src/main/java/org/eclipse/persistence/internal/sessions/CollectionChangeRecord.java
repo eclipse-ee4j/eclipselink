@@ -377,14 +377,18 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
 
     /**
      * INTERNAL:
-     * Replace the change set of an added value, it keeps its keys.
+     * Replace the change set of an added value. The replacement gets its keys in addition to its own ones, a map can have
+     * a managed and a detached instance of the same entity.
      */
     public void replaceAddition(ObjectChangeSet change, ObjectChangeSet replacement) {
         getAddObjectList().remove(change);
-        getAddObjectList().put(replacement, replacement);
         List<Object> keys = this.addObjectKeys == null ? null : this.addObjectKeys.remove(change);
-        if (keys != null) {
-            this.addObjectKeys.put(replacement, keys);
+        if (keys == null) {
+            getAddObjectList().put(replacement, replacement);
+        } else {
+            for (Object key : keys) {
+                recordMapAddition(replacement, key);
+            }
         }
     }
 

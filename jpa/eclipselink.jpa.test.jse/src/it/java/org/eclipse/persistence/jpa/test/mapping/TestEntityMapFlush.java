@@ -20,6 +20,7 @@ import java.io.ObjectOutputStream;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -61,6 +62,8 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -356,6 +359,46 @@ public class TestEntityMapFlush {
         }
     }
 
+    /** Different entities can be equal. */
+    @Entity(name = "EntityMapFlushCodeItem")
+    public static class CodeItem {
+        @Id
+        private long id;
+        private int code;
+
+        public CodeItem() {
+        }
+
+        CodeItem(long id, int code) {
+            this.id = id;
+            this.code = code;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof CodeItem item && item.code == code;
+        }
+
+        @Override
+        public int hashCode() {
+            return code;
+        }
+    }
+
+    @Entity(name = "EntityMapFlushCodeOwner")
+    public static class CodeOwner {
+        @Id
+        private long id;
+        @ManyToMany
+        @JoinTable(name = "ENTITY_MAP_FLUSH_CODE")
+        @MapKeyColumn(name = "MAP_KEY")
+        private Map<String, CodeItem> items = new HashMap<>();
+        @OneToMany(orphanRemoval = true)
+        @JoinColumn(name = "OWNER_ID")
+        @MapKeyColumn(name = "ORPHAN_KEY")
+        private Map<String, CodeItem> orphans = new HashMap<>();
+    }
+
     /** The maps hold wrappers of these entities. */
     @Entity(name = "EntityMapFlushWrappedItem")
     @Customizer(ItemWrapperPolicy.class)
@@ -425,7 +468,7 @@ public class TestEntityMapFlush {
     @Emf(name = "entityMapFlush", createTables = DDLGen.DROP_CREATE, classes = {Item.class, ManyToManyOwner.class,
             ComparedOwner.class, JoinTableOwner.class, ForeignKeyOwner.class, OrphanRemovalOwner.class, ListOwner.class,
             NameOwner.class, NameOrphanOwner.class, EmbeddedOwner.class, RequiredItem.class, RequiredOwner.class,
-            TwoMapsOwner.class, WrappedItem.class, WrappedOwner.class})
+            TwoMapsOwner.class, CodeItem.class, CodeOwner.class, WrappedItem.class, WrappedOwner.class})
     private EntityManagerFactory emf;
 
     @SQLCallListener(name = "entityMapFlush")
@@ -435,7 +478,7 @@ public class TestEntityMapFlush {
     @Emf(name = "entityMapFlushReceiver", createTables = DDLGen.NONE, classes = {Item.class, ManyToManyOwner.class,
             ComparedOwner.class, JoinTableOwner.class, ForeignKeyOwner.class, OrphanRemovalOwner.class, ListOwner.class,
             NameOwner.class, NameOrphanOwner.class, EmbeddedOwner.class, RequiredItem.class, RequiredOwner.class,
-            TwoMapsOwner.class, WrappedItem.class, WrappedOwner.class})
+            TwoMapsOwner.class, CodeItem.class, CodeOwner.class, WrappedItem.class, WrappedOwner.class})
     private EntityManagerFactory receiver;
 
     private static long lastId;
@@ -504,6 +547,54 @@ public class TestEntityMapFlush {
     public void testRetainKeys() {
         checkOneFlush(Map.of("a", 0, "b", 1), Map.of("b", 1), (owner, items) -> owner.items().keySet().retainAll(List.of("b")));
         check(Map.of("a", 0, "b", 1), Map.of("c", 2), (owner, items) -> owner.items().keySet().retainAll(List.of()), put("c", 2));
+    }
+
+    /** The argument is equal to the value in the map, but it is another entity. */
+    @Test
+    public void testRemoveEqualValue() {
+        long id = nextIds();
+        emf.runInTransaction(em -> {
+            CodeOwner owner = new CodeOwner();
+            owner.id = id;
+            for (int i = 0; i < 4; i++) {
+                em.persist(new CodeItem(id + i, i / 2));
+            }
+            owner.items.put("a", em.find(CodeItem.class, id));
+            owner.orphans.put("a", em.find(CodeItem.class, id + 2));
+            em.persist(owner);
+        });
+        emf.runInTransaction(em -> {
+            CodeOwner owner = em.find(CodeOwner.class, id);
+            assertTrue(owner.items.remove("a", em.find(CodeItem.class, id + 1)));
+            assertTrue(owner.orphans.remove("a", em.find(CodeItem.class, id + 3)));
+        });
+        for (int i = 0; i < 2; i++) {
+            emf.runInTransaction(em -> {
+                CodeOwner owner = em.find(CodeOwner.class, id);
+                assertEquals(Map.of(), owner.items);
+                assertEquals(Map.of(), owner.orphans);
+                assertNull("removed from the map with orphanRemoval", em.find(CodeItem.class, id + 2));
+                for (long other : List.of(id, id + 1, id + 3)) {
+                    assertNotNull(em.find(CodeItem.class, other));
+                }
+            });
+            emf.getCache().evictAll();
+        }
+    }
+
+    /** Only the current entry is removed, the value is still in the map with the other key. */
+    @Test
+    public void testRemoveOneOfTwoKeysWithIterator() {
+        for (Owner owner : List.of(new ManyToManyOwner(), new ComparedOwner(), new JoinTableOwner())) {
+            Map<String, Integer> after = new HashMap<>(Map.of("a", 0, "b", 0));
+            check(List.of(owner), Map.of("a", 0, "b", 0), after, (found, items) -> {
+                Iterator<Item> values = found.items().values().iterator();
+                values.next();
+                values.remove();
+                after.keySet().retainAll(found.items().keySet());
+                assertEquals(1, after.size());
+            });
+        }
     }
 
     @Test
@@ -898,6 +989,23 @@ public class TestEntityMapFlush {
     }
 
     /** The key of a value in the map must not have an effect on the list. */
+    /** The merge replaces the detached item, the managed one gets its key too. */
+    @Test
+    public void testMergeManagedAndDetachedValue() {
+        Class<ManyToManyOwner> type = ManyToManyOwner.class;
+        long id = nextIds();
+        persist(new ManyToManyOwner(), id, Map.of());
+        assertEquals(Map.of(), read(receiver, type, id, id));
+        Item detached = emf.callInTransaction(em -> em.find(Item.class, id));
+        emf.runInTransaction(em -> {
+            ManyToManyOwner owner = em.find(type, id);
+            owner.items().put("a", em.find(Item.class, id));
+            owner.items().put("b", detached);
+            em.merge(owner);
+        });
+        assertResult(type, id, Map.of("a", 0, "b", 0));
+    }
+
     @Test
     public void testSameValueInMapAndList() {
         long base = nextIds();

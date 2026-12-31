@@ -91,6 +91,16 @@ class CollectionChangeRecordMapKeyTest {
                 changes(Map.of("a", "1", "c", "1"), Map.of()), changes(Map.of("b", "1"), Map.of("c", "1"))));
     }
 
+    /** A managed and a detached instance of an entity become one value. */
+    @Test
+    void replacementKeepsItsOwnKeys() {
+        CollectionChangeRecord record = changes(Map.of("c", "1"), Map.of("a", "1", "b", "2", "c", "2"));
+        ObjectChangeSet replacement = record.getRemoveObjectList().keySet().iterator().next();
+        ObjectChangeSet replaced = record.getAddObjectList().keySet().stream().filter(change -> change != replacement).findFirst().orElseThrow();
+        record.replaceAddition(replaced, replacement);
+        assertChanges(Map.of(), Map.of("a", "1", "b", "1"), record);
+    }
+
     /** The key of a removal that was cancelled must not be used again. */
     @Test
     void valueIsRemovedWithAnotherKeyAfterCancelledRemoval() {

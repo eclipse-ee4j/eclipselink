@@ -833,8 +833,8 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         if (hasTrackedPropertyChangeListener()) {
             Map<K, V> del = getDelegate();
             if (del.containsKey(key) && Objects.equals(del.get(key), value)) {
-                del.remove(key);
-                raiseRemoveChangeEvent(key, value);
+                // The argument can be another object that is equal to the removed value.
+                raiseRemoveChangeEvent(key, del.remove(key));
                 return true;
             }
             return false;
@@ -1052,33 +1052,22 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             @Override
             public Iterator<V> iterator() {
                 return new Iterator<>() {
-                    Iterator<V> delegateIterator = delegateCollection.iterator();
-                    V currentObject;
+                    // The entries have the key of the removed value, several keys can have an equal value.
+                    final Iterator<Map.Entry<K, V>> entryIterator = IndirectMap.this.entrySet().iterator();
 
                     @Override
                     public boolean hasNext() {
-                        return this.delegateIterator.hasNext();
+                        return this.entryIterator.hasNext();
                     }
 
                     @Override
                     public V next() {
-                        this.currentObject = this.delegateIterator.next();
-                        return this.currentObject;
+                        return this.entryIterator.next().getValue();
                     }
 
                     @Override
                     public void remove() {
-                        for (Map.Entry entry : IndirectMap.this.getDelegate().entrySet()) {
-                            if (entry.getValue().equals(currentObject)) {
-                                IndirectMap.this.raiseRemoveChangeEvent(entry.getKey(), entry.getValue());
-                            }
-                        }
-                        this.delegateIterator.remove();
-                    }
-
-                    @Override
-                    public void forEachRemaining(Consumer<? super V> action) {
-                        this.delegateIterator.forEachRemaining(action);
+                        this.entryIterator.remove();
                     }
                 };
             }

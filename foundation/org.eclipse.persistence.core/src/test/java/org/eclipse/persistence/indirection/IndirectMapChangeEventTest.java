@@ -14,6 +14,7 @@ package org.eclipse.persistence.indirection;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,6 +23,9 @@ import org.eclipse.persistence.descriptors.changetracking.MapChangeEvent;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** The value holder of an indirect map can return another indirect map with the same change listener. */
 class IndirectMapChangeEventTest {
@@ -55,6 +59,36 @@ class IndirectMapChangeEventTest {
 
         assertEquals(List.of("remove a 1"), events);
         assertEquals(Map.of("b", "2"), map);
+    }
+
+    /** The argument can be equal to the value, but another object. */
+    @Test
+    void conditionalRemovalReportsTheRemovedValue() {
+        List<Object> events = new ArrayList<>();
+        Integer value = Integer.valueOf(1000);
+        IndirectMap<String, Integer> map = new IndirectMap<>(Map.of("a", value));
+        map.setTrackedAttributeName("map");
+        map._persistence_setPropertyChangeListener(event -> events.add(event.getNewValue()));
+
+        assertTrue(map.remove("a", Integer.valueOf(1000)));
+
+        assertEquals(1, events.size());
+        assertSame(value, events.get(0));
+    }
+
+    @Test
+    void iteratorOfValuesReportsOnlyTheRemovedEntry() {
+        List<String> events = new ArrayList<>();
+        IndirectMap<String, String> map = track(new IndirectMap<>(Map.of("a", "1", "b", "1")), event -> events.add(text(event)));
+
+        Iterator<String> values = map.values().iterator();
+        values.next();
+        values.remove();
+
+        assertEquals(1, map.size());
+        assertEquals(List.of("remove " + (map.containsKey("a") ? "b" : "a") + " 1"), events);
+        assertThrows(IllegalStateException.class, values::remove);
+        assertEquals(1, events.size());
     }
 
     /** In an embeddable, the outer map can have no listener. */
