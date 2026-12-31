@@ -38,6 +38,8 @@ public class AggregateAttributeChangeListener extends AttributeChangeListener {
     //Used when the current ChangeListener is within an Aggregate.
     protected AttributeChangeListener parentListener;
     protected String parentAttributeName;
+    //Collections that the database has, in an aggregate that is compared and was put into another one.
+    private transient Map<String, Object> storedCollections;
 
     /**
      * Create a AttributeChangeListener with a descriptor and unit of work
@@ -68,6 +70,30 @@ public class AggregateAttributeChangeListener extends AttributeChangeListener {
             }
         }
     }
+    /**
+     * INTERNAL:
+     * Remember the collections that the database has already, by attribute name.
+     */
+    public void setStoredCollections(Map<String, Object> collections) {
+        this.storedCollections = collections;
+    }
+
+    /**
+     * INTERNAL:
+     * Remember the collections that the previous listener of the same aggregate has remembered.
+     */
+    public void takeStoredCollections(AggregateAttributeChangeListener previous) {
+        this.storedCollections = previous.storedCollections;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the database has this collection already.
+     */
+    public boolean isStoredCollection(String attributeName, Object collection) {
+        return collection != null && storedCollections != null && storedCollections.get(attributeName) == collection;
+    }
+
     /**
      * Used to control the parent listener;
      */

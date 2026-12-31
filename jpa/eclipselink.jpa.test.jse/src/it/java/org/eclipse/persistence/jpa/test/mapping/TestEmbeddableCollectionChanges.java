@@ -57,6 +57,7 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.DescriptorCustomizer;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
+import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
@@ -759,6 +760,50 @@ public class TestEmbeddableCollectionChanges {
             outer = replacement;
         }
     }
+
+    public static class DeferredCustomizer implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            descriptor.setObjectChangePolicy(new DeferredChangeDetectionPolicy());
+        }
+    }
+
+    /** Woven, so it reports to its listener, but the descriptor compares. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @Customizer(DeferredCustomizer.class)
+    public static class DeferredText {
+        @ElementCollection
+        private List<String> storedValues = new ArrayList<>(List.of("saved"));
+        private String deferredText = "old";
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Wrapper {
+        private String stamp = "v1";
+        @Embedded
+        private DeferredText content = new DeferredText();
+    }
+
+    @Entity(name = "EmbColWrapped")
+    @Access(AccessType.FIELD)
+    public static class Wrapped {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Wrapper wrapper = new Wrapper();
+
+        void wrap(DeferredText content) {
+            Wrapper replacement = new Wrapper();
+            replacement.stamp = "v2";
+            replacement.content = content;
+            wrapper = replacement;
+        }
+    }
+
+    @Emf(name = "wrappedEmf", createTables = DDLGen.DROP_CREATE, classes = {Wrapped.class, Wrapper.class, DeferredText.class})
+    private EntityManagerFactory wrappedEmf;
 
     @Emf(name = "directEmf", createTables = DDLGen.DROP_CREATE, classes = {Direct.class, Inner.class, Item.class})
     private EntityManagerFactory directEmf;
@@ -1623,6 +1668,88 @@ public class TestEmbeddableCollectionChanges {
         verify(objectEmf, ObjectOwner::new, (em, owner) -> owner.setInner(Inner.of("c", "d")), Inner.of("c", "d").toString());
     }
 
+    /** The new record is compared on commit, as one that replaces a record directly. */
+    @Test
+    public void testChangeRecordCollectionAfterReplacingHolder() {
+        verifyCoded((first, second) -> {
+            first.setHolder(CodesHolder.of("c"));
+            first.getHolder().codes.codeValues().add("d");
+        }, "c[c, d]c[c]", "a[a, b]a[a, b]");
+        verifyCoded((first, second) -> {
+            first.setHolder(CodesHolder.of("a", "b"));
+            first.getHolder().codes.codeValues().add("d");
+        }, "a[a, b, d]a[a, b]", "a[a, b]a[a, b]");
+        verifyCoded((first, second) -> {
+            first.setHolder(CodesHolder.of("c", "d"));
+            first.getHolder().codes.codeValues().remove("d");
+        }, "c[c]c[c, d]", "a[a, b]a[a, b]");
+        verifyCoded((first, second) -> {
+            first.setHolder(CodesHolder.of("c"));
+            first.getHolder().codes.more().moreValues().add("d");
+        }, "c[c]c[c, d]", "a[a, b]a[a, b]");
+    }
+
+    @Test
+    public void testChangeDeferredEmbeddableAndWrapIt() {
+        create(wrappedEmf, new Wrapped());
+        inTransaction(wrappedEmf, em -> {
+            Wrapped wrapped = em.find(Wrapped.class, 1L);
+            DeferredText content = wrapped.wrapper.content;
+            content.deferredText = "new";
+            wrapped.wrap(content);
+        });
+        wrappedEmf.getCache().evictAll();
+        inTransaction(wrappedEmf, em -> {
+            Wrapper wrapper = em.find(Wrapped.class, 1L).wrapper;
+            assertEquals("v2 new [saved]", wrapper.stamp + " " + wrapper.content.deferredText + " " + new ArrayList<>(wrapper.content.storedValues));
+        });
+    }
+
+    /** The collection of the embeddable is not written again. A value changed there is not saved, as without wrapping. */
+    @Test
+    public void testChangeDeferredEmbeddableAfterWrappingIt() {
+        for (boolean isChangedBefore : List.of(false, true)) {
+            create(wrappedEmf, new Wrapped());
+            inTransaction(wrappedEmf, em -> {
+                Wrapped wrapped = em.find(Wrapped.class, 1L);
+                DeferredText content = wrapped.wrapper.content;
+                if (isChangedBefore) {
+                    content.deferredText = "first";
+                }
+                wrapped.wrap(content);
+                content.deferredText = "new";
+            });
+            wrappedEmf.getCache().evictAll();
+            inTransaction(wrappedEmf, em -> assertEquals(List.of("saved"), new ArrayList<>(em.find(Wrapped.class, 1L).wrapper.content.storedValues)));
+        }
+    }
+
+    /** The collection was changed in place, so nothing has reported it. */
+    @Test
+    public void testChangeCollectionOfDeferredEmbeddableAndWrapIt() {
+        for (boolean isValueChanged : List.of(false, true)) {
+            for (boolean isChangedAfter : List.of(false, true)) {
+                create(wrappedEmf, new Wrapped());
+                inTransaction(wrappedEmf, em -> {
+                    Wrapped wrapped = em.find(Wrapped.class, 1L);
+                    DeferredText content = wrapped.wrapper.content;
+                    content.storedValues.add("added");
+                    if (isValueChanged) {
+                        content.deferredText = "new";
+                    }
+                    wrapped.wrap(content);
+                    if (isChangedAfter) {
+                        content.deferredText = "later";
+                    }
+                });
+                wrappedEmf.getCache().evictAll();
+                String message = "value " + isValueChanged + ", after " + isChangedAfter;
+                inTransaction(wrappedEmf, em -> assertEquals(message, List.of("added", "saved"),
+                        em.find(Wrapped.class, 1L).wrapper.content.storedValues.stream().sorted().toList()));
+            }
+        }
+    }
+
     private static Inner innerWithList(List<String> list) {
         Inner inner = new Inner();
         inner.list = list;
@@ -1926,6 +2053,7 @@ public class TestEmbeddableCollectionChanges {
         delete(shapeEmf, "EmbColShape");
         delete(trackedShapeEmf, "EmbColShape");
         delete(keyedEmf, "EmbColKeyed");
+        delete(wrappedEmf, "EmbColWrapped");
         // A failed test can leave items without an owner.
         delete(directEmf, "EmbColItem");
     }
