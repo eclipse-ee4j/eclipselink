@@ -214,9 +214,13 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
         // now let's do some house keeping.
         DatabaseMapping mapping = changeRecord.getMapping();
         OptimisticLockingPolicy olp = getDescriptor().getOptimisticLockingPolicy();
-        if (olp != null && !DescriptorHelper.isExcludedFromVersioning(mapping)) {
+        if (olp != null){
             if ((olp.shouldUpdateVersionOnOwnedMappingChange() && mapping.isOwned()) || (olp.shouldUpdateVersionOnMappingChange())){
-                this.shouldModifyVersionField = true;  // must update version field when owned mapping changes
+                if (!DescriptorHelper.isExcludedFromVersioning(mapping)) {
+                    this.shouldModifyVersionField = true;  // must update version field when owned mapping changes
+                } else {
+                    checkVersionField();
+                }
             }
         }
     }
@@ -685,6 +689,24 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
             // This flag is set to indicate that the change set WILL have changes.
             this.hasVersionChange = true;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * The version has to be checked, but the change does not increment it by itself.
+     */
+    public void checkVersionField() {
+        if (this.shouldModifyVersionField == null) {
+            this.shouldModifyVersionField = Boolean.FALSE;
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the version was written in this transaction, by an insert or an increment.
+     */
+    public boolean hasWrittenVersion() {
+        return this.isNew || this.writeLockValue != null;
     }
 
     /**

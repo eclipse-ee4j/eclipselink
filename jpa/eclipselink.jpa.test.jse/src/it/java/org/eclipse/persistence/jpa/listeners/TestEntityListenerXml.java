@@ -35,7 +35,11 @@ import org.eclipse.persistence.jpa.listeners.model.ListenerModels.Book;
 import org.eclipse.persistence.jpa.listeners.model.ListenerModels.BridgeListener;
 import org.eclipse.persistence.jpa.listeners.model.ListenerModels.CombinedListener;
 import org.eclipse.persistence.jpa.listeners.model.ListenerModels.DeclaredListener;
+import org.eclipse.persistence.jpa.listeners.model.ListenerModels.DerivedListener;
+import org.eclipse.persistence.jpa.listeners.model.ListenerModels.HierarchyListener;
 import org.eclipse.persistence.jpa.listeners.model.ListenerModels.Magazine;
+import org.eclipse.persistence.jpa.listeners.model.ListenerModels.MismatchListener;
+import org.eclipse.persistence.jpa.listeners.model.ListenerModels.Novel;
 import org.eclipse.persistence.jpa.listeners.model.ListenerModels.OverloadedListener;
 import org.eclipse.persistence.jpa.listeners.model.ListenerModels.SeveralListener;
 import org.eclipse.persistence.logging.AbstractSessionLog;
@@ -51,6 +55,8 @@ import static org.junit.Assert.assertTrue;
 
 /** Entity listeners declared in persistence.xml, and their callback methods declared in orm.xml. */
 public class TestEntityListenerXml {
+
+    private static final String NOVEL = "<class>" + Novel.class.getName() + "</class>";
 
     private Path directory;
 
@@ -154,6 +160,81 @@ public class TestEntityListenerXml {
     }
 
     @Test
+    public void testTwoMethodsOfTheListenerHierarchyWithTheSameParameterTypeAreRejected() {
+        assertInvalid("", listener(DerivedListener.class, "<pre-persist method-name=\"base\"/><pre-persist method-name=\"derived\"/>"),
+                ValidationException.MULTIPLE_CALLBACK_METHODS_DEFINED);
+    }
+
+    /** The type of the entity counts, not the class that declares the listener. */
+    @Test
+    public void testOverloadsForSubclass() throws Exception {
+        String callbacks = "<pre-persist method-name=\"onPersist\"/>";
+        for (String orm : List.of(listener(HierarchyListener.class, callbacks), entity(Book.class, "", HierarchyListener.class, callbacks))) {
+            run(NOVEL, orm, Map.of(), factory -> {
+                persist(factory, new Book());
+                assertCalls("hierarchy-book", "hierarchy-post-book");
+                persist(factory, new Novel());
+                assertCallsInAnyOrder("hierarchy-book", "hierarchy-novel", "hierarchy-post-book", "hierarchy-post-novel");
+            });
+        }
+    }
+
+    @Test
+    public void testMethodWithoutApplicableEntityIsRejected() throws Exception {
+        String text = "<pre-persist method-name=\"text\"/>";
+        String magazine = "<pre-persist method-name=\"magazine\"/>";
+        int errorCode = ValidationException.INVALID_ENTITY_LISTENER_CALLBACK_METHOD_ARGUMENTS;
+        assertInvalid("", listener(MismatchListener.class, text), errorCode);
+        assertInvalid("", entity(Book.class, "", MismatchListener.class, text), errorCode);
+        assertInvalid("", entity(Book.class, "", MismatchListener.class, magazine), errorCode);
+        run("", listener(MismatchListener.class, magazine), Map.of(), factory -> {
+            persist(factory, new Book());
+            assertCalls();
+            persist(factory, new Magazine());
+            assertCalls("mismatch-magazine");
+        });
+    }
+
+    /** metadata-complete of an entity covers the annotations of the entity, not those of the listener. */
+    @Test
+    public void testListenerInPersistenceXmlWithCompleteEntity() throws Exception {
+        String complete = " metadata-complete=\"true\" access=\"FIELD\"";
+        run(element(DeclaredListener.class), entity(Book.class, complete, null, ""), Map.of(), factory -> {
+            assertCalls("declared-created");
+            persist(factory, new Book());
+            assertCallsInAnyOrder("declared-any", "declared-book");
+        });
+        // The same with callback methods of the listener in XML.
+        String callbacks = "<pre-persist method-name=\"xml\"/>";
+        run(element(CombinedListener.class), entity(Book.class, complete, CombinedListener.class, callbacks), Map.of(), factory -> {
+            persist(factory, new Book());
+            assertPersistCalls("combined-other", "combined-post", "combined-xml");
+        });
+    }
+
+    @Test
+    public void testListenerInPersistenceXmlAndMappingFile() throws Exception {
+        String callbacks = "<pre-persist method-name=\"xml\"/>";
+        for (String orm : List.of(listener(CombinedListener.class, callbacks), entity(Book.class, "", CombinedListener.class, callbacks))) {
+            run(NOVEL + element(CombinedListener.class), orm, Map.of(), factory -> {
+                for (Book book : List.of(new Book(), new Novel())) {
+                    persist(factory, book);
+                    assertPersistCalls("combined-other", "combined-post", "combined-xml");
+                }
+                persist(factory, new Magazine());
+                assertPersistCalls("combined-other");
+            });
+        }
+        // The default listener of the mapping file is excluded, the listener of persistence.xml is not a default listener.
+        String orm = listener(CombinedListener.class, callbacks).replace("</entity-mappings>",
+                "<entity class=\"" + Book.class.getName() + "\"><exclude-default-listeners/></entity></entity-mappings>");
+        run(element(CombinedListener.class), orm, Map.of(), factory -> {
+            persist(factory, new Book());
+            assertPersistCalls("combined-other", "combined-post", "combined-xml");
+        });
+    }
+
+    @Test
     public void testMissingMethodIsRejected() {
         assertInvalid("", listener(SeveralListener.class, "<pre-persist method-name=\"first\"/><pre-persist method-name=\"missing\"/>"),
                 ValidationException.INVALID_CALLBACK_METHOD);
@@ -222,6 +303,14 @@ public class TestEntityListenerXml {
                 + "</entity-listeners></persistence-unit-defaults></persistence-unit-metadata></entity-mappings>";
     }
 
+    private static String entity(Class<?> entity, String attributes, Class<?> listener, String callbacks) {
+        return "<entity-mappings xmlns=\"https://jakarta.ee/xml/ns/persistence/orm\" version=\"4.0\">"
+                + "<entity class=\"" + entity.getName() + "\"" + attributes + ">"
+                + (listener == null ? "" : "<entity-listeners><entity-listener class=\"" + listener.getName() + "\">" + callbacks
+                        + "</entity-listener></entity-listeners>")
+                + "<attributes><id name=\"id\"/></attributes></entity></entity-mappings>";
+    }
+
     private static void persist(EntityManagerFactory factory, Object entity) {
         try (EntityManager em = factory.createEntityManager()) {
             em.getTransaction().begin();
@@ -240,6 +329,12 @@ public class TestEntityListenerXml {
     private static void assertCallsInAnyOrder(String... calls) {
         assertEquals(List.of(calls), ListenerModels.CALLS.stream().sorted().toList());
         ListenerModels.CALLS.clear();
+    }
+
+    /** The calls without those for the entity manager. */
+    private static void assertPersistCalls(String... calls) {
+        ListenerModels.CALLS.removeIf(call -> call.startsWith("combined-manager"));
+        assertCallsInAnyOrder(calls);
     }
 
     private void assertInvalid(String unitElements, String orm, int errorCode) {

@@ -18,9 +18,11 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import jakarta.persistence.EntityAgent;
+import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.OptimisticLockException;
@@ -93,13 +95,17 @@ public class TestExcludeFromVersioning {
                 set(target, "id", id);
                 em.persist(target);
             }
-            Object entity = create(record);
-            set(entity, "id", 1L);
-            set(entity, "name", "name");
-            set(entity, "place", place("city", "hint"));
-            set(entity, "hiddenPlace", place("city", "hint"));
-            em.persist(entity);
+            persistRecord(em);
         });
+    }
+
+    private void persistRecord(EntityManager em) {
+        Object entity = create(record);
+        set(entity, "id", 1L);
+        set(entity, "name", "name");
+        set(entity, "place", place("city", "hint"));
+        set(entity, "hiddenPlace", place("city", "hint"));
+        em.persist(entity);
     }
 
     @After
@@ -197,6 +203,86 @@ public class TestExcludeFromVersioning {
             set(entity, "note", "first");
         }));
         assertTrue(String.valueOf(failure.getCause()), failure.getCause() instanceof OptimisticLockException);
+    }
+
+    /** The version is checked for a change that does not increment it. */
+    @Test
+    public void testConcurrentChangeIsDetectedWithAnyExcludedAttribute() {
+        for (String attribute : excludedChanges(null).keySet()) {
+            int version = version();
+            String before = state(attribute);
+            RollbackException failure = assertThrows(attribute, RollbackException.class, () -> factory.runInTransaction(first -> {
+                Object entity = first.find(record, 1L);
+                state(entity);
+                factory.runInTransaction(second -> set(second.find(record, 1L), "name", "second " + attribute));
+                excludedChanges(first.find(item, 1L)).get(attribute).accept(entity);
+            }));
+            assertTrue(attribute + ": " + failure.getCause(), failure.getCause() instanceof OptimisticLockException);
+            assertEquals(attribute, version + 1, version());
+            assertEquals(attribute, before, state(attribute));
+        }
+    }
+
+    /** Another locked entity must not switch off the version check or the increment. */
+    @Test
+    public void testLockOfAnotherEntity() {
+        RollbackException failure = assertThrows(RollbackException.class, () -> factory.runInTransaction(first -> {
+            Object entity = first.find(record, 1L);
+            first.find(item, 1L, LockModeType.OPTIMISTIC);
+            factory.runInTransaction(second -> set(second.find(record, 1L), "name", "second"));
+            add(entity, "nicknames", "first");
+        }));
+        assertTrue(String.valueOf(failure.getCause()), failure.getCause() instanceof OptimisticLockException);
+        int version = version();
+        factory.runInTransaction(em -> {
+            em.find(item, 1L, LockModeType.OPTIMISTIC);
+            add(em.find(record, 1L), "tags", "changed");
+        });
+        assertEquals(version + 1, version());
+    }
+
+    /** A flush of changes that don't increment the version must not hide a later change or lock that does. */
+    @Test
+    public void testFlushOfExcludedAttribute() {
+        for (String attribute : excludedChanges(null).keySet()) {
+            for (LockModeType lock : List.of(LockModeType.NONE, LockModeType.OPTIMISTIC)) {
+                afterFlush(attribute, lock, 1, (em, entity) -> set(entity, "name", "changed"));
+                afterFlush(attribute, lock, 1, (em, entity) -> add(entity, "tags", "changed"));
+                afterFlush(attribute, lock, 1, (em, entity) -> em.lock(entity, LockModeType.OPTIMISTIC_FORCE_INCREMENT));
+                afterFlush(attribute, lock, 0, (em, entity) -> { });
+            }
+        }
+    }
+
+    private void afterFlush(String attribute, LockModeType lock, int increment, BiConsumer<EntityManager, Object> change) {
+        factory.runInTransaction(em -> em.remove(em.find(record, 1L)));
+        factory.runInTransaction(this::persistRecord);
+        int version = version();
+        String before = state(attribute);
+        factory.runInTransaction(em -> {
+            Object entity = em.find(record, 1L, lock);
+            excludedChanges(em.find(item, 2L)).get(attribute).accept(entity);
+            em.flush();
+            change.accept(em, entity);
+        });
+        assertTrue(attribute + " was not written", !before.equals(state(attribute)));
+        assertEquals(attribute + " with " + lock, version + increment, version());
+    }
+
+    /** One increment in a transaction is enough for a locked entity. */
+    @Test
+    public void testFlushOfVersionedAttribute() {
+        for (LockModeType lock : List.of(LockModeType.OPTIMISTIC, LockModeType.OPTIMISTIC_FORCE_INCREMENT)) {
+            int version = version();
+            factory.runInTransaction(em -> {
+                Object entity = em.find(record, 1L, lock);
+                set(entity, "name", "first " + lock);
+                em.flush();
+                set(entity, "name", "second " + lock);
+                add(entity, "nicknames", "second " + lock);
+            });
+            assertEquals(lock.name(), version + 1, version());
+        }
     }
 
     /** The defaults of a mapping element in orm.xml apply instead of the annotations of the attribute. */

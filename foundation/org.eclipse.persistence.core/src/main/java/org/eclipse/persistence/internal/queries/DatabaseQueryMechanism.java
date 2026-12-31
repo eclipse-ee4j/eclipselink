@@ -1217,11 +1217,13 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
             // Update the write lock field if required.
             if (lockingPolicy != null) {
                 lockingPolicy.addLockValuesToTranslationRow(writeQuery);
-                // Do not lock an object that has previously been optimistically locked within the RWUoW
+                // Do not lock an object that has previously been optimistically locked within the RWUoW,
+                // unless an earlier flush wrote only changes that don't increment the version
                 boolean existingOptimisticLock = false;
                 if (session instanceof RepeatableWriteUnitOfWork uow) {
                     if (uow.getOptimisticReadLockObjects().get(object) != null && uow.getCumulativeUOWChangeSet() != null
-                            && uow.getCumulativeUOWChangeSet().getObjectChangeSetForClone(object) != null) {
+                            && uow.getCumulativeUOWChangeSet().getObjectChangeSetForClone(object) instanceof ObjectChangeSet flushedChanges
+                            && flushedChanges.hasWrittenVersion()) {
                         existingOptimisticLock = true;
                     }
                 }

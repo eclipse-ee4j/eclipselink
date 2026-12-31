@@ -44,6 +44,10 @@ public final class ListenerModels {
         public int id;
     }
 
+    @Entity(name = "ListenerNovel")
+    public static class Novel extends Book {
+    }
+
     /** Has no EntityListener annotation, persistence.xml declares it. */
     public static class DeclaredListener {
         @PrePersist
@@ -78,6 +82,50 @@ public final class ListenerModels {
 
         void onPersist() {
             throw new AssertionError("not a callback method");
+        }
+    }
+
+    /** Overloads for an entity and its subclass. */
+    public static class HierarchyListener {
+        void onPersist(Book book) {
+            CALLS.add("hierarchy-book");
+        }
+
+        void onPersist(Novel novel) {
+            CALLS.add("hierarchy-novel");
+        }
+
+        @PostPersist
+        void persisted(Book book) {
+            CALLS.add("hierarchy-post-book");
+        }
+
+        @PostPersist
+        void persisted(Novel novel) {
+            CALLS.add("hierarchy-post-novel");
+        }
+    }
+
+    /** No entity can be passed to the first method. */
+    public static class MismatchListener {
+        void text(String text) {
+            throw new AssertionError("not a callback method");
+        }
+
+        void magazine(Magazine magazine) {
+            CALLS.add("mismatch-magazine");
+        }
+    }
+
+    public static class BaseListener {
+        void base(Book book) {
+            CALLS.add("base");
+        }
+    }
+
+    public static class DerivedListener extends BaseListener {
+        void derived(Book book) {
+            CALLS.add("derived");
         }
     }
 

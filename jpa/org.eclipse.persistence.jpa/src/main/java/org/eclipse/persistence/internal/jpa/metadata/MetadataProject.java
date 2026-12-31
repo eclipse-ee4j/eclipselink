@@ -351,6 +351,10 @@ public class MetadataProject {
     // processed once for each entity it applies to.
     private final Set<Map.Entry<String, Method>> m_ignoredCallbacks = new HashSet<>();
 
+    // Classes declared as entity listeners by the persistence unit or by
+    // their EntityListener annotation.
+    private final Set<String> m_unitListeners = new HashSet<>();
+
     // The package accessors for this project
     private Map<String, PackageAccessor> m_packageAccessors;
 
@@ -484,6 +488,22 @@ public class MetadataProject {
         if (converterAccessor.shouldOverride(m_converterAccessors.get(converterAccessor.getIdentifier()))) {
             m_converterAccessors.put(converterAccessor.getIdentifier(), converterAccessor);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Add a class declared as an entity listener by the persistence unit or by
+     * its EntityListener annotation.
+     */
+    public void addUnitListener(String className) {
+        m_unitListeners.add(className);
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public boolean isUnitListener(String className) {
+        return m_unitListeners.contains(className);
     }
 
     /**

@@ -55,6 +55,7 @@ import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
 
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
@@ -105,6 +106,8 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     protected EntityListener m_listener;
     private int m_listenerType;
     private String m_className;
+    private ClassLoader m_loader;
+    private boolean m_isDefaultListener;
     private List<String> m_postCreate = new ArrayList<>();
     private List<String> m_postDelete = new ArrayList<>();
     private List<String> m_postInsert = new ArrayList<>();
@@ -506,6 +509,8 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
         if (m_entityListenerClass == null) {
             m_entityListenerClass = getMetadataFactory().getMetadataClass(m_className);
         }
+        m_loader = loader;
+        m_isDefaultListener = isDefaultListener;
         JPAEntityListenerHolder holder = new JPAEntityListenerHolder();
         holder.setIsDefaultListener(isDefaultListener);
         holder.listenerType = m_listenerType;
@@ -527,36 +532,69 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
     }
 
     /**
-     * INTERNAL:
-     * Validate callbacks for every parameter type, registering only
-     * callbacks compatible with the entity currently being processed.
-     */
-    private void processCallbackMethod(String event, Method method,
-            Map<Class<?>, EntityListener<?>> otherEntityListeners, Consumer<Method> register) {
-        Class<?>[] parameters = method.getParameterTypes();
-        if (!(m_listener instanceof EntityClassListener) && parameters.length == 1
-                && !parameters[0].isPrimitive()
-                && !parameters[0].isAssignableFrom(m_listener.getEntityClass())) {
-            // Shared listeners may declare callbacks for unrelated entity types.
-            // Validate their modifiers and duplicate event/type declarations too,
-            // but do not register them for the entity currently being processed.
-            otherEntityListeners.computeIfAbsent(parameters[0],
-                    type -> new EntityListener<>(m_listener.getListenerClass(), type))
-                    .addEventMethod(event, method);
-        } else {
-            register.accept(method);
-        }
-    }
-
-    /**
-     * The metadata-complete flag of an entity covers the annotations of that
-     * class, not those of the listeners declared by module and package descriptors.
+     * The metadata-complete flag of an entity covers the annotations of that class, not
+     * those of the listeners declared by the persistence unit, its modules and packages.
      */
     private boolean isCallback(MetadataMethod method, String annotation, ClassAccessor classAccessor) {
-        if (m_listenerType == JPAEntityListenerHolder.PACKAGE_LISTENER && !getProject().isXMLMappingMetadataComplete()) {
+        if (!(m_listener instanceof EntityClassListener) && !getProject().isXMLMappingMetadataComplete()
+                && (m_listenerType != JPAEntityListenerHolder.DECLARED_LISTENER || getProject().isUnitListener(getListenerClassName()))) {
             return method.isAnnotationPresent(annotation);
         }
         return method.isAnnotationPresent(annotation, classAccessor);
+    }
+
+    /**
+     * Whether an entity the listener applies to can be passed to the method. A listener
+     * applies to the class it is declared on and its subclasses, or to all entities.
+     */
+    private boolean isApplicable(Method method, ClassAccessor classAccessor) {
+        if (method.getParameterCount() != 1) {
+            return false;
+        }
+        Class<?> parameter = method.getParameterTypes()[0];
+        if (parameter.isAssignableFrom(m_listener.getEntityClass())) {
+            return true;
+        }
+        boolean allEntities = m_isDefaultListener || m_listenerType != JPAEntityListenerHolder.DECLARED_LISTENER;
+        if (allEntities && getProject().getEntityAccessor(parameter.getName()) != null) {
+            return true;
+        }
+        Class<?> declaringClass = allEntities ? Object.class : getClass(classAccessor.getJavaClass(), m_loader);
+        for (EntityAccessor accessor : getProject().getEntityAccessors()) {
+            Class<?> entityClass = getClass(accessor.getJavaClass(), m_loader);
+            if (parameter.isAssignableFrom(entityClass) && declaringClass.isAssignableFrom(entityClass)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Find the methods named in XML for an event. An entity listener needs one for an entity it
+     * applies to, and has only one for a parameter type, also together with its superclasses.
+     */
+    private Set<Method> getXMLMethods(List<String> methodNames, Method[] methods, ClassAccessor classAccessor) {
+        Set<Method> eventMethods = new LinkedHashSet<>();
+        Map<Class<?>, Method> methodsByType = new HashMap<>();
+        for (String methodName : methodNames) {
+            Collection<Method> namedMethods = getCallbackMethods(methodName, methods);
+            if (!(m_listener instanceof EntityClassListener)) {
+                if (namedMethods.stream().noneMatch(method -> isApplicable(method, classAccessor))) {
+                    Method method = namedMethods.iterator().next();
+                    throw ValidationException.invalidEntityListenerCallbackMethodArguments(m_listener.getEntityClass(),
+                            method.getParameterCount() == 0 ? null : method.getParameterTypes()[0], m_listener.getListenerClass(), methodName);
+                }
+                for (Method method : namedMethods) {
+                    Method existing = methodsByType.putIfAbsent(method.getParameterTypes()[0], method);
+                    if (existing != null && !existing.equals(method)) {
+                        throw ValidationException.multipleLifecycleCallbackMethodsForSameLifecycleEvent(
+                                m_listener.getListenerClass(), method, existing);
+                    }
+                }
+            }
+            eventMethods.addAll(namedMethods);
+        }
+        return eventMethods;
     }
 
     /**
@@ -581,18 +619,12 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
                 new Callback(JPA_PRE_PERSIST, m_prePersist, this::setPrePersist),
                 new Callback(JPA_PRE_REMOVE, m_preRemove, this::setPreRemove),
                 new Callback(JPA_PRE_UPDATE, m_preUpdate, this::setPreUpdate));
-        Map<Class<?>, EntityListener<?>> otherEntityListeners = new HashMap<>();
 
         // 1 - Set the XML specified methods first.
         Map<String, Set<Method>> xmlMethods = new HashMap<>();
         for (Callback callback : callbacks) {
-            Set<Method> eventMethods = new LinkedHashSet<>();
-            for (String methodName : callback.methodNames()) {
-                eventMethods.addAll(getCallbackMethods(methodName, methods));
-            }
-            for (Method method : eventMethods) {
-                processCallbackMethod(callback.event(), method, otherEntityListeners, callback.register());
-            }
+            Set<Method> eventMethods = getXMLMethods(callback.methodNames(), methods, classAccessor);
+            eventMethods.forEach(callback.register());
             xmlMethods.put(callback.event(), eventMethods);
         }
 
@@ -610,7 +642,7 @@ public class EntityListenerMetadata extends ORMetadata implements Cloneable {
                     for (Callback callback : callbacks) {
                         if (isCallback(metadataMethod, callback.event(), classAccessor)
                                 && !isOverriddenInXML(callback.event(), method, xmlMethods.get(callback.event()))) {
-                            processCallbackMethod(callback.event(), method, otherEntityListeners, callback.register());
+                            callback.register().accept(method);
                         }
                     }
                 }

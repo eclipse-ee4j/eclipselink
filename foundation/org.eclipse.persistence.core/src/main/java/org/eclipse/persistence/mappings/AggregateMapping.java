@@ -1240,16 +1240,19 @@ public abstract class AggregateMapping extends DatabaseMapping {
     }
 
     /**
-     * No field of the entity changes, but the version does, as it does for a collection of the entity,
-     * unless the record or what changed in it is excluded from versioning.
+     * No field of the entity changes, but the version does, as it does for a collection of the entity.
+     * It is only checked if the record or what changed in it is excluded from versioning.
      */
     private void updateVersionOfRecordOwner(ObjectChangeSet changes, ObjectChangeSet recordChanges) {
         OptimisticLockingPolicy lockingPolicy = changes.getDescriptor().getOptimisticLockingPolicy();
-        if (lockingPolicy != null && lockingPolicy.shouldUpdateVersionOnOwnedMappingChange()
-                && !DescriptorHelper.isExcludedFromVersioning(this)
-                && (recordChanges == null || recordChanges.getChanges().isEmpty()
-                        || DescriptorHelper.hasVersionedChanges(recordChanges, getReferenceDescriptor()))) {
-            changes.setShouldModifyVersionField(Boolean.TRUE);
+        if (lockingPolicy != null && lockingPolicy.shouldUpdateVersionOnOwnedMappingChange()) {
+            if (!DescriptorHelper.isExcludedFromVersioning(this)
+                    && (recordChanges == null || recordChanges.getChanges().isEmpty()
+                            || DescriptorHelper.hasVersionedChanges(recordChanges, getReferenceDescriptor()))) {
+                changes.setShouldModifyVersionField(Boolean.TRUE);
+            } else {
+                changes.checkVersionField();
+            }
         }
     }
 

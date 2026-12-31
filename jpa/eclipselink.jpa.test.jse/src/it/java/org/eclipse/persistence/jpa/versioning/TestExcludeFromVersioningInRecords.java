@@ -13,6 +13,7 @@ package org.eclipse.persistence.jpa.versioning;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import jakarta.persistence.CollectionTable;
@@ -23,6 +24,10 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.ExcludedFromVersioning;
 import jakarta.persistence.Id;
+import jakarta.persistence.LockModeType;
+import jakarta.persistence.OptimisticLockException;
+import jakarta.persistence.RollbackException;
+import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
@@ -34,6 +39,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /** {@code @ExcludedFromVersioning} on embedded records and on collections inside them, in woven entities. */
@@ -61,6 +67,7 @@ public class TestExcludeFromVersioningInRecords {
     }
 
     @Entity(name = "ExcludedInRecords")
+    @Table(name = "EVR_OWNER")
     public static class Owner {
         @Id
         private long id;
@@ -154,6 +161,41 @@ public class TestExcludeFromVersioningInRecords {
             owner.setOuter(owner.getOuter().withText("changed"));
             owner.getOuter().hidden().add("x");
         });
+    }
+
+    /** The version is checked for a change that does not increment it. */
+    @Test
+    public void testConcurrentChange() {
+        Map<String, Consumer<Owner>> changes = Map.of(
+                "excluded record", owner -> owner.getExcluded().labels().add("x"),
+                "excluded collection", owner -> owner.getOuter().hidden().add("x"),
+                "excluded collection of a nested record", owner -> owner.getOuter().inner().hidden().add("x"));
+        changes.forEach((name, change) -> {
+            RollbackException failure = assertThrows(name, RollbackException.class, () -> this.emf.runInTransaction(first -> {
+                Owner owner = first.find(Owner.class, this.id);
+                this.emf.runInTransaction(second -> second.createNativeQuery("UPDATE EVR_OWNER SET VERSION = VERSION + 1 WHERE ID = " + this.id)
+                        .executeUpdate());
+                change.accept(owner);
+            }));
+            assertTrue(name + ": " + failure.getCause(), failure.getCause() instanceof OptimisticLockException);
+            this.emf.getCache().evictAll();
+        });
+        check(0, "[] [] [] [] []", owner -> { });
+    }
+
+    @Test
+    public void testFlushOfExcludedCollection() {
+        for (LockModeType lock : List.of(LockModeType.NONE, LockModeType.OPTIMISTIC)) {
+            int version = this.emf.callInTransaction(em -> em.find(Owner.class, this.id).getVersion());
+            this.emf.runInTransaction(em -> {
+                Owner owner = em.find(Owner.class, this.id, lock);
+                owner.getOuter().hidden().add("x");
+                em.flush();
+                owner.getOuter().shown().add("x");
+            });
+            this.emf.getCache().evictAll();
+            assertEquals(lock.name(), version + 1, (int) this.emf.callInTransaction(em -> em.find(Owner.class, this.id).getVersion()));
+        }
     }
 
     private void check(int increment, String expected, Consumer<Owner> change) {
