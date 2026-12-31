@@ -11,7 +11,6 @@
  */
 package org.eclipse.persistence.internal.jpa;
 
-import java.text.Collator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -20,7 +19,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -36,6 +34,7 @@ import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.CMPPolicy;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorQueryManager;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
@@ -127,6 +126,12 @@ final class MultipleIdFind {
         ReadObjectQuery query = descriptor.getQueryManager().getReadObjectQuery();
         if (query == null) {
             return false;
+        }
+        // A fresh batch query inherits defaults even when this read explicitly disabled them.
+        if (query.getQueryTimeout() == DescriptorQueryManager.NoTimeout
+                && (descriptor.getQueryManager().getQueryTimeout() > 0
+                    || (session != null && session.getQueryTimeoutDefault() > 0))) {
+            return true;
         }
         if (query.getQueryTimeout() > 0 && (query.getQueryTimeout() != descriptor.getQueryManager().getQueryTimeout()
                 || query.getQueryTimeoutUnit() != descriptor.getQueryManager().getQueryTimeoutUnit())) {
@@ -407,19 +412,11 @@ final class MultipleIdFind {
             }
         }
         boolean unmatchedDatabaseEquality = found.size() > usedFoundKeys.size();
-        Set<Object> claimed = new HashSet<>(byRequestedKey.keySet());
-        Collator candidates = null;
         for (Object key : misses) {
             if (byRequestedKey.containsKey(key)) {
                 continue;
             }
-            if (candidates == null && !unmatchedDatabaseEquality && !claimed.isEmpty()
-                    && (key instanceof CacheId || key instanceof String || key instanceof Character)) {
-                candidates = Collator.getInstance(Locale.ROOT);
-                candidates.setStrength(Collator.PRIMARY);
-            }
-            // The comparison only selects a database read. It does not assign another key's row.
-            Object value = unmatchedDatabaseEquality || possibleAlias(key, claimed, candidates)
+            Object value = unmatchedDatabaseEquality || possibleAlias(key, usedFoundKeys)
                     ? readOne(session, descriptor, key, lockMode, properties, executor)
                     : null;
             if (value != null) {
@@ -521,19 +518,19 @@ final class MultipleIdFind {
     }
 
     /** Candidates for a second read. Database equality still decides the row. */
-    private static boolean possibleAlias(Object key, Set<Object> claimed, Collator candidates) {
-        if (candidates == null) {
-            return false;
+    private static boolean possibleAlias(Object key, Set<Object> claimed) {
+        if (!(key instanceof CacheId)) {
+            return !claimed.isEmpty() && (key instanceof String || key instanceof Character);
         }
         for (Object candidate : claimed) {
-            if (couldMatch(key, candidate, candidates)) {
+            if (couldMatch(key, candidate)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean couldMatch(Object key, Object candidate, Collator candidates) {
+    private static boolean couldMatch(Object key, Object candidate) {
         if (key instanceof CacheId id && candidate instanceof CacheId other) {
             Object[] left = id.getPrimaryKey();
             Object[] right = other.getPrimaryKey();
@@ -541,7 +538,7 @@ final class MultipleIdFind {
                 return false;
             }
             for (int index = 0; index < left.length; index++) {
-                if (!couldMatch(left[index], right[index], candidates)) {
+                if (!couldMatch(left[index], right[index])) {
                     return false;
                 }
             }
@@ -549,9 +546,8 @@ final class MultipleIdFind {
         }
         if ((key instanceof String || key instanceof Character)
                 && (candidate instanceof String || candidate instanceof Character)) {
-            String left = key.toString().stripTrailing();
-            String right = candidate.toString().stripTrailing();
-            return left.equalsIgnoreCase(right) || candidates.compare(left, right) == 0;
+            // Only the database can rule out equivalent spellings under its column collation.
+            return true;
         }
         return sameDatabaseKey(key, candidate);
     }

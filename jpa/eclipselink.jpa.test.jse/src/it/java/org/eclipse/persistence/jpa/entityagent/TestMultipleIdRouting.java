@@ -186,12 +186,23 @@ public class TestMultipleIdRouting {
 
     @Test
     public void descriptorTimeout() {
+        checkTimeout(0, 6);
+    }
+
+    @Test
+    public void disabledReadTimeoutOverridesDescriptor() {
+        checkTimeout(6, 0);
+    }
+
+    private void checkTimeout(int defaultTimeout, int readTimeout) {
         start(false);
         ServerSession session = factory.unwrap(ServerSession.class);
         var descriptor = session.getDescriptor(RoutingItem.class);
+        descriptor.getQueryManager().setQueryTimeout(defaultTimeout);
+        descriptor.getQueryManager().setQueryTimeoutUnit(TimeUnit.SECONDS);
         ReadObjectQuery query = new ReadObjectQuery(RoutingItem.class);
         query.setSelectionCriteria(descriptor.getObjectBuilder().getPrimaryKeyExpression());
-        query.setQueryTimeout(6);
+        query.setQueryTimeout(readTimeout);
         query.setQueryTimeoutUnit(TimeUnit.SECONDS);
         descriptor.getQueryManager().setReadObjectQuery(query);
         List<Integer> timeouts = new ArrayList<>();
@@ -204,12 +215,12 @@ public class TestMultipleIdRouting {
         try (var agent = factory.createEntityAgent()) {
             agent.setCacheRetrieveMode(CacheRetrieveMode.BYPASS);
             assertNotNull(agent.find(RoutingItem.class, 1));
-            assertEquals(List.of(6), timeouts);
+            assertEquals(List.of(readTimeout), timeouts);
             timeouts.clear();
             assertEquals(2, agent.findMultiple(RoutingItem.class, List.of(1, 2)).size());
             assertFalse(timeouts.isEmpty());
             for (int timeout : timeouts) {
-                assertEquals(6, timeout);
+                assertEquals(readTimeout, timeout);
             }
         }
     }
@@ -271,6 +282,41 @@ public class TestMultipleIdRouting {
     @Test
     public void caseSensitive() throws Exception {
         checkText(false);
+    }
+
+    @Test
+    public void differentSpellingsOfOneTextId() throws Exception {
+        String textName = "text" + UUID.randomUUID();
+        String textUrl = "jdbc:h2:mem:" + textName;
+        String stored = "\u304b\u306a";
+        String alternate = "\u30ab\u30ca";
+        try (Connection connection = DriverManager.getConnection(textUrl, "sa", "");
+                Statement statement = connection.createStatement()) {
+            statement.execute("SET COLLATION JAPANESE STRENGTH PRIMARY");
+            statement.execute("CREATE TABLE R_ROUTE_TEXT (CODE VARCHAR(25) PRIMARY KEY)");
+            statement.execute("INSERT INTO R_ROUTE_TEXT VALUES ('" + stored + "')");
+            try (EntityManagerFactory factory = textFactory(textName, textUrl)) {
+                try (var agent = factory.createEntityAgent()) {
+                    assertEquals(stored, agent.find(RoutingText.class, alternate).code);
+                    var result = agent.findMultiple(RoutingText.class, List.of(stored, alternate, "absent"));
+                    assertEquals(stored, result.get(0).code);
+                    assertNotNull(result.get(1));
+                    assertEquals(stored, result.get(1).code);
+                    assertNull(result.get(2));
+                    assertEquals(stored, agent.getMultiple(RoutingText.class, List.of(alternate, stored)).get(0).code);
+                }
+                try (var em = factory.createEntityManager()) {
+                    var result = em.findMultiple(RoutingText.class, List.of(alternate, stored, "absent"));
+                    assertNotNull(result.get(0));
+                    assertEquals(stored, result.get(0).code);
+                    assertEquals(stored, result.get(1).code);
+                    assertNull(result.get(2));
+                }
+                try (var em = factory.createEntityManager()) {
+                    assertEquals(stored, em.getMultiple(RoutingText.class, List.of(stored, alternate)).get(1).code);
+                }
+            }
+        }
     }
 
     private void checkText(boolean insensitive) throws Exception {

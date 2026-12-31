@@ -354,10 +354,20 @@ public class TestFindMultiple {
             assertTrue(child instanceof AgentSpecialRecord);
             assertEquals("narrow", ((AgentSpecialRecord) child).specialty);
             selects.set(0);
-            AgentCompositeRecord composite = em.findMultiple(AgentCompositeRecord.class,
-                    List.of(new AgentCompositeKey(7, "row"), new AgentCompositeKey(7, "missing"))).get(0);
+            var composite = em.findMultiple(AgentCompositeRecord.class,
+                    List.of(new AgentCompositeKey(7, "row"), new AgentCompositeKey(7, "missing")));
+            // The second key could denote the first row under the column collation.
+            assertEquals(2, selects.get());
+            assertEquals("composite", composite.get(0).label);
+            assertNull(composite.get(1));
+            em.clear();
+            emf.getCache().evictAll();
+            selects.set(0);
+            var differentNumber = em.findMultiple(AgentCompositeRecord.class,
+                    List.of(new AgentCompositeKey(7, "row"), new AgentCompositeKey(8, "missing")));
             assertEquals(1, selects.get());
-            assertEquals("composite", composite.label);
+            assertEquals("composite", differentNumber.get(0).label);
+            assertNull(differentNumber.get(1));
             assertNull(em.findMultiple(AgentCompositeRecord.class, List.of(new AgentCompositeKey(7, "missing"))).get(0));
         } finally {
             unlisten();
