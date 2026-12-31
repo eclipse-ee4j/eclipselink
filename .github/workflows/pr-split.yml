@@ -15,6 +15,8 @@
 #     Doug Clarke - JDK 25 jobs required (issue 3225), developed with assistance from
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #     Sebastien Tardif - split the JPA testapps MySQL job
+#     Doug Clarke - documentation build job (issue 3577), developed with assistance from
+#       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
 # PR check: the maven.yml PR check split into parallel jobs (issue 3181).
@@ -22,7 +24,7 @@
 # It does not affect Jenkins. On a push to master, maven.yml runs one MySQL
 # verify and the OWASP check, and saves the Maven cache this workflow restores.
 # This workflow also runs etc/check-versions.sh. The last job fails unless the
-# build, the version check, the JDK 25 build, and all required test jobs passed.
+# build, the version check, the JDK 25 build, the docs build, and all required test jobs passed.
 #
 #   gh workflow run pr-split.yml --ref my-branch            # tests my-branch of this repository
 #   gh workflow run pr-split.yml -f ref=refs/pull/3173/merge  # tests PR 3173 merged into its target
@@ -42,6 +44,7 @@
 #   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
 #   - JDK: everything runs on JDK 21. JDK 25 gets its own full build and two test jobs (Core LRG on MySQL,
 #     JPA JSE on Derby). All three are required (issue 3225). Every job name says which JDK it uses.
+#   - extra: the documentation books are built (-Pdocs, issue 3577), which maven.yml and Jenkins don't do.
 
 name: PR check
 run-name: PR check - ${{ github.event_name == 'pull_request' && format('PR {0} - {1}', github.event.pull_request.number, github.event.pull_request.title) || format('{0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
@@ -359,6 +362,49 @@ jobs:
           rm -rf ~/.m2/repository/org/eclipse/persistence
           mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests
 
+  # The documentation books (-Pdocs, all but the aggregated Javadoc of docs.api), from the artifacts of the
+  # build job. Catches a book that no longer builds and, through the JPA Extensions book, an exception
+  # resource bundle that disagrees with docs/docs.jpa/src/main/error-codes/error-code-details.adoc.
+  # Runs the error-code generator's own tests too. Required: counted by the last job. Reads the caches
+  # but never saves them.
+  docs:
+    name: Docs (JDK 21)
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.repository || github.repository }}
+          ref: ${{ needs.build.outputs.sha }}
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'zulu'
+          java-version: 21
+      - uses: actions/cache/restore@v6
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/org/eclipse/persistence
+          key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
+          restore-keys: pr-split-m2-
+      - uses: actions/download-artifact@v8
+        with:
+          name: el-m2
+      - name: Restore the installed EclipseLink artifacts
+        run: |
+          rm -rf ~/.m2/repository/org/eclipse/persistence
+          mkdir -p ~/.m2/repository
+          tar -C ~/.m2/repository -xzf el-m2.tgz
+      - name: Build the documentation books
+        # -nsu: never replace the EclipseLink snapshots built above with published ones.
+        run: mvn $MAVEN_ARGS -nsu -Pdocs -f docs/pom.xml -pl '!docs.api' install
+
   # Same check maven.yml runs before its verify. Parallel with the build so a
   # qualifier failure does not wait behind the reactor, and the reactor does not
   # wait behind this check. Reads the Maven caches and does not save them.
@@ -392,7 +438,7 @@ jobs:
 
   summary:
     name: Result
-    needs: [build, test, build-jdk25, versions]
+    needs: [build, test, build-jdk25, versions, docs]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -435,9 +481,10 @@ jobs:
           REF: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
       # Runs whatever happened above, so a failed, cancelled or skipped job can't leave this check green.
       # Jobs that are allowed to fail don't count.
-      - name: Fail unless the build, version check, and all required test jobs passed
+      - name: Fail unless the build, version check, docs, and all required test jobs passed
         if: always()
         run: |
-          echo "build: ${{ needs.build.result }}, versions: ${{ needs.versions.result }}, tests: ${{ needs.test.result }}, build JDK 25: ${{ needs.build-jdk25.result }}"
+          echo "build: ${{ needs.build.result }}, versions: ${{ needs.versions.result }}, tests: ${{ needs.test.result }}, build JDK 25: ${{ needs.build-jdk25.result }}, docs: ${{ needs.docs.result }}"
           test "${{ needs.build.result }}" = success && test "${{ needs.versions.result }}" = success \
-            && test "${{ needs.test.result }}" = success && test "${{ needs.build-jdk25.result }}" = success
+            && test "${{ needs.test.result }}" = success && test "${{ needs.build-jdk25.result }}" = success \
+            && test "${{ needs.docs.result }}" = success

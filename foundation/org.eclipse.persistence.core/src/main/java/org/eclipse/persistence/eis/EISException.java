@@ -12,6 +12,9 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/30/2026 - Doug Clarke
+//       - #3577: print the login class name in 17002,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.eis;
 
 import jakarta.resource.ResourceException;
@@ -209,6 +212,6 @@ public class EISException extends org.eclipse.persistence.exceptions.DatabaseExc
     }
 
     public static EISException incorrectLoginInstanceProvided(Class<?> loginClass) {
-        return createException(new Object[] { loginClass }, INCORRECT_LOGIN_INSTANCE_PROVIDED);
+        return createException(new Object[] { loginClass == null ? null : loginClass.getName() }, INCORRECT_LOGIN_INSTANCE_PROVIDED);
     }
 }
