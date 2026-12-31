@@ -942,11 +942,11 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                             changes.setHasForcedChangesFromCascadeLocking(true);
                         }
                     }
-                } else {
+                } else if (!shouldFailDanglingDelete()) {
                     // Mark as visited so do not need to traverse.
                     visitedNodes.put(object, object);
                 }
-            } else {
+            } else if (!shouldFailDanglingDelete()) {
                 // Mark as visited so do not need to traverse.
                 visitedNodes.put(object, object);
             }
@@ -982,12 +982,18 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
         }
 
-        if (this.shouldDiscoverNewObjects && !changedObjects.isEmpty()) {
+        Map discoverFrom = changedObjects;
+        if (shouldFailDanglingDelete()) {
+            discoverFrom = allObjects;
+        }
+        if (this.shouldDiscoverNewObjects && !discoverFrom.isEmpty()) {
             // Third discover any new objects from the new or changed objects.
-            Map newObjects = new IdentityHashMap(changedObjects.size());
+            // Fail also walks every registered clone so an unchanged holder
+            // of a removed entity is still checked.
+            Map newObjects = new IdentityHashMap(discoverFrom.size());
             // Bug 294259 -  Do not replace the existingObjects list
-            // Iterate over the changed objects only.
-            discoverUnregisteredNewObjects(changedObjects, newObjects, getUnregisteredExistingObjects(), visitedNodes);
+            // Iterate over the changed objects only, or every clone when Fail.
+            discoverUnregisteredNewObjects(discoverFrom, newObjects, getUnregisteredExistingObjects(), visitedNodes);
 
             setUnregisteredNewObjects(newObjects);
             if (assignSequences) {
@@ -3486,6 +3492,21 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
+     * When true, a non-cascade reference to a removed entity fails commit.
+     */
+    public boolean shouldFailDanglingDelete() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Record a removed entity found through a non-cascade mapping.
+     */
+    public void recordDanglingDeleted(Object object) {
+    }
+
+    /**
+     * INTERNAL:
      * Return if the object has been deleted in this unit of work.
      */
     public boolean isObjectDeleted(Object object) {
@@ -4795,6 +4816,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             // It is deleted but reference by a cascade persist mapping, spec seems to state it should be undeleted, but seems wrong.
             // TODO: Reconsider this.
             undeleteObject(object);
+        } else if (!cascadePersist && isObjectDeleted(object) && shouldFailDanglingDelete()) {
+            recordDanglingDeleted(object);
+            return;
         }
 
         // EL Bug 343925 - Add all unregistered objects which are not marked as cascade persist

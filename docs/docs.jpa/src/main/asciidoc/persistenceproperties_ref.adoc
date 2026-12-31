@@ -363,6 +363,7 @@ The following lists the EclipseLink persistence property
 * link:#prop.partitioning[`partitioning`]
 * link:#partitioningcallback[`partitioning.callback`]
 * link:#persistencecontextcloseoncommit[`persistence-context.close-on-commit`]
+* link:#persistencecontextcommitpersistpolicy[`persistence-context.commit-persist-policy`]
 * link:#persistencecontextcommitwithoutpersistrules[`persistence-context.commit-without-persist-rules`]
 * link:#persistencecontextflushmode[`persistence-context.flush-mode`]
 * link:#persistencecontextpersistoncommit[`persistence-context.persist-on-commit`]
@@ -7906,6 +7907,37 @@ propertiesMap.put(PersistenceUnitProperties.PERSISTENCE_CONTEXT_CLOSE_ON_COMMIT,
 "true");
 ----
 
+[[persistencecontextcommitpersistpolicy]]
+
+=== persistence-context.commit-persist-policy
+
+Use the `eclipselink.persistence-context.commit-persist-policy` property
+to select how commit and flush treat a removed entity that is still
+referenced, and a new entity that is not cascade persist.
+
+The `EntityManager` default is `Spec`. A session-acquired repeatable-write
+unit of work defaults to `Explicit`. `commit-without-persist-rules=true`
+selects `Reachability` when this property is unset.
+
+|=======================================================================
+|*Value* |*Description*
+|`Spec` |Jakarta Persistence flush of a managed entity. Cascade persist
+can restore a removed target. A new object without cascade persist is
+rejected.
+|`Explicit` |Keep an explicit remove. Cascade persist does not undelete.
+A new object without cascade persist is still rejected.
+|`Reachability` |Native search. Related new objects are persisted without
+`CascadeType.PERSIST`. An explicit delete stays deleted.
+|`Fail` |Keep an explicit delete, and fail a reference to a removed
+entity when the mapping is not cascade persist.
+|=======================================================================
+
+[source,oac_no_warn]
+----
+<property name="eclipselink.persistence-context.commit-persist-policy"
+value="Explicit"/>
+----
+
 [[persistencecontextcommitwithoutpersistrules]][[TLJPA1003]]
 
 '''''
@@ -7930,12 +7962,12 @@ persistence-context.commit-without-persist-rules_*
 
 |=======================================================================
 |*Value* |*Description*
-|`true` |Cascades Entity life-cycle Persist operations to related
-entities and uses the `CascadeType.PERSIST` settings.
+|`true` |Native reachability. Related new objects are persisted without
+`CascadeType.PERSIST`. An explicit delete stays deleted. The same
+behavior as `commit-persist-policy=Reachability`.
 
-|`false` |(Default) Does not cascase Entitiy life-cycle Persist
-operations to related entities and does not use the
-`CascadeType.PERSIST` settings.
+|`false` |(Default) Uses `CascadeType.PERSIST`. This is
+`commit-persist-policy=Spec` when that property is unset.
 |=======================================================================
 
 [[sthref1126]]
@@ -7960,7 +7992,7 @@ persistence.xml_*
 
 [source,oac_no_warn]
 ----
-<property name="eclipse.persistence-context.commit-without-persist-rules"
+<property name="eclipselink.persistence-context.commit-without-persist-rules"
 value="true"/>
 ----
 

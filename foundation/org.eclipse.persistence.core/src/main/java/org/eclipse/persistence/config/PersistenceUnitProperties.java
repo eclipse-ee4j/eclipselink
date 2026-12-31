@@ -3471,6 +3471,27 @@ public final class PersistenceUnitProperties {
     public static final String PERSISTENCE_CONTEXT_COMMIT_WITHOUT_PERSIST_RULES = "eclipselink.persistence-context.commit-without-persist-rules";
 
     /**
+     * The {@code eclipselink.persistence-context.commit-persist-policy}
+     * property selects how commit and flush treat a removed entity that is
+     * still referenced, and a new entity that is not cascade persist.
+     * {@code commit-without-persist-rules=true} is {@link CommitPersistPolicy#Reachability}
+     * when this property is unset. The {@code EntityManager} default is
+     * {@link CommitPersistPolicy#Spec}. A session-acquired repeatable-write
+     * unit of work defaults to {@link CommitPersistPolicy#Explicit}.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>{@code Spec} (DEFAULT for {@code EntityManager})
+     * <li>{@code Explicit}
+     * <li>{@code Reachability}
+     * <li>{@code Fail}
+     * </ul>
+     *
+     * @see CommitPersistPolicy
+     */
+    public static final String PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY = "eclipselink.persistence-context.commit-persist-policy";
+
+    /**
      * The {@code eclipselink.persistence-context.flush-mode} property configures the EntityManager FlushMode to be set as a
      * persistence property. This can be set to either {@code AUTO} or {@code COMMIT}.
      * <p>
@@ -4355,6 +4376,7 @@ public final class PersistenceUnitProperties {
             PERSISTENCE_CONTEXT_CLOSE_ON_COMMIT,
             PERSISTENCE_CONTEXT_PERSIST_ON_COMMIT,
             PERSISTENCE_CONTEXT_COMMIT_WITHOUT_PERSIST_RULES,
+            PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY,
             VALIDATE_EXISTENCE,
             ORDER_UPDATES,
             FLUSH_CLEAR_CACHE);

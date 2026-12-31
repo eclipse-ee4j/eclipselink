@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,7 +20,9 @@
 //       - 349424: persists during an preCalculateUnitOfWorkChangeSet event are lost
 package org.eclipse.persistence.internal.sessions;
 
+import org.eclipse.persistence.config.CommitPersistPolicy;
 import org.eclipse.persistence.config.FlushClearCache;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -93,6 +96,17 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     protected boolean keepExplicitDelete;
 
+    /**
+     * INTERNAL:
+     * When true, a non-cascade reference to a removed entity fails commit.
+     */
+    protected boolean failDanglingDelete;
+
+    /**
+     * Removed objects found through a non-cascade mapping during one discover walk.
+     */
+    protected transient Set danglingDeletedObjects;
+
     public RepeatableWriteUnitOfWork() {
     }
 
@@ -103,6 +117,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         this.isWithinFlush = false;
         this.discoverUnregisteredNewObjectsWithoutPersist = false;
         this.keepExplicitDelete = true;
+        this.failDanglingDelete = false;
     }
 
     /**
@@ -135,6 +150,44 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     public void setKeepExplicitDelete(boolean keepExplicitDelete) {
         this.keepExplicitDelete = keepExplicitDelete;
+    }
+
+    /**
+     * INTERNAL:
+     * Apply {@link PersistenceUnitProperties#PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY}.
+     */
+    public void applyCommitPersistPolicy(String policy) {
+        String value = PropertiesHandler.getPropertyValue(
+                PersistenceUnitProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, policy);
+        if (CommitPersistPolicy.Explicit.equals(value)) {
+            this.discoverUnregisteredNewObjectsWithoutPersist = false;
+            this.keepExplicitDelete = true;
+            this.failDanglingDelete = false;
+        } else if (CommitPersistPolicy.Reachability.equals(value)) {
+            this.discoverUnregisteredNewObjectsWithoutPersist = true;
+            this.keepExplicitDelete = true;
+            this.failDanglingDelete = false;
+        } else if (CommitPersistPolicy.Fail.equals(value)) {
+            this.discoverUnregisteredNewObjectsWithoutPersist = false;
+            this.keepExplicitDelete = true;
+            this.failDanglingDelete = true;
+        } else {
+            this.discoverUnregisteredNewObjectsWithoutPersist = false;
+            this.keepExplicitDelete = false;
+            this.failDanglingDelete = false;
+        }
+    }
+
+    @Override
+    public boolean shouldFailDanglingDelete() {
+        return this.failDanglingDelete;
+    }
+
+    @Override
+    public void recordDanglingDeleted(Object object) {
+        if (this.danglingDeletedObjects != null && object != null) {
+            this.danglingDeletedObjects.add(object);
+        }
     }
 
     /**
@@ -350,13 +403,25 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             //Bug#438193 : Replace HashSet with IdentityHashSet below for cascadePersistErrors so that the comparison will be by reference and
             //not by equals() which invokes hashCode()
             Set<Object> cascadePersistErrors = new IdentityHashSet();
-            for (Iterator clonesEnum = clones.keySet().iterator(); clonesEnum.hasNext(); ) {
-                discoverAndPersistUnregisteredNewObjects(clonesEnum.next(), false, newObjects, unregisteredExistingObjects, visitedObjects, cascadePersistErrors);
-            }
-            // EL Bug 343925 - Throw IllegalStateException with all unregistered objects which
-            // are not marked with CascadeType.PERSIST after iterating through all mappings.
-            if (!cascadePersistErrors.isEmpty()) {
-                throw new IllegalStateException(ExceptionLocalization.buildMessage("new_object_found_during_commit", cascadePersistErrors.toArray()));
+            this.danglingDeletedObjects = this.failDanglingDelete ? new IdentityHashSet() : null;
+            try {
+                for (Iterator clonesEnum = clones.keySet().iterator(); clonesEnum.hasNext(); ) {
+                    Object clone = clonesEnum.next();
+                    if (this.failDanglingDelete && isObjectDeleted(clone)) {
+                        continue;
+                    }
+                    discoverAndPersistUnregisteredNewObjects(clone, false, newObjects, unregisteredExistingObjects, visitedObjects, cascadePersistErrors);
+                }
+                // EL Bug 343925 - Throw IllegalStateException with all unregistered objects which
+                // are not marked with CascadeType.PERSIST after iterating through all mappings.
+                if (!cascadePersistErrors.isEmpty()) {
+                    throw new IllegalStateException(ExceptionLocalization.buildMessage("new_object_found_during_commit", cascadePersistErrors.toArray()));
+                }
+                if (this.danglingDeletedObjects != null && !this.danglingDeletedObjects.isEmpty()) {
+                    throw new IllegalStateException(ExceptionLocalization.buildMessage("deleted_object_found_during_commit", this.danglingDeletedObjects.toArray()));
+                }
+            } finally {
+                this.danglingDeletedObjects = null;
             }
         }
     }

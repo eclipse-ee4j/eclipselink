@@ -98,6 +98,7 @@ import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
 import org.eclipse.persistence.annotations.CacheKeyType;
+import org.eclipse.persistence.config.CommitPersistPolicy;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.config.ReferenceMode;
@@ -292,6 +293,12 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     protected boolean commitWithoutPersistRules;
 
+    /**
+     * {@link org.eclipse.persistence.config.CommitPersistPolicy} when set.
+     * Null means use {@link #commitWithoutPersistRules}.
+     */
+    protected String commitPersistPolicy;
+
     /** Tracks if this EntityManager should automatically associate with the transaction or not*/
     protected SynchronizationType syncType;
 
@@ -357,8 +364,15 @@ public class EntityManagerImpl implements JpaEntityManager {
             void process(String name, Object value, EntityManagerImpl em) {
                 em.commitWithoutPersistRules = "true".equalsIgnoreCase(getPropertiesHandlerProperty(name, (String)value));
                 if (em.hasActivePersistenceContext()) {
-                    em.extendedPersistenceContext.setDiscoverUnregisteredNewObjectsWithoutPersist(em.commitWithoutPersistRules);
-                    em.extendedPersistenceContext.setKeepExplicitDelete(em.commitWithoutPersistRules);
+                    em.applyCommitPersistFlags(em.extendedPersistenceContext);
+                }
+            }});
+            put(EntityManagerProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, new PropertyProcessor() {
+            @Override
+            void process(String name, Object value, EntityManagerImpl em) {
+                em.commitPersistPolicy = getPropertiesHandlerProperty(name, (String)value);
+                if (em.hasActivePersistenceContext()) {
+                    em.applyCommitPersistFlags(em.extendedPersistenceContext);
                 }
             }});
             put(EntityManagerProperties.VALIDATE_EXISTENCE, new PropertyProcessor() {
@@ -538,6 +552,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         this.flushMode = factory.getFlushMode();
         this.persistOnCommit = factory.getPersistOnCommit();
         this.commitWithoutPersistRules = factory.getCommitWithoutPersistRules();
+        this.commitPersistPolicy = factory.getCommitPersistPolicy();
         this.referenceMode = factory.getReferenceMode();
         this.flushClearCache = factory.getFlushClearCache();
         this.shouldValidateExistence = factory.shouldValidateExistence();
@@ -2487,6 +2502,18 @@ public class EntityManagerImpl implements JpaEntityManager {
         }
     }
 
+    void applyCommitPersistFlags(RepeatableWriteUnitOfWork unitOfWork) {
+        if (this.commitPersistPolicy != null && !this.commitPersistPolicy.isEmpty()) {
+            unitOfWork.applyCommitPersistPolicy(this.commitPersistPolicy);
+            return;
+        }
+        if (this.commitWithoutPersistRules) {
+            unitOfWork.applyCommitPersistPolicy(CommitPersistPolicy.Reachability);
+            return;
+        }
+        unitOfWork.applyCommitPersistPolicy(CommitPersistPolicy.Spec);
+    }
+
     public RepeatableWriteUnitOfWork getActivePersistenceContext(Object txn) {
         // use local uow as it will be local to this EM and not on the txn
         if (this.extendedPersistenceContext == null || !this.extendedPersistenceContext.isActive()) {
@@ -2516,8 +2543,7 @@ public class EntityManagerImpl implements JpaEntityManager {
             factory.bindEntityListener(this.extendedPersistenceContext);
             this.extendedPersistenceContext.setResumeUnitOfWorkOnTransactionCompletion(!this.closeOnCommit);
             this.extendedPersistenceContext.setShouldDiscoverNewObjects(this.persistOnCommit);
-            this.extendedPersistenceContext.setDiscoverUnregisteredNewObjectsWithoutPersist(this.commitWithoutPersistRules);
-            this.extendedPersistenceContext.setKeepExplicitDelete(this.commitWithoutPersistRules);
+            applyCommitPersistFlags(this.extendedPersistenceContext);
             this.extendedPersistenceContext.setFlushClearCache(this.flushClearCache);
             this.extendedPersistenceContext.setShouldValidateExistence(this.shouldValidateExistence);
             this.extendedPersistenceContext.setCommitOrder(this.commitOrder);

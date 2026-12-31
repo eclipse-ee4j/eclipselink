@@ -34,6 +34,7 @@ import org.eclipse.persistence.annotations.IdValidation;
 import org.eclipse.persistence.config.BatchWriting;
 import org.eclipse.persistence.config.CacheType;
 import org.eclipse.persistence.config.CommitOrderType;
+import org.eclipse.persistence.config.CommitPersistPolicy;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.ExclusiveConnectionMode;
 import org.eclipse.persistence.config.FlushClearCache;
@@ -218,6 +219,7 @@ public class PropertiesHandler {
             addProp(new BooleanProp(PersistenceUnitProperties.PERSISTENCE_CONTEXT_CLOSE_ON_COMMIT, "false"));
             addProp(new BooleanProp(PersistenceUnitProperties.PERSISTENCE_CONTEXT_PERSIST_ON_COMMIT, "true"));
             addProp(new BooleanProp(PersistenceUnitProperties.PERSISTENCE_CONTEXT_COMMIT_WITHOUT_PERSIST_RULES, "false"));
+            addProp(new CommitPersistPolicyProp());
             addProp(new BooleanProp(PersistenceUnitProperties.VALIDATE_EXISTENCE, "false"));
             addProp(new BooleanProp(PersistenceUnitProperties.ORDER_UPDATES, "true"));
             addProp(new CommitOrderProp());
@@ -687,6 +689,18 @@ public class PropertiesHandler {
                 FlushClearCache.Merge,
                 FlushClearCache.Drop,
                 FlushClearCache.DropInvalidate
+            };
+        }
+    }
+
+    protected static class CommitPersistPolicyProp extends Prop {
+        CommitPersistPolicyProp() {
+            super(PersistenceUnitProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, CommitPersistPolicy.DEFAULT);
+            valueArray = new Object[] {
+                CommitPersistPolicy.Spec,
+                CommitPersistPolicy.Explicit,
+                CommitPersistPolicy.Reachability,
+                CommitPersistPolicy.Fail
             };
         }
     }

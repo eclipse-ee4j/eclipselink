@@ -105,6 +105,7 @@ public class ExceptionLocalizationResource extends ListResourceBundle {
                                            { "unknown_entitybean_name", "Unknown Entity Bean name: {0}" },
                                            { "unknown_bean_class", "Unknown Entity bean class: {0}, please verify that this class has been marked with the @Entity annotation." },
                                            { "new_object_found_during_commit", "During synchronization a new object was found through a relationship that was not marked cascade PERSIST: {0}." },
+                                           { "deleted_object_found_during_commit", "During synchronization a removed object was found through a relationship that was not marked cascade PERSIST: {0}." },
                                            { "cannot_remove_removed_entity", "Entity is already removed: {0}"},
                                            { "cannot_remove_detatched_entity", "Entity must be managed to call remove: {0}, try merging the detached and try the remove again."},
                                            { "cannot_merge_removed_entity", "Cannot merge an Entity that has been removed: {0}"},
