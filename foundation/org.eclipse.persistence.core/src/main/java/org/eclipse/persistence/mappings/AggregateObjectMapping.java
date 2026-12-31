@@ -1090,6 +1090,47 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
         if (object instanceof Record || containsRecord(this)) {
             cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+        } else if (uow.shouldReportDanglingRemoved()) {
+            // Class embeddables stay out of new-object discovery. A removed target is still visible.
+            noteRemovedTargets(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+        }
+    }
+
+    private void noteRemovedTargets(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
+        Object aggregate = getAttributeValueFromObject(object);
+        if (aggregate == null || visitedObjects.containsKey(aggregate)) {
+            return;
+        }
+        visitedObjects.put(aggregate, aggregate);
+        ClassDescriptor descriptor = getReferenceDescriptor(aggregate, uow);
+        if (descriptor == null) {
+            return;
+        }
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isAggregateObjectMapping()) {
+                ((AggregateObjectMapping) mapping).noteRemovedTargets(aggregate, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+                continue;
+            }
+            if (!mapping.isForeignReferenceMapping()) {
+                continue;
+            }
+            Object value = mapping.getAttributeValueFromObject(aggregate);
+            if (value == null) {
+                continue;
+            }
+            boolean cascadePersist = ((ForeignReferenceMapping) mapping).isCascadePersist();
+            if (mapping.isCollectionMapping()) {
+                ContainerPolicy policy = ((CollectionMapping) mapping).getContainerPolicy();
+                Object iterator = policy.iteratorFor(value);
+                while (policy.hasNext(iterator)) {
+                    Object element = policy.next(iterator, uow);
+                    if (element != null && uow.isObjectDeleted(element)) {
+                        uow.discoverAndPersistUnregisteredNewObjects(element, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                    }
+                }
+            } else if (uow.isObjectDeleted(value)) {
+                uow.discoverAndPersistUnregisteredNewObjects(value, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            }
         }
     }
 

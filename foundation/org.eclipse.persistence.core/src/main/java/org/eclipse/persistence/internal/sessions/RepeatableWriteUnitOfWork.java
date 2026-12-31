@@ -26,6 +26,10 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.internal.queries.ContainerPolicy;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
@@ -36,8 +40,10 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.IdentityMapAccessor;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -103,9 +109,19 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
     protected boolean failDanglingDelete;
 
     /**
-     * Removed objects found through a non-cascade mapping during one discover walk.
+     * Removed objects found through a mapping during one discover walk.
      */
     protected transient Set danglingDeletedObjects;
+
+    /**
+     * New instances removed before their first flush. Discovery must not persist them again.
+     */
+    protected transient Set removedNewObjects;
+
+    /**
+     * The current walk reports removed targets and does not register new objects.
+     */
+    private boolean scanningRemovedReferencesOnly;
 
     public RepeatableWriteUnitOfWork() {
     }
@@ -181,6 +197,113 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
     @Override
     public boolean shouldFailDanglingDelete() {
         return this.failDanglingDelete;
+    }
+
+    @Override
+    public boolean shouldReportDanglingRemoved() {
+        return this.failDanglingDelete || !this.keepExplicitDelete;
+    }
+
+    @Override
+    public boolean shouldScanEveryCloneForPersist() {
+        return !this.keepExplicitDelete;
+    }
+
+    @Override
+    public boolean shouldClearRemovedReferences() {
+        return this.keepExplicitDelete && !this.failDanglingDelete && !this.discoverUnregisteredNewObjectsWithoutPersist;
+    }
+
+    @Override
+    public void recordRemovedNewObject(Object object) {
+        if (object != null && this.keepExplicitDelete) {
+            if (this.removedNewObjects == null) {
+                this.removedNewObjects = new IdentityHashSet();
+            }
+            this.removedNewObjects.add(object);
+        }
+    }
+
+    @Override
+    public boolean wasRemovedBeforeFlush(Object object) {
+        return this.removedNewObjects != null && this.removedNewObjects.contains(object);
+    }
+
+    @Override
+    public void forgetRemovedBeforeFlush(Object object) {
+        if (this.removedNewObjects != null) {
+            this.removedNewObjects.remove(object);
+        }
+    }
+
+    @Override
+    public boolean isScanningRemovedReferencesOnly() {
+        return this.scanningRemovedReferencesOnly;
+    }
+
+    @Override
+    public void setScanningRemovedReferencesOnly(boolean scanningRemovedReferencesOnly) {
+        this.scanningRemovedReferencesOnly = scanningRemovedReferencesOnly;
+    }
+
+    @Override
+    protected void clearReferencesToDeleted() {
+        if (!shouldClearRemovedReferences() || !hasObjectsDeletedDuringCommit()) {
+            return;
+        }
+        Set deleted = getObjectsDeletedDuringCommit().keySet();
+        for (Object owner : new ArrayList<>(getCloneMapping().keySet())) {
+            if (deleted.contains(owner)) {
+                continue;
+            }
+            ClassDescriptor descriptor = getDescriptor(owner);
+            if (descriptor == null || descriptor.isDescriptorTypeAggregate()) {
+                continue;
+            }
+            for (DatabaseMapping mapping : descriptor.getMappings()) {
+                clearDeletedValue(owner, mapping, deleted);
+            }
+        }
+    }
+
+    private void clearDeletedValue(Object owner, DatabaseMapping mapping, Set deleted) {
+        if (mapping.isAggregateObjectMapping()) {
+            Object aggregate = mapping.getAttributeValueFromObject(owner);
+            if (aggregate == null) {
+                return;
+            }
+            ClassDescriptor nested = ((AggregateObjectMapping) mapping).getReferenceDescriptor();
+            if (nested == null) {
+                return;
+            }
+            for (DatabaseMapping child : nested.getMappings()) {
+                clearDeletedValue(aggregate, child, deleted);
+            }
+            return;
+        }
+        if (!mapping.isForeignReferenceMapping()) {
+            return;
+        }
+        Object value = mapping.getAttributeValueFromObject(owner);
+        if (value == null) {
+            return;
+        }
+        if (mapping.isCollectionMapping()) {
+            ContainerPolicy policy = ((CollectionMapping) mapping).getContainerPolicy();
+            Object iterator = policy.iteratorFor(value);
+            List<Object> stale = new ArrayList<>();
+            while (policy.hasNext(iterator)) {
+                Object element = policy.next(iterator, this);
+                if (deleted.contains(element)) {
+                    stale.add(element);
+                }
+            }
+            for (Object element : stale) {
+                policy.removeFrom(element, value, this);
+            }
+        } else if (deleted.contains(value)) {
+            mapping.setAttributeValueInObject(owner, null);
+        }
     }
 
     @Override
@@ -403,11 +526,11 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             //Bug#438193 : Replace HashSet with IdentityHashSet below for cascadePersistErrors so that the comparison will be by reference and
             //not by equals() which invokes hashCode()
             Set<Object> cascadePersistErrors = new IdentityHashSet();
-            this.danglingDeletedObjects = this.failDanglingDelete ? new IdentityHashSet() : null;
+            this.danglingDeletedObjects = shouldReportDanglingRemoved() ? new IdentityHashSet() : null;
             try {
                 for (Iterator clonesEnum = clones.keySet().iterator(); clonesEnum.hasNext(); ) {
                     Object clone = clonesEnum.next();
-                    if (this.failDanglingDelete && isObjectDeleted(clone)) {
+                    if (shouldReportDanglingRemoved() && isObjectDeleted(clone)) {
                         continue;
                     }
                     discoverAndPersistUnregisteredNewObjects(clone, false, newObjects, unregisteredExistingObjects, visitedObjects, cascadePersistErrors);

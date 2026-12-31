@@ -451,8 +451,9 @@ public class TestExplicitDelete {
     }
 
     @Test
-    public void entityManagerFailCascadePersistKeepsDelete() {
+    public void entityManagerFailCascadePersistRejectsDelete() {
         storeList(44, 441);
+        boolean rejected = false;
         try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Fail))) {
             em.getTransaction().begin();
             try {
@@ -460,17 +461,19 @@ public class TestExplicitDelete {
                 em.remove(listChild(parent.children, 441));
                 parent.name = "edited";
                 em.getTransaction().commit();
+            } catch (RuntimeException ex) {
+                rejected = causedByIllegalState(ex);
+                if (!rejected) {
+                    throw ex;
+                }
             } finally {
                 if (em.getTransaction().isActive()) {
                     em.getTransaction().rollback();
                 }
             }
         }
-        assertAbsent(ListChild.class, 441);
-        emf.getCache().evictAll();
-        try (EntityManager em = emf.createEntityManager()) {
-            assertEquals("edited", em.find(ListParent.class, 44).name);
-        }
+        assertTrue(rejected);
+        assertPresent(ListChild.class, 441);
     }
 
     @Test
