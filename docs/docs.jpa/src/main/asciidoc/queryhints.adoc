@@ -1482,8 +1482,14 @@ For more information, see:
 
 === history.as-of
 
-Configures the query to query the state of the object as-of a point in
+Configures the query to read the state of the objects as of a point in
 time.
+
+To read many queries as of one time, use a historical session instead:
+every query it runs is read as of its time, and the time of the session
+wins over this hint. See
+`Session.acquireHistoricalSession(AsOfClause)`. Use this hint for a
+single query.
 
 [[sthref582]]
 
@@ -1497,15 +1503,40 @@ link:#CACFHAJC[Table 4-11] describes this query hint's values.
 
 |==========================================================
 |*Value* |*Description*
-|Timestamp |Timestamp, in the form: `YYYY/MM/DD HH:MM:SS.n`
+|`String` |`YYYY/MM/DD HH:MM:SS.n` or `YYYY-MM-DD HH:MM:SS.n` (the time and
+its fraction are optional), or ISO 8601 such as `2026-01-15T10:30:00`,
+`2026-01-15T10:30:00Z` or `2026-01-15T10:30:00+01:00`. Spaces around the
+value are ignored.
+|Date and time object |`java.sql.Timestamp` (its nanoseconds are kept),
+`java.util.Date` (a `java.sql.Date` is its midnight), `Calendar`,
+`LocalDateTime`, `LocalDate` (its midnight), `Instant`,
+`OffsetDateTime` or `ZonedDateTime`
+|`null` or `""` |No `AS OF`: the query reads the current data. On a query
+that was read as of a time, this removes that time, also one given in
+the JPQL `AS OF` clause.
 |==========================================================
+
+A value without a time zone is a time in the time zone of the JVM; a
+value with an offset or zone is converted to it. Any other value, such as
+a number or a `LocalTime`, throws `IllegalArgumentException`, and a
+`String` that is not a time throws a `ConversionException`; the query
+keeps the `AS OF` it had.
+
+This hint and `eclipselink.history.as-of.scn` replace each other: the
+query keeps only the one set last, so a query reference made from the
+query (`EntityManagerFactory.addNamedQuery`) reads as of the same time.
+A value that was refused is not kept. Date and time objects are copied,
+so changing one after setting the hint changes nothing.
 
 [[sthref584]]
 
 *Usage*
 
-Both the query execution and result will conform to the database as it
-existed based on the database SCN.
+The query reads the history tables of classes with a `HistoryPolicy`,
+or uses Oracle Flashback (`AS OF TIMESTAMP`) when no class of the
+persistence unit has a `HistoryPolicy`. The query must also set
+`eclipselink.maintain-cache` to `false`, as the objects it reads are not
+those of the current time.
 
 NOTE: This query hint requires a class with historical support or when using
 Oracle Flashback.
@@ -1523,9 +1554,11 @@ link:#CHDGCFEI[Example 4-23] shows how to use this hint in a JPA query.
 
 [source,oac_no_warn]
 ----
-import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
-query.setHint("eclipselink.AS_OF", "2012/10/15 11:21:18.2");
+query.setHint(QueryHints.MAINTAIN_CACHE, "false");
+query.setHint(QueryHints.AS_OF, Instant.parse("2012-10-15T11:21:18.2Z"));
+// later, the same query as of now
+query.setHint(QueryHints.AS_OF, null);
 ----
 
 link:#CHDIEAIC[Example 4-24] shows how to use this hint with the
@@ -1537,7 +1570,6 @@ link:#CHDIEAIC[Example 4-24] shows how to use this hint with the
 
 [source,oac_no_warn]
 ----
-import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
 @QueryHint(name=QueryHints.AS_OF, value="2012/10/15 11:21:18.2");
 ----
@@ -1558,8 +1590,10 @@ Application Developer's Guide_
 
 === history.as-of.scn
 
-Use `eclipselink.history.as-of.scn` to configure the query to query the
-state of the object as-of a database SCN (System Change Number).
+Use `eclipselink.history.as-of.scn` to configure the query to read the
+state of the objects as of a database SCN (System Change Number). To read
+many queries as of one SCN, use a historical session with an
+`AsOfSCNClause` instead (see link:#historyasof["history.as-of"]).
 
 [[sthref587]]
 
@@ -1573,14 +1607,19 @@ link:#CBACAFGG[Table 4-12] describes this query hint's values.
 
 |========================
 |*Value* |*Description*
-|value |Integer SCN value
+|value |The SCN, as a number or a `String` of digits; it can be larger than an `int`
+|`null` or `""` |No `AS OF`: the query reads the current data, also when it was read as of an SCN or a time before
 |========================
+
+Any other value throws a `QueryException`, and the query keeps the `AS OF` it had.
 
 [[sthref589]]
 
 *Usage*
 
-NOTE: This query hint requires Oracle Flashback support.
+NOTE: This query hint requires Oracle Flashback support, so no class of
+the persistence unit may have a `HistoryPolicy`. The query must also set
+`eclipselink.maintain-cache` to `false`.
 
 [[sthref590]]
 
@@ -1594,9 +1633,9 @@ link:#CHDGAJAB[Example 4-25] shows how to use this hint in a JPA query.
 
 [source,oac_no_warn]
 ----
-import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
-query.setHint("eclipselink.AS_OF_SCN", "3");
+query.setHint(QueryHints.MAINTAIN_CACHE, "false");
+query.setHint(QueryHints.AS_OF_SCN, 3000000000L);
 ----
 
 link:#CHDIHCFG[Example 4-26] shows how to use this hint with the
@@ -1608,7 +1647,6 @@ link:#CHDIHCFG[Example 4-26] shows how to use this hint with the
 
 [source,oac_no_warn]
 ----
-import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
 @QueryHint(name=QueryHints.AS_OF_SCN, value="3");
 ----
