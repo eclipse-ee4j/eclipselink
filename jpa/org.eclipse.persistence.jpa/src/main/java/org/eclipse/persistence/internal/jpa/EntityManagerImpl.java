@@ -3670,6 +3670,7 @@ public class EntityManagerImpl implements JpaEntityManager {
         if (ids == null) {
             throw new IllegalArgumentException("Identifiers must not be null");
         }
+        List<T> results;
         try {
             FindOptionUtils.Options parsed = FindOptionUtils.parse(getQueryHints(entityClass, OperationType.FIND), options);
             AbstractSession session = this.databaseSession;
@@ -3685,21 +3686,6 @@ public class EntityManagerImpl implements JpaEntityManager {
             if (descriptor.hasTablePerMultitenantPolicy()) {
                 descriptor = session.getDescriptor(entityClass);
             }
-            if (MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor)) {
-                MultipleIdFind.validateIdentifiers(descriptor, session, ids);
-                if (parsed.lockModeType() != null && parsed.lockModeType() != LockModeType.NONE) {
-                    checkForTransaction(true);
-                }
-                List<T> results = new ArrayList<>(ids.size());
-                for (Object id : ids) {
-                    T value = graph == null ? find(entityClass, id, options) : find(graph, id, options);
-                    if (value == null && requirePresent) {
-                        throw new EntityNotFoundException("No entity exists for the requested identifier");
-                    }
-                    results.add(value);
-                }
-                return results;
-            }
             Map<String, Object> properties = new HashMap<>();
             if (parsed.properties() != null) {
                 properties.putAll(parsed.properties());
@@ -3708,16 +3694,36 @@ public class EntityManagerImpl implements JpaEntityManager {
             if (graph != null) {
                 properties.put(QueryHints.JPA_LOAD_GRAPH, graph);
             }
-            ClassDescriptor entityDescriptor = descriptor;
-            AbstractSession entitySession = session;
-            return MultipleIdFind.load(entitySession, entityClass, entityDescriptor, ids, parsed.lockModeType(), properties, requirePresent,
-                    true, query -> entitySession.executeQuery(query));
-        } catch (LockTimeoutException | EntityNotFoundException exception) {
+            if (checkForTransaction(false) != null
+                    || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, properties, session)) {
+                MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+                if (parsed.lockModeType() != null && parsed.lockModeType() != LockModeType.NONE) {
+                    checkForTransaction(true);
+                }
+                results = new ArrayList<>(ids.size());
+                for (Object id : ids) {
+                    results.add(graph == null ? find(entityClass, id, options) : find(graph, id, options));
+                }
+            } else {
+                ClassDescriptor entityDescriptor = descriptor;
+                AbstractSession entitySession = session;
+                results = MultipleIdFind.load(entitySession, entityClass, entityDescriptor, ids, parsed.lockModeType(),
+                        properties, false, true, query -> entitySession.executeQuery(query));
+            }
+        } catch (LockTimeoutException exception) {
             throw exception;
         } catch (RuntimeException exception) {
             setRollbackOnly();
             throw exception;
         }
+        if (requirePresent) {
+            for (T value : results) {
+                if (value == null) {
+                    throw new EntityNotFoundException("No entity exists for the requested identifier");
+                }
+            }
+        }
+        return results;
     }
 
     @Override

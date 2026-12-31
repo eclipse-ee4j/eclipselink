@@ -1196,4 +1196,13 @@ public class DatasourcePlatform implements Platform {
         return 0;
     }
 
+    /**
+     * INTERNAL:
+     * Maximum bind parameters in one SQL statement. 0 means no extra limit beyond {@link #getINClauseLimit()}.
+     * SQL Server error 8003 is the whole statement, not only an IN list.
+     */
+    public int getMaxParameterCount() {
+        return 0;
+    }
+
 }

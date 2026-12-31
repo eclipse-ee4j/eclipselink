@@ -138,4 +138,25 @@ public class TestEntityAgentGraphCycles {
             assertEquals(1, parent.getNext().getLoads());
         }
     }
+
+    @Test
+    public void multipleKeepsEachCycleWithinItsOwnResult() {
+        try (EntityAgent agent = woven.createEntityAgent()) {
+            agent.<Connection>runWithConnection(connection -> {
+                try (var sql = connection.createStatement()) {
+                    sql.executeUpdate("INSERT INTO EA_GRAPH_LAZY (ID, NAME, DETAIL) VALUES (351, 'one', 'one')");
+                    sql.executeUpdate("INSERT INTO EA_GRAPH_LAZY (ID, NAME, DETAIL) VALUES (352, 'two', 'two')");
+                    sql.executeUpdate("UPDATE EA_GRAPH_LAZY SET NEXT_ID = 352 WHERE ID = 351");
+                    sql.executeUpdate("UPDATE EA_GRAPH_LAZY SET NEXT_ID = 351 WHERE ID = 352");
+                }
+            });
+            var graph = agent.createEntityGraph(AgentLazyNode.class);
+            graph.addSubgraph("next").addAttributeNodes("next");
+            var rows = agent.getMultiple(graph, java.util.List.of(351L, 351L));
+            org.junit.Assert.assertNotSame(rows.getFirst(), rows.getLast());
+            for (var row : rows) {
+                assertSame(row, row.getNext().getNext());
+            }
+        }
+    }
 }

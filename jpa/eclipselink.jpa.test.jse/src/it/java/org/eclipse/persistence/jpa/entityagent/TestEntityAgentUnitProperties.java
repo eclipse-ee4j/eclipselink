@@ -957,4 +957,74 @@ public class TestEntityAgentUnitProperties {
     @Table(name = "AGENT_UNIT_CHILD")
     public static class TableChild extends TableParent {
     }
+
+    @Test
+    public void expressionFilterForManager() {
+        createFactory(Map.of(PersistenceUnitProperties.SESSION_EVENT_LISTENER_CLASS, FilterInPlace.class.getName()));
+        try (EntityManager em = emf.createEntityManager()) {
+            assertNull(em.find(JoinedItem.class, 2));
+            assertNull(em.findMultiple(JoinedItem.class, List.of(1, 2)).get(1));
+        }
+    }
+
+    @Test
+    public void expressionFilterForAgent() {
+        createFactory(Map.of(PersistenceUnitProperties.SESSION_EVENT_LISTENER_CLASS, FilterInCopy.class.getName()));
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            assertNull(agent.find(JoinedItem.class, 2));
+            assertNull(agent.findMultiple(JoinedItem.class, List.of(1, 2)).get(1));
+        }
+    }
+
+    @Test
+    public void multipleWithRedirector() {
+        createFactory(Map.of());
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            var query = agent.unwrap(ClientSession.class).getDescriptor(Item.class).getQueryManager().getReadObjectQuery();
+            query.setRedirector((q, row, session) -> null);
+            assertNull(agent.find(Item.class, 1));
+            assertNull(agent.findMultiple(Item.class, List.of(1)).getFirst());
+        }
+    }
+
+    @Test
+    public void multipleWithPartitionedId() {
+        createFactory(Map.of());
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            var policy = new org.eclipse.persistence.descriptors.partitioning.ValuePartitioningPolicy("ID");
+            policy.addPartition(1, "other");
+            agent.unwrap(ClientSession.class).getDescriptor(Item.class).setPartitioningPolicy(policy);
+            assertEquals("other", agent.find(Item.class, 1).name);
+            assertEquals("other", agent.getMultiple(Item.class, List.of(1)).getFirst().name);
+        }
+    }
+
+    @Entity(name = "MultiReadText")
+    @Table(name = "MULTI_READ_TEXT")
+    public static class TextEntry {
+        @Id
+        public String id;
+    }
+
+    @Test
+    public void multipleWithCaseInsensitiveKey() throws SQLException {
+        try (var statement = unitDatabase.createStatement()) {
+            statement.execute("CREATE TABLE MULTI_READ_TEXT (ID VARCHAR_IGNORECASE(20) PRIMARY KEY)");
+            statement.execute("INSERT INTO MULTI_READ_TEXT VALUES ('abc')");
+        }
+        emf = new PersistenceConfiguration(unitName)
+                .provider(PersistenceProvider.class.getName())
+                .transactionType(PersistenceUnitTransactionType.RESOURCE_LOCAL)
+                .managedClass(TextEntry.class)
+                .property(PersistenceUnitProperties.JDBC_DRIVER, "org.h2.Driver")
+                .property(PersistenceUnitProperties.JDBC_URL, url(unitName))
+                .property(PersistenceUnitProperties.JDBC_USER, "sa")
+                .property(PersistenceUnitProperties.JDBC_PASSWORD, "")
+                .property(PersistenceUnitProperties.WEAVING, "false")
+                .createEntityManagerFactory();
+        try (var agent = emf.createEntityAgent()) {
+            assertEquals("abc", agent.find(TextEntry.class, "ABC").id);
+            assertEquals("abc", agent.getMultiple(TextEntry.class, List.of("ABC")).getFirst().id);
+        }
+    }
 }

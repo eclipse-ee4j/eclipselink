@@ -1788,4 +1788,22 @@ public class TestEntityGraphFetchOptions {
         table.setName(name);
         return schema.checkTableExists(table);
     }
+
+    @Test
+    public void multipleHonorsLazyOptionsOnSharedCacheHit() throws Exception {
+        try (EntityManagerFactory factory = configuration("full-cache", true).createEntityManagerFactory()) {
+            try (EntityManager warm = factory.createEntityManager()) {
+                assertLoaded(factory, warm.find(GraphFetchRoot.class, 1), "many");
+            }
+            assertTrue(factory.getCache().contains(GraphFetchRoot.class, 1));
+            try (EntityManager manager = factory.createEntityManager()) {
+                GraphFetchRoot root = manager.findMultiple(lazyGraph(factory, "many", "members"), List.of(1)).getFirst();
+                assertDeferred(factory, root, "many");
+                assertDeferred(factory, root, "members");
+                assertEquals("child-1", root.getMany().getLabel());
+                assertEquals("child-4", root.getMembers().getFirst().getLabel());
+                assertUnlistedEager(factory, root);
+            }
+        }
+    }
 }

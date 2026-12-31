@@ -379,6 +379,11 @@ public class SQLServerPlatform extends DatabasePlatform {
         return "";
     }
 
+    @Override
+    public int getMaxParameterCount() {
+        return 2100;
+    }
+
     /**
      * This method is used to print the required output parameter token for the
      * specific platform.  Used when stored procedures are created.

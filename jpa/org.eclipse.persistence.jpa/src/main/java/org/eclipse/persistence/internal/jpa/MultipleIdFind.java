@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -22,9 +23,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import jakarta.persistence.AttributeNode;
 import jakarta.persistence.CacheRetrieveMode;
 import jakarta.persistence.CacheStoreMode;
 import jakarta.persistence.EntityNotFoundException;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceException;
 
@@ -33,6 +36,7 @@ import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.descriptors.CMPPolicy;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.helper.BasicTypeHelperImpl;
@@ -45,6 +49,7 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.ForeignReferenceMapping;
 import org.eclipse.persistence.queries.DatabaseQuery;
+import org.eclipse.persistence.queries.FetchGroup;
 import org.eclipse.persistence.queries.FetchGroupTracker;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
@@ -73,13 +78,40 @@ final class MultipleIdFind {
     private MultipleIdFind() {
     }
 
-    /** Locks and custom descriptor SQL keep the existing single-id read. */
+    /**
+     * Batching is only the unmodified primary-key IN list. Locks, graphs, routing,
+     * redirectors, and extra selection keep the existing single-id read.
+     */
     static boolean useExistingRead(LockModeType lockMode, ClassDescriptor descriptor) {
+        return useExistingRead(lockMode, descriptor, null, null);
+    }
+
+    static boolean useExistingRead(LockModeType lockMode, ClassDescriptor descriptor, Map<String, Object> properties,
+            AbstractSession session) {
         if (lockMode != null && lockMode != LockModeType.NONE) {
             return true;
         }
+        if (session instanceof UnitOfWorkImpl unitOfWork) {
+            AbstractSession parent = unitOfWork.getParent();
+            if (unitOfWork.wasTransactionBegunPrematurely()
+                    || (parent != null && parent.isInTransaction())) {
+                return true;
+            }
+        }
+        if (descriptor.getPartitioningPolicy() != null) {
+            return true;
+        }
         ReadObjectQuery query = descriptor.getQueryManager().getReadObjectQuery();
-        return query != null && query.isUserDefinedSQLCall();
+        if (query == null) {
+            return false;
+        }
+        if (query.isUserDefinedSQLCall() || query.getRedirectorForQuery() != null
+                || query.getPartitioningPolicy() != null) {
+            return true;
+        }
+        Expression criteria = query.getSelectionCriteria();
+        Expression primaryKey = descriptor.getObjectBuilder().getPrimaryKeyExpression();
+        return criteria != null && criteria != primaryKey;
     }
 
     static void validateIdentifiers(ClassDescriptor descriptor, AbstractSession session, List<?> ids) {
@@ -108,11 +140,13 @@ final class MultipleIdFind {
                 if (loaded.containsKey(key)) {
                     continue;
                 }
-                Object cached = cacheHit(session, descriptor, type, key);
+                Object cached = cacheHit(session, descriptor, type, key, properties);
                 if (cached == DELETED) {
                     loaded.put(key, DELETED);
                 } else if (cached != null) {
-                    applyGraph(session, properties, cached);
+                    if (!hasLazyGraph(properties)) {
+                        applyGraph(session, properties, cached);
+                    }
                     loaded.put(key, cached);
                 }
             }
@@ -214,19 +248,65 @@ final class MultipleIdFind {
      * Persistence-context and shared-cache lookup. This does not prepare a query,
      * so a hit does not reach the database.
      */
-    private static Object cacheHit(AbstractSession session, ClassDescriptor descriptor, Class<?> type, Object key) {
-        // A unit of work accessor clones a parent-cache hit into this persistence context.
-        Object cached = session.getIdentityMapAccessorInstance().getFromIdentityMap(key, null, type, false, descriptor);
+    private static Object cacheHit(AbstractSession session, ClassDescriptor descriptor, Class<?> type, Object key,
+            Map<String, Object> properties) {
+        Object cached = session.isUnitOfWork()
+                ? session.getIdentityMapAccessorInstance().getFromLocalIdentityMap(key, type, false, descriptor)
+                : session.getIdentityMapAccessorInstance().getFromIdentityMap(key, null, type, false, descriptor);
         if (cached != null && session instanceof UnitOfWorkImpl unitOfWork && unitOfWork.isObjectDeleted(cached)) {
             return DELETED;
         }
-        // getReference of a missing row leaves only the identifier fetch group.
-        if (cached instanceof FetchGroupTracker && descriptor.hasFetchGroupManager()
-                && descriptor.getFetchGroupManager().getObjectFetchGroup(cached)
-                    == descriptor.getFetchGroupManager().getIdEntityFetchGroup()) {
-            return null;
+        if (cached instanceof FetchGroupTracker && descriptor.hasFetchGroupManager()) {
+            FetchGroupManager manager = descriptor.getFetchGroupManager();
+            if (manager.isPartialObject(cached)) {
+                FetchGroup requested = requestedFetchGroup(descriptor, properties);
+                if (requested == null || !manager.isObjectValidForFetchGroup(cached, requested)) {
+                    return null;
+                }
+            }
         }
         return cached;
+    }
+
+    private static FetchGroup requestedFetchGroup(ClassDescriptor descriptor, Map<String, Object> properties) {
+        FetchGroupManager manager = descriptor.getFetchGroupManager();
+        if (properties != null) {
+            Object named = properties.get(QueryHints.FETCH_GROUP_NAME);
+            if (named instanceof String name) {
+                FetchGroup group = manager.getFetchGroup(name);
+                if (group != null) {
+                    return group;
+                }
+            }
+            Object group = properties.get(QueryHints.FETCH_GROUP);
+            if (group instanceof FetchGroup fetchGroup) {
+                return fetchGroup;
+            }
+        }
+        return manager.getDefaultFetchGroup();
+    }
+
+    private static boolean hasLazyGraph(Map<String, Object> properties) {
+        if (properties == null) {
+            return false;
+        }
+        Object graph = properties.get(QueryHints.JPA_LOAD_GRAPH);
+        if (graph == null) {
+            graph = properties.get(QueryHints.JPA_FETCH_GRAPH);
+        }
+        return graph instanceof EntityGraphImpl<?> entityGraph && hasLazyOption(entityGraph);
+    }
+
+    private static boolean hasLazyOption(EntityGraphImpl<?> graph) {
+        if (graph.getAttributeNodes() == null) {
+            return false;
+        }
+        for (AttributeNode<?> node : graph.getAttributeNodes()) {
+            if (node.getOptions() != null && node.getOptions().contains(FetchType.LAZY)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A cache hit stays the managed instance. The graph loads only attributes that are not already present. */
@@ -294,8 +374,22 @@ final class MultipleIdFind {
             from = to;
         }
         Map<Object, Object> byRequestedKey = new LinkedHashMap<>();
+        Set<Object> usedFoundKeys = new HashSet<>();
         for (Object key : misses) {
-            Object value = valueFor(found, key);
+            Object matched = foundKey(found, key);
+            if (matched != null) {
+                byRequestedKey.put(key, found.get(matched));
+                usedFoundKeys.add(matched);
+            }
+        }
+        boolean unmatchedDatabaseEquality = found.size() > usedFoundKeys.size();
+        for (Object key : misses) {
+            if (byRequestedKey.containsKey(key)) {
+                continue;
+            }
+            Object value = unmatchedDatabaseEquality
+                    ? readOne(session, descriptor, key, lockMode, properties, executor)
+                    : null;
             if (value != null) {
                 byRequestedKey.put(key, value);
             } else if (isRefresh(properties)) {
@@ -305,22 +399,54 @@ final class MultipleIdFind {
         return byRequestedKey;
     }
 
-    private static int batchChunk(AbstractSession session, ClassDescriptor descriptor) {
-        int limit = session.getPlatform().getINClauseLimit();
-        if (descriptor.getPrimaryKeyFields().size() > 1) {
-            return limit > 0 && limit < COMPOSITE_OR_LIMIT ? limit : COMPOSITE_OR_LIMIT;
+    private static Object readOne(AbstractSession session, ClassDescriptor descriptor, Object key,
+            LockModeType lockMode, Map<String, Object> properties, QueryExecutor executor) {
+        ReadObjectQuery query = new ReadObjectQuery(descriptor.getJavaClass());
+        query.setIsExecutionClone(true);
+        query.setSession(session);
+        query.setSelectionId(key);
+        query.setQueryTimeoutUnit(OptionUtils.defaultQueryTimeoutUnit(session, descriptor.getJavaClass()));
+        if (properties != null && !properties.isEmpty()) {
+            QueryHintsHandler.apply(properties, query, session.getLoader(), session);
         }
-        return limit;
+        if (lockMode != null && lockMode != LockModeType.NONE && query.setLockModeType(lockMode.name(), session)) {
+            throw new PersistenceException(ExceptionLocalization.buildMessage(
+                    "ejb30-wrong-lock_called_without_version_locking-index", null));
+        }
+        Object raw = executor.execute(query);
+        if (raw instanceof Collection<?> rows) {
+            for (Object row : rows) {
+                if (row != null) {
+                    return row;
+                }
+            }
+            return null;
+        }
+        return raw;
     }
 
-    private static Object valueFor(Map<Object, Object> found, Object key) {
-        Object value = found.get(key);
-        if (value != null || found.containsKey(key)) {
-            return value;
+    private static int batchChunk(AbstractSession session, ClassDescriptor descriptor) {
+        int inLimit = session.getPlatform().getINClauseLimit();
+        int fields = Math.max(1, descriptor.getPrimaryKeyFields().size());
+        int bindLimit = session.getPlatform().getMaxParameterCount();
+        int byBinds = bindLimit > 0 ? Math.max(1, bindLimit / fields) : 0;
+        if (fields > 1) {
+            int composite = inLimit > 0 && inLimit < COMPOSITE_OR_LIMIT ? inLimit : COMPOSITE_OR_LIMIT;
+            return byBinds > 0 ? Math.min(composite, byBinds) : composite;
         }
-        for (Map.Entry<Object, Object> entry : found.entrySet()) {
-            if (sameDatabaseKey(key, entry.getKey())) {
-                return entry.getValue();
+        if (inLimit > 0 && byBinds > 0) {
+            return Math.min(inLimit, byBinds);
+        }
+        return inLimit > 0 ? inLimit : byBinds;
+    }
+
+    private static Object foundKey(Map<Object, Object> found, Object key) {
+        if (found.containsKey(key)) {
+            return key;
+        }
+        for (Object candidate : found.keySet()) {
+            if (sameDatabaseKey(key, candidate)) {
+                return candidate;
             }
         }
         return null;
@@ -343,6 +469,10 @@ final class MultipleIdFind {
     }
 
     private static void invalidateRefreshMiss(AbstractSession session, ClassDescriptor descriptor, Object key) {
+        if (!session.isUnitOfWork()) {
+            // Agent refresh is applied only after this transaction completes.
+            return;
+        }
         AbstractSession parent = session.getParentIdentityMapSession(descriptor, true, true);
         org.eclipse.persistence.internal.sessions.IdentityMapAccessor accessor = parent.getIdentityMapAccessorInstance();
         Class<?> type = descriptor.getJavaClass();

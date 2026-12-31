@@ -151,6 +151,60 @@ public class TestFindMultiple {
     }
 
     @Test
+    public void bindLimitUsesSeveralSelects() {
+        for (int id = 11; id <= 15; id++) {
+            persistBatch(id);
+        }
+        emf.getCache().evictAll();
+        ServerSession server = emf.unwrap(ServerSession.class);
+        DatabasePlatform platform = server.getPlatform();
+        DatabasePlatform limited = limitedBinds(platform);
+        if (limited == null) {
+            return;
+        }
+        server.getLogin().setPlatform(limited);
+        usePlatform(server, limited);
+        AtomicInteger selects = listen();
+        List<Integer> binds = new java.util.ArrayList<>();
+        SessionEventAdapter bindListener = new SessionEventAdapter() {
+            @Override
+            public void preExecuteCall(SessionEvent event) {
+                org.eclipse.persistence.internal.databaseaccess.DatabaseCall call =
+                        (org.eclipse.persistence.internal.databaseaccess.DatabaseCall) event.getCall();
+                String sql = call.getSQLString();
+                int questions = 0;
+                if (sql != null) {
+                    for (int index = 0; index < sql.length(); index++) {
+                        if (sql.charAt(index) == '?') {
+                            questions++;
+                        }
+                    }
+                }
+                binds.add(questions);
+            }
+        };
+        server.getEventManager().addListener(bindListener);
+        try (EntityManager em = emf.createEntityManager()) {
+            UnitOfWorkImpl unitOfWork = em.unwrap(UnitOfWorkImpl.class);
+            usePlatform(unitOfWork, limited);
+            usePlatform((AbstractSession) unitOfWork.getParent(), limited);
+            selects.set(0);
+            List<BatchItem> found = em.findMultiple(BatchItem.class, List.of(11, 12, 13, 14, 15));
+            assertEquals(5, found.size());
+            assertTrue("selects=" + selects.get() + " binds=" + binds, selects.get() > 1);
+            assertTrue(selects.get() < 5);
+            for (Integer count : binds) {
+                assertTrue("statement bind count " + count, count <= 2);
+            }
+        } finally {
+            server.getEventManager().removeListener(bindListener);
+            server.getLogin().setPlatform(platform);
+            usePlatform(server, platform);
+            unlisten();
+        }
+    }
+
+    @Test
     public void graphOnACachedIdKeepsTheManagedInstance() {
         persistSimple(71, "loaded");
         AtomicInteger selects = listen();
@@ -309,6 +363,26 @@ public class TestFindMultiple {
             return new H2Platform() {
                 @Override
                 public int getINClauseLimit() {
+                    return 2;
+                }
+            };
+        }
+        return null;
+    }
+
+    private static DatabasePlatform limitedBinds(DatabasePlatform platform) {
+        if (platform instanceof DerbyPlatform) {
+            return new DerbyPlatform() {
+                @Override
+                public int getMaxParameterCount() {
+                    return 2;
+                }
+            };
+        }
+        if (platform instanceof H2Platform) {
+            return new H2Platform() {
+                @Override
+                public int getMaxParameterCount() {
                     return 2;
                 }
             };

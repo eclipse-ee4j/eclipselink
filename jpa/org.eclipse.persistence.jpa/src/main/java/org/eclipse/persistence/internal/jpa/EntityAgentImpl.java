@@ -836,15 +836,15 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     private <T> List<T> loadMultiple(ClassDescriptor descriptor, Class<T> type, EntityGraph<T> graph, List<?> ids,
             FindOption[] options, boolean requirePresent) {
         FindOptionUtils.Options parsed = findOptions(options);
-        if (MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor)) {
+        Map<String, Object> hints = new HashMap<>(parsed.properties());
+        if (graph != null) {
+            hints.put(QueryHints.JPA_LOAD_GRAPH, graph);
+        }
+        if (graph != null || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, hints, session)) {
             MultipleIdFind.validateIdentifiers(descriptor, session, ids);
             return copyDuplicates(descriptor, type, multiple(ids, id -> requirePresent
                     ? (graph == null ? get(type, id, options) : get(graph, id, options))
                     : (graph == null ? find(type, id, options) : find(graph, id, options))));
-        }
-        Map<String, Object> hints = new HashMap<>(parsed.properties());
-        if (graph != null) {
-            hints.put(QueryHints.JPA_LOAD_GRAPH, graph);
         }
         return copyDuplicates(descriptor, type, MultipleIdFind.load(session, type, descriptor, ids, parsed.lockModeType(),
                 hints, requirePresent, false,
@@ -862,6 +862,26 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 }
                 Object copy = valueDescriptor.getObjectBuilder().buildNewInstance();
                 valueDescriptor.getObjectBuilder().copyInto(value, copy);
+                for (DatabaseMapping mapping : valueDescriptor.getMappings()) {
+                    if (!mapping.isAggregateObjectMapping()) {
+                        continue;
+                    }
+                    Object embed = mapping.getAttributeValueFromObject(copy);
+                    if (embed == null) {
+                        continue;
+                    }
+                    ClassDescriptor embedDescriptor = mapping.getReferenceDescriptor();
+                    Object embedCopy = embedDescriptor.getObjectBuilder().buildNewInstance();
+                    embedDescriptor.getObjectBuilder().copyInto(embed, embedCopy);
+                    mapping.setAttributeValueInObject(copy, embedCopy);
+                }
+                org.eclipse.persistence.descriptors.DescriptorEvent event =
+                        new org.eclipse.persistence.descriptors.DescriptorEvent(copy);
+                event.setEventCode(org.eclipse.persistence.descriptors.DescriptorEventManager.PostCloneEvent);
+                event.setOriginalObject(value);
+                event.setSession(session.getSessionForClass(valueDescriptor.getJavaClass()));
+                event.setDescriptor(valueDescriptor);
+                valueDescriptor.getEventManager().executeEvent(event);
                 results.set(index, type.cast(copy));
             }
         }

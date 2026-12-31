@@ -54,6 +54,11 @@ import org.junit.Test;
 public class SQLServerPlatformTest {
 
     @Test
+    public void testMaxParameterCountMatchesStatementLimit() {
+        Assert.assertEquals(2100, new SQLServerPlatform().getMaxParameterCount());
+    }
+
+    @Test
     public void testNullOffsetTemporalUsesTimestamp() {
         SQLServerPlatform platform = new SQLServerPlatform();
         platform.setDriverSupportsOffsetDateTime(false);
