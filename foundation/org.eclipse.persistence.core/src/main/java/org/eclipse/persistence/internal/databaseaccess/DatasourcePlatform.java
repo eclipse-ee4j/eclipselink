@@ -61,6 +61,9 @@ import java.util.Map;
  */
 public class DatasourcePlatform implements Platform {
 
+    /** A remote login serializes this type. */
+    private static final long serialVersionUID = 3877027320107475455L;
+
     /** Supporting name scopes in database by prefixing the table names with the table qualifier/creator. */
     protected String tableQualifier;
 
