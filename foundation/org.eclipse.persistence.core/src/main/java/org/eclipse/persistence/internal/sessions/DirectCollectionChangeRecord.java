@@ -388,12 +388,14 @@ public class DirectCollectionChangeRecord extends DeferrableChangeRecord impleme
                 Iterator<Map.Entry<Object, Set[]>> itEntries = ((DirectCollectionChangeRecord)mergeFromRecord).getChangedIndexes().entrySet().iterator();
                 while(itEntries.hasNext()) {
                     Map.Entry<Object, Set[]> entry = itEntries.next();
-                    Object obj = entry.getValue();
+                    Object obj = entry.getKey();
                     Set[] indexes = entry.getValue();
-                    if(this.changedIndexes.containsKey(obj)) {
-                        // we assuming that these are two consecutive change records:
-                        // oldIndexes[1] should be equal to newIndexes[0]
-                        ((Set[])(this.changedIndexes.get(obj)))[1] = indexes[1];
+                    Set[] previousIndexes = (Set[])this.changedIndexes.get(obj);
+                    if(previousIndexes != null) {
+                        indexes = mergeIndexes(previousIndexes, indexes);
+                    }
+                    if(indexes == null) {
+                        this.changedIndexes.remove(obj);
                     } else {
                         this.changedIndexes.put(obj, indexes);
                     }
@@ -408,6 +410,37 @@ public class DirectCollectionChangeRecord extends DeferrableChangeRecord impleme
             }
         }
    }
+
+    /**
+     * Combine the changed indexes of an object from two consecutive change records, see
+     * {@link org.eclipse.persistence.mappings.DirectCollectionMapping#compareListsForChange}.
+     * An index that is the same before and after a change is in none of its sets. A set is null if the object
+     * was not in the list at all. Return null if the second change reverts the first one.
+     */
+    private static Set[] mergeIndexes(Set[] first, Set[] second) {
+        Set before = first[0] == null ? null : mergeIndexes(first[0], second[1], second[0], first[1]);
+        Set after = second[1] == null ? null : mergeIndexes(second[1], first[0], first[1], second[0]);
+        if((before == null || before.isEmpty()) && (after == null || after.isEmpty())) {
+            return null;
+        }
+        return new Set[]{before, after};
+    }
+
+    /** Return the indexes of a that are not in b, and the indexes of c that are not in d. */
+    private static Set mergeIndexes(Set a, Set b, Set c, Set d) {
+        Set result = new HashSet(a);
+        if(b != null) {
+            result.removeAll(b);
+        }
+        if(c != null) {
+            for(Object index : c) {
+                if(d == null || !d.contains(index)) {
+                    result.add(index);
+                }
+            }
+        }
+        return result;
+    }
 
     /**
      * This method will be used to update the objectsChangeSets references

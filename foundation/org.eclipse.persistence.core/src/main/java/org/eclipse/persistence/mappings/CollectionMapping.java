@@ -761,7 +761,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                         if (currentObjects == null) {
                             currentObjects = getRealCollectionAttributeValueFromObject(query.getObject(), query.getSession());
                         }
-                        addedIndexInList = ((List)currentObjects).indexOf(addedChangeSet.getUnitOfWorkClone());
+                        addedIndexInList = CollectionChangeRecord.indexOf((List)currentObjects, addedChangeSet.getUnitOfWorkClone());
                     }
                     extraData.put(this.listOrderField, addedIndexInList);
                 }
@@ -821,7 +821,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                         }
                         if(prevObject != currentObject || shouldRepairOrder) {
                             // object has either been removed or its index in the List has changed
-                            int newIndex = currentList.indexOf(prevObject);
+                            int newIndex = CollectionChangeRecord.indexOf(currentList, prevObject);
                             if(newIndex >= 0) {
                                 objectOrderChangedDuringUpdate(query, prevObject, newIndex);
                             }

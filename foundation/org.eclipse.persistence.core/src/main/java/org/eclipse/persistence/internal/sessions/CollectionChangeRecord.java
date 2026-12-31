@@ -864,12 +864,26 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
                     if(index == null) {
                         throw ValidationException.collectionRemoveEventWithNoIndex(getMapping());
                     } else {
-                        currentIndexes.add(index, newList.indexOf(obj));
+                        currentIndexes.add(index, indexOf(newList, obj));
                     }
                 }
             }
         }
         return currentIndexes;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the index of the object in the list. Another object that is equal to it counts only if the list
+     * does not have the object itself.
+     */
+    public static int indexOf(List<?> list, Object object) {
+        for (int i = 0; i < list.size(); i++) {
+            if (list.get(i) == object) {
+                return i;
+            }
+        }
+        return list.indexOf(object);
     }
 
    /**

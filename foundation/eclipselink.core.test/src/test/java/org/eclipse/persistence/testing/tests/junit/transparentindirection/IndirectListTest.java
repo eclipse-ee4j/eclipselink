@@ -662,42 +662,49 @@ public class IndirectListTest {
 
         assertTrue(testList.addAll(List.of("foo")));
         assertEquals(1, events.size());
-        // not known without reading the collection, so the removal is recorded and reported as a change
-        assertTrue(testList.removeAll(List.of("bar")));
-        assertEquals(2, events.size());
-        // already recorded
-        assertFalse(testList.removeAll(List.of("bar")));
-        assertEquals(2, events.size());
         assertFalse(testList.isInstantiated());
+        // the elements that are equal to the given ones are only known when the collection is read
+        assertFalse(testList.removeAll(List.of("bar")));
+        assertEquals(1, events.size());
 
         list.add("foo");
         assertEquals(list, testList);
     }
 
     /**
-     * The duplicates are only known when the collection is read.
+     * The equal elements are only known when the collection is read.
      */
     @Test
-    public void testRemoveAllDuplicatesWithoutInstantiation() {
+    public void testRemoveAllReadsCollection() {
         list.addAll(List.of("one", "two", "one", "two", "three"));
         testList.setValueHolder(new QueryBasedValueHolder(new ReadAllQuery(), new DatabaseRecord(), new TestSession(new Vector<>(list))));
+        List<Object> removed = new ArrayList<>();
         testList._persistence_setPropertyChangeListener(new AttributeChangeListener(null, null, null) {
             @Override
             public void propertyChange(PropertyChangeEvent evt) {
+                removed.add(evt.getNewValue());
             }
         });
 
-        assertTrue(testList.removeAll(List.of("one", "two")));
-        // added again after all of them were removed
-        assertTrue(testList.add("two"));
-        // removes one of them only
-        assertTrue(testList.remove("three"));
         assertFalse(testList.isInstantiated());
-
+        assertTrue(testList.removeAll(List.of("one", "two")));
+        assertTrue(testList.isInstantiated());
+        assertEquals(list.stream().filter(value -> value.equals("one") || value.equals("two")).toList(), removed);
         list.removeAll(List.of("one", "two"));
-        list.add("two");
-        list.remove("three");
-        assertEquals(list.stream().sorted().toList(), testList.stream().sorted().toList());
+        assertEquals(list, testList);
+        assertFalse(testList.removeAll(List.of("one")));
+    }
+
+    @Test
+    public void testSortSubListKeepsViews() {
+        List<String> outer = testList.subList(1, 8);
+        List<String> inner = outer.subList(1, 5);
+        inner.sort(null);
+        list.subList(2, 6).sort(null);
+        assertEquals(list.subList(2, 6), inner);
+        assertEquals(list.subList(1, 8), outer);
+        assertEquals(list, testList);
+        assertEventsDescribe(setUpList());
     }
 
     @Test

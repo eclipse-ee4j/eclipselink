@@ -14,13 +14,16 @@ package org.eclipse.persistence.jpa.test.mapping;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
+import jakarta.persistence.ManyToMany;
 import jakarta.persistence.OrderColumn;
 
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
@@ -38,6 +41,32 @@ import static org.junit.Assert.assertTrue;
 @RunWith(EmfRunner.class)
 public class TestListRemoveAll {
 
+    @Entity(name = "RemoveAllItem")
+    public static class Item {
+        @Id
+        private int id;
+        private String name;
+
+        public Item() {
+        }
+
+        Item(int id, String name) {
+            this.id = id;
+            this.name = name;
+        }
+
+        /** Different items can be equal. */
+        @Override
+        public boolean equals(Object object) {
+            return object instanceof Item item && this.name.equals(item.name);
+        }
+
+        @Override
+        public int hashCode() {
+            return this.name.hashCode();
+        }
+    }
+
     @Entity(name = "RemoveAllOwner")
     public static class Owner {
         @Id
@@ -49,9 +78,12 @@ public class TestListRemoveAll {
         @ElementCollection
         @OrderColumn(name = "POS")
         private List<String> orderedTags = new ArrayList<>();
+
+        @ManyToMany(cascade = CascadeType.PERSIST)
+        private List<Item> items = new ArrayList<>();
     }
 
-    @Emf(name = "listRemoveAllEMF", createTables = DDLGen.DROP_CREATE, classes = { Owner.class })
+    @Emf(name = "listRemoveAllEMF", createTables = DDLGen.DROP_CREATE, classes = { Owner.class, Item.class })
     private EntityManagerFactory emf;
 
     @Test
@@ -74,17 +106,62 @@ public class TestListRemoveAll {
         check(4, owner -> owner.orderedTags, false);
     }
 
-    private void check(int id, Function<Owner, List<String>> attribute, boolean read) {
+    @Test
+    public void testRemoveAllAddedToUnreadList() {
+        persist(5, owner -> owner.tags.addAll(List.of("a", "b", "a")));
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            Owner owner = em.find(Owner.class, 5);
+            owner.tags.add("a");
+            assertEquals(List.of("a", "a", "a", "b"), sorted(owner.tags));
+            assertTrue(owner.tags.removeAll(List.of("a")));
+            assertEquals(List.of("b"), owner.tags);
+            em.getTransaction().commit();
+        }
+        assertEquals("shared cache", List.of("b"), read(5, owner -> owner.tags));
+        emf.getCache().evictAll();
+        assertEquals("database", List.of("b"), read(5, owner -> owner.tags));
+    }
+
+    /**
+     * Only the elements of the list tell that they are equal to the given one, they have other ids.
+     */
+    @Test
+    public void testRemoveAllEqualEntitiesOfUnreadList() {
+        persist(6, owner -> owner.items.addAll(List.of(new Item(1, "a"), new Item(2, "a"), new Item(3, "b"))));
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            Owner owner = em.find(Owner.class, 6);
+            assertTrue(owner.items.removeAll(List.of(em.find(Item.class, 1))));
+            assertEquals(List.of(3), itemIds(owner));
+            em.getTransaction().commit();
+        }
+        for (String source : List.of("shared cache", "database")) {
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals(source, List.of(3), itemIds(em.find(Owner.class, 6)));
+            }
+            emf.getCache().evictAll();
+        }
+    }
+
+    private static List<Integer> itemIds(Owner owner) {
+        return owner.items.stream().map(item -> item.id).toList();
+    }
+
+    private void persist(int id, Consumer<Owner> values) {
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             Owner owner = new Owner();
             owner.id = id;
-            attribute.apply(owner).addAll(List.of("a", "b", "a", "c", "a"));
+            values.accept(owner);
             em.persist(owner);
             em.getTransaction().commit();
         }
         emf.getCache().evictAll();
+    }
 
+    private void check(int id, Function<Owner, List<String>> attribute, boolean read) {
+        persist(id, owner -> attribute.apply(owner).addAll(List.of("a", "b", "a", "c", "a")));
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             List<String> list = attribute.apply(em.find(Owner.class, id));

@@ -36,6 +36,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.TablePerMultitenantPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -784,9 +785,13 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     } else {
                         // the object has this index in oldList - remove the index from the old indexes set.
                         indexes[0].remove(i);
+                        if(indexes[1] == null) {
+                            // the object is still in newList, only its remaining old indexes are to be deleted.
+                            indexes[1] = new HashSet<>();
+                        }
                         if(indexes[0].isEmpty()) {
                             // no old indexes left for the object.
-                            if(indexes[1] == null || indexes[1].isEmpty()) {
+                            if(indexes[1].isEmpty()) {
                                 // no new indexes left, too - remove the entry for the object.
                                 changedIndexes.remove(obj);
                                 // store the object in case it has another index on newList
@@ -2196,7 +2201,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     CollectionChangeEvent event = containerPolicy.createChangeEvent(target, getAttributeName(), valueOfTarget, containerPolicy.next(iterator, mergeManager.getSession()), CollectionChangeEvent.REMOVE, zero, false);
                     listener.internalPropertyChange(event);
                 }
-                if (newContainer instanceof ChangeTracker) {
+                if (newContainer instanceof CollectionChangeTracker) {
+                    ((CollectionChangeTracker)newContainer).setTrackedAttributeName(getAttributeName());
                     ((ChangeTracker)newContainer)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
                 }
                 if (valueOfTarget instanceof ChangeTracker) {
@@ -2240,7 +2246,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
 
         if(firePropertyChangeEvent) {
             ((ObjectChangeListener)((ChangeTracker)target)._persistence_getPropertyChangeListener()).internalPropertyChange(new PropertyChangeEvent(target, getAttributeName(), originalValueOfTarget, valueOfTarget));
-            if (valueOfTarget instanceof ChangeTracker) {
+            if (valueOfTarget instanceof CollectionChangeTracker) {
+                ((CollectionChangeTracker)valueOfTarget).setTrackedAttributeName(getAttributeName());
                 ((ChangeTracker)valueOfTarget)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
             }
             if (originalValueOfTarget instanceof ChangeTracker) {

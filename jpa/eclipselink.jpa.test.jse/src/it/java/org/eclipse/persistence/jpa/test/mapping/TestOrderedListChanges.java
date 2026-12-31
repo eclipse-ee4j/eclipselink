@@ -18,14 +18,19 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Vector;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.IntStream;
 
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.OneToMany;
@@ -59,9 +64,20 @@ public class TestOrderedListChanges {
             this.name = name;
         }
 
+        /** Different items can be equal, the tests look at the id. */
+        @Override
+        public boolean equals(Object object) {
+            return object instanceof Item item && this.name.equals(item.name);
+        }
+
+        @Override
+        public int hashCode() {
+            return this.name.hashCode();
+        }
+
         @Override
         public String toString() {
-            return this.name;
+            return this.name + this.id;
         }
     }
 
@@ -72,17 +88,21 @@ public class TestOrderedListChanges {
 
         @ManyToMany
         @OrderColumn(name = "POS")
-        @JoinTable(name = "ORDERED_OWNER_ITEMS")
+        @JoinTable(name = "ORDERED_OWNER_ITEMS", joinColumns = @JoinColumn(name = "OWNER_ID"))
         private List<Item> items = new ArrayList<>();
 
         @OneToMany(cascade = CascadeType.ALL, orphanRemoval = true)
         @OrderColumn(name = "POS")
-        @JoinTable(name = "ORDERED_OWNER_PARTS")
+        @JoinTable(name = "ORDERED_OWNER_PARTS", joinColumns = @JoinColumn(name = "OWNER_ID"))
         private List<Item> parts = new ArrayList<>();
 
         @ElementCollection
         @OrderColumn(name = "POS")
+        @CollectionTable(name = "OrderedOwner_TAGS", joinColumns = @JoinColumn(name = "OWNER_ID"))
         private List<String> tags = new ArrayList<>();
+
+        @ElementCollection
+        private List<String> plainTags = new ArrayList<>();
 
         @ManyToMany
         @JoinTable(name = "ORDERED_OWNER_PLAIN")
@@ -136,12 +156,98 @@ public class TestOrderedListChanges {
         check(list -> list.retainAll(List.of(list.get(2))));
     }
 
+    @Test
+    public void testRemoveDuplicateFromEnd() {
+        check("aba", (list, em) -> ((Vector<?>) list).setSize(2));
+        check("aba", (list, em) -> list.subList(2, 3).clear());
+        check("aba", (list, em) -> list.remove(2));
+        check("abbac", (list, em) -> list.subList(2, 5).clear());
+    }
+
+    @Test
+    public void testAddEqual() {
+        check("abc", (list, em) -> list.add(list.remove(0)));
+        check("baa", (list, em) -> list.add(0, list.remove(2)));
+    }
+
+    @Test
+    public void testSortEqual() {
+        // The sort is stable, so the equal elements keep their order
+        check("baa", (list, em) -> list.sort(Comparator.comparing(TestOrderedListChanges::label)));
+        check("cbabca", (list, em) -> list.sort(Comparator.comparing(TestOrderedListChanges::label)));
+    }
+
+    @Test
+    public void testChangesAfterFlush() {
+        check("cba", (list, em) -> {
+            list.remove(0);
+            em.flush();
+            list.sort(Comparator.comparing(TestOrderedListChanges::label));
+        });
+        // The second change reverts the first one, a removed orphan cannot be added again
+        BiConsumer<List<Object>, EntityManager> revert = (list, em) -> {
+            Object first = list.remove(0);
+            em.flush();
+            list.add(0, first);
+            em.flush();
+            list.remove(2);
+        };
+        check("ORDERED_OWNER_ITEMS", owner -> owner.items, "abacb", revert);
+        check("OrderedOwner_TAGS", owner -> owner.tags, "abacb", revert);
+        check("aab", (list, em) -> {
+            list.sort(Comparator.comparing(TestOrderedListChanges::label).reversed());
+            em.flush();
+            list.sort(Comparator.comparing(TestOrderedListChanges::label));
+        });
+    }
+
+    @Test
+    public void testSortedSubListStaysValid() {
+        check("dcba", (list, em) -> {
+            List<Object> outer = list.subList(1, 4);
+            List<Object> view = outer.subList(0, 2);
+            view.sort(Comparator.comparing(TestOrderedListChanges::label));
+            assertEquals("[b, c]", view.stream().map(TestOrderedListChanges::label).toList().toString());
+            assertEquals(3, outer.size());
+            view.remove(0);
+            assertEquals("[c, a]", outer.stream().map(TestOrderedListChanges::label).toList().toString());
+        });
+    }
+
+    @Test
+    public void testChangesAfterMerge() {
+        checkMerged(owner -> owner.tags.sort(null), "[a, b, c]", "[a, b, c]");
+        checkMerged(owner -> owner.tags.add("d"), "[c, b, a, d]", "[a, b, c]");
+        checkMerged(owner -> owner.plainTags.sort(null), "[c, b, a]", "[a, b, c]");
+        checkMerged(owner -> owner.plainTags.add("d"), "[c, b, a]", "[a, b, c, d]");
+    }
+
+    private void checkMerged(Consumer<Owner> change, String tags, String plainTags) {
+        create("cba");
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            Owner owner = em.find(Owner.class, 1);
+            owner.tags.size();
+            owner.plainTags.size();
+            em.detach(owner);
+            change.accept(em.merge(owner));
+            em.getTransaction().commit();
+        }
+        for (int i = 0; i < 2; i++) {
+            assertEquals(tags, read(owner -> owner.tags).toString());
+            String actual = read(owner -> owner.plainTags).stream().map(String::valueOf).sorted().toList().toString();
+            assertEquals(plainTags, actual);
+            emf.getCache().evictAll();
+        }
+        assertPositions("OrderedOwner_TAGS", tags.split(",").length);
+    }
+
     /**
      * Without an order column a new order of the same elements is not a change.
      */
     @Test
     public void testWithoutOrderColumn() {
-        create();
+        create("abc");
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             Owner owner = em.find(Owner.class, 1);
@@ -150,38 +256,71 @@ public class TestOrderedListChanges {
             owner.plain.subList(0, 1).clear();
             em.getTransaction().commit();
         }
-        assertEquals("[a, b]", read(owner -> owner.plain).stream().map(String::valueOf).sorted().toList().toString());
+        assertEquals("[a1, b2]", read(owner -> owner.plain).stream().map(String::valueOf).sorted().toList().toString());
         emf.getCache().evictAll();
-        assertEquals("[a, b]", read(owner -> owner.plain).stream().map(String::valueOf).sorted().toList().toString());
+        assertEquals("[a1, b2]", read(owner -> owner.plain).stream().map(String::valueOf).sorted().toList().toString());
+    }
+
+    private void check(Consumer<List<Object>> change) {
+        check("abc", (list, em) -> change.accept(list));
+    }
+
+    private void check(String names, BiConsumer<List<Object>, EntityManager> change) {
+        check("ORDERED_OWNER_ITEMS", owner -> owner.items, names, change);
+        check("ORDERED_OWNER_PARTS", owner -> owner.parts, names, change);
+        check("OrderedOwner_TAGS", owner -> owner.tags, names, change);
     }
 
     @SuppressWarnings("unchecked")
-    private void check(Consumer<List<Object>> change) {
-        List<java.util.function.Function<Owner, List<?>>> attributes = List.of(owner -> owner.items, owner -> owner.parts, owner -> owner.tags);
-        for (var attribute : attributes) {
-            create();
+    private void check(String table, Function<Owner, List<?>> attribute, String names, BiConsumer<List<Object>, EntityManager> change) {
+        // The list is read either before the change or by it
+        for (boolean read : new boolean[] { true, false }) {
+            create(names);
             String expected;
             try (EntityManager em = emf.createEntityManager()) {
                 em.getTransaction().begin();
                 List<Object> list = (List<Object>) attribute.apply(em.find(Owner.class, 1));
-                list.size();
-                change.accept(list);
-                expected = new ArrayList<>(list).toString();
-                em.getTransaction().commit();
+                if (read) {
+                    list.size();
+                }
+                try {
+                    change.accept(list, em);
+                    expected = new ArrayList<>(list).toString();
+                    em.getTransaction().commit();
+                } finally {
+                    // The locks of a failed test would block the other ones
+                    if (em.getTransaction().isActive()) {
+                        em.getTransaction().rollback();
+                    }
+                }
             }
             assertEquals("shared cache", expected, read(attribute).toString());
             emf.getCache().evictAll();
             assertEquals("database", expected, read(attribute).toString());
+            assertPositions(table, read(attribute).size());
         }
     }
 
-    private List<?> read(java.util.function.Function<Owner, List<?>> attribute) {
+    /** The order of the list that is read does not show gaps and positions that are used twice. */
+    @SuppressWarnings("removal")
+    private void assertPositions(String table, int size) {
+        try (EntityManager em = emf.createEntityManager()) {
+            List<?> positions = em.createNativeQuery("SELECT POS FROM " + table + " WHERE OWNER_ID = 1 ORDER BY POS").getResultList();
+            assertEquals(table, IntStream.range(0, size).boxed().toList().toString(), positions.toString());
+        }
+    }
+
+    private static String label(Object element) {
+        return element.toString().substring(0, 1);
+    }
+
+    private List<?> read(Function<Owner, List<?>> attribute) {
         try (EntityManager em = emf.createEntityManager()) {
             return new ArrayList<>(attribute.apply(em.find(Owner.class, 1)));
         }
     }
 
-    private void create() {
+    private void create(String names) {
         try (EntityManager em = emf.createEntityManager()) {
             em.getTransaction().begin();
             Owner old = em.find(Owner.class, 1);
@@ -194,14 +333,15 @@ public class TestOrderedListChanges {
             em.createQuery("DELETE FROM OrderedItem i").executeUpdate();
             Owner owner = new Owner();
             owner.id = 1;
-            String[] names = { "a", "b", "c" };
-            for (int i = 0; i < names.length; i++) {
-                Item item = new Item(i + 1, names[i]);
+            for (int i = 0; i < names.length(); i++) {
+                String name = names.substring(i, i + 1);
+                Item item = new Item(i + 1, name);
                 em.persist(item);
                 owner.items.add(item);
                 owner.plain.add(item);
-                owner.parts.add(new Item(i + 11, names[i]));
-                owner.tags.add(names[i]);
+                owner.parts.add(new Item(i + 11, name));
+                owner.tags.add(name);
+                owner.plainTags.add(name);
             }
             em.persist(owner);
             em.getTransaction().commit();
