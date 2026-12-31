@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, 2024 IBM Corporation. All rights reserved.
  * Copyright (c) 2012, 2024 SAP. All rights reserved.
@@ -172,6 +173,8 @@ public final class HANAPlatform extends DatabasePlatform {
     /**
      * EclipseLink does not support length dependent type mapping.
      * Map varchar types with length > MAX_VARCHAR_UNICODE_LENGTH to CLOB (i.e clob); shorter types to NVARCHAR (n)
+     * Character LOBs are always NCLOB: the table generator gives them the type of an ordinary character array,
+     * only the database field still knows that they are a Clob.
      * See also bugs 317597, 202348
      */
     @Override
@@ -179,7 +182,8 @@ public final class HANAPlatform extends DatabasePlatform {
             FieldDefinition.DatabaseType fieldType) throws IOException {
         String typeName = fieldType.name();
         if ("NVARCHAR".equals(typeName)) {
-            if (field.getSize() > MAX_VARTYPE_LENGTH) {
+            if (field.getSize() > MAX_VARTYPE_LENGTH
+                    || (field.getDatabaseField() != null && field.getDatabaseField().getType() == Clob.class)) {
                 fieldType = new FieldDefinition.DatabaseType("NCLOB", false);
             }
         } else if ("VARBINARY".equals(typeName)) {
