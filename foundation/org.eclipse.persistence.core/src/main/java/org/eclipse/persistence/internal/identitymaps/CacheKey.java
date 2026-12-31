@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -51,7 +52,8 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
 
     //These constants are used in extended cache logging to compare cache item creation thread and thread which picking item from the cache
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
-    public final String CREATION_THREAD_NAME = String.copyValueOf(Thread.currentThread().getName().toCharArray());
+    // PERF: not a copy, the keys share the name of the thread.
+    public final String CREATION_THREAD_NAME = Thread.currentThread().getName();
     public final long CREATION_THREAD_HASHCODE = Thread.currentThread().hashCode();
 
     /** The key holds the vector of primary key values for the object. */
