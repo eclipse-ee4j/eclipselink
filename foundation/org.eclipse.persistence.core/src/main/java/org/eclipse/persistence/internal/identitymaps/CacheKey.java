@@ -335,15 +335,19 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      */
     @Override
     public Object clone() {
-        Object object = null;
-
         try {
-            object = super.clone();
-        } catch (Exception exception) {
-            throw new InternalError(exception.toString());
+            CacheKey copy = (CacheKey) super.clone();
+            // The holders and waiters belong to the original key. None will release the copy.
+            copy.numberOfReaders = 0;
+            copy.numberOfWritersWaiting = 0;
+            copy.depth = 0;
+            copy.activeThread = null;
+            copy.lockedByMergeManager = false;
+            copy.stack = null;
+            return copy;
+        } catch (CloneNotSupportedException exception) {
+            throw new InternalError(exception);
         }
-
-        return object;
     }
 
     /**

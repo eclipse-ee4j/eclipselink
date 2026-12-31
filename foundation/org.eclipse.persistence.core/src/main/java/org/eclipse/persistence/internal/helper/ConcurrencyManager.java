@@ -375,7 +375,10 @@ public class ConcurrencyManager implements Serializable {
                     throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
                 }
             }
-            if (currentThreadWillEnterTheWhileWait) {
+            if (waiting) {
+                // A late owner may make acquire() wait again. Count this writer only once.
+                this.numberOfWritersWaiting--;
+                waiting = false;
                 removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
             }
             if ((this.activeThread == currentThread) || (!isAcquired())) {

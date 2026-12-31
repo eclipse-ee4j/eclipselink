@@ -22,7 +22,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
@@ -32,6 +31,7 @@ import org.junit.jupiter.api.Timeout;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -96,54 +96,61 @@ public class ConcurrencyManagerWaitTest {
     @Test
     public void waitingWriterIsCountedUntilItGetsTheLock() throws Exception {
         ConcurrencyManager lock = new ConcurrencyManager();
-        lock.acquireReadLock();
-        checkCountOfWaitingWriter(lock, lock::acquire, thread -> lock.releaseReadLock(), false);
+        checkCountOfWaitingWriter(lock, lock::acquire, lock::release, false);
     }
 
     @Test
     public void waitingDeferredWriterIsCountedUntilItGetsTheLock() throws Exception {
         ConcurrencyManager lock = new ConcurrencyManager();
-        lock.acquireReadLock();
-        checkCountOfWaitingWriter(lock, lock::acquireDeferredLock, thread -> lock.releaseReadLock(), false);
+        checkCountOfWaitingWriter(lock, lock::acquireDeferredLock, lock::releaseDeferredLock, false);
     }
 
     @Test
     public void interruptedWriterIsNotCountedAnyMore() throws Exception {
         ConcurrencyManager lock = new ConcurrencyManager();
-        lock.acquireReadLock();
-        checkCountOfWaitingWriter(lock, lock::acquire, Thread::interrupt, true);
+        checkCountOfWaitingWriter(lock, lock::acquire, lock::release, true);
     }
 
     @Test
     public void interruptedDeferredWriterIsNotCountedAnyMore() throws Exception {
         ConcurrencyManager lock = new ConcurrencyManager();
-        lock.acquireReadLock();
-        checkCountOfWaitingWriter(lock, lock::acquireDeferredLock, Thread::interrupt, true);
+        checkCountOfWaitingWriter(lock, lock::acquireDeferredLock, lock::releaseDeferredLock, true);
     }
 
     /** Uses the default waiting time, with which a waiting thread tries again and again. */
-    private static void checkCountOfWaitingWriter(ConcurrencyManager lock, Task acquire, Consumer<Thread> end, boolean fails) throws Exception {
+    private static void checkCountOfWaitingWriter(ConcurrencyManager lock, Task acquire, Task release, boolean interrupt) throws Exception {
         CompletableFuture<Void> result = new CompletableFuture<>();
-        Thread thread = start(result, acquire);
-        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-        while (lock.getNumberOfWritersWaiting() == 0) {
-            assertFalse(result.isDone(), "The writer has to wait");
-            assertTrue(System.nanoTime() < limit, "The writer has to be counted");
-            Thread.onSpinWait();
+        Thread thread;
+        lock.acquireReadLock();
+        try {
+            thread = start(result, () -> {
+                acquire.run();
+                release.run();
+            });
+            long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (lock.getNumberOfWritersWaiting() == 0) {
+                assertFalse(result.isDone(), "The writer has to wait");
+                assertTrue(System.nanoTime() < limit, "The writer has to be counted");
+                Thread.onSpinWait();
+            }
+            for (int i = 0; i < 10_000; i++) {
+                assertEquals(1, lock.getNumberOfWritersWaiting());
+            }
+            if (interrupt) {
+                thread.interrupt();
+                ExecutionException failure = assertThrows(ExecutionException.class, () -> result.get(30, TimeUnit.SECONDS));
+                assertInstanceOf(ConcurrencyException.class, failure.getCause());
+            }
+        } finally {
+            lock.releaseReadLock();
         }
-        for (int i = 0; i < 10_000; i++) {
-            assertEquals(1, lock.getNumberOfWritersWaiting());
-        }
-
-        end.accept(thread);
-
-        if (fails) {
-            ExecutionException failure = assertThrows(ExecutionException.class, () -> result.get(30, TimeUnit.SECONDS));
-            assertInstanceOf(ConcurrencyException.class, failure.getCause());
-        } else {
+        if (!interrupt) {
             result.get(30, TimeUnit.SECONDS);
         }
         assertEquals(0, lock.getNumberOfWritersWaiting());
+        assertEquals(0, lock.getNumberOfReaders());
+        assertEquals(0, lock.getDepth());
+        assertNull(ConcurrencyManager.getDeferredLockManager(thread));
     }
 
     /** The threads wait like the ones that need a lock of another thread, but longer. */
@@ -204,8 +211,10 @@ public class ConcurrencyManagerWaitTest {
     }
 
     private static void awaitWaiting(Thread thread, CompletableFuture<?> result) {
+        long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (thread.getState() != Thread.State.TIMED_WAITING) {
             assertFalse(result.isDone(), "The thread has to wait");
+            assertTrue(System.nanoTime() < limit, "The thread did not reach its timed wait");
             Thread.onSpinWait();
         }
     }
