@@ -15,7 +15,7 @@
 #     Doug Clarke - JDK 25 jobs required (issue 3225), developed with assistance from
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #     Sebastien Tardif - split the JPA testapps MySQL job
-#     Doug Clarke - documentation build job (issue ISSUE), developed with assistance from
+#     Doug Clarke - documentation build job (issue 3577), developed with assistance from
 #       Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 #
 
@@ -44,7 +44,7 @@
 #   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
 #   - JDK: everything runs on JDK 21. JDK 25 gets its own full build and two test jobs (Core LRG on MySQL,
 #     JPA JSE on Derby). All three are required (issue 3225). Every job name says which JDK it uses.
-#   - extra: the documentation books are built (-Pdocs, issue ISSUE), which maven.yml and Jenkins don't do.
+#   - extra: the documentation books are built (-Pdocs, issue 3577), which maven.yml and Jenkins don't do.
 
 name: PR check
 run-name: PR check - ${{ github.event_name == 'pull_request' && format('PR {0} - {1}', github.event.pull_request.number, github.event.pull_request.title) || format('{0} @ {1}', inputs.repository || github.repository, inputs.ref || (inputs.repository && 'master') || github.ref) }}
