@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1004,6 +1005,30 @@ public class OneToManyMapping extends CollectionMapping implements RelationalMap
         super.objectRemovedDuringUpdate(query, objectDeleted, extraData);
     }
 
+    /**
+     * INTERNAL:
+     * The key is in the row of the object, and the foreign key may not be nullable.
+     */
+    @Override
+    protected boolean shouldUpdateRowOfMovedObject() {
+        return true;
+    }
+
+    /**
+     * INTERNAL:
+     * An object was moved to another key of a map, write the key.
+     */
+    @Override
+    protected void objectMovedDuringUpdate(ObjectLevelModifyQuery query, Object objectMoved) throws DatabaseException {
+        if (requiresDataModificationEvents() || containerPolicy.requiresDataModificationEvents()) {
+            // In the uow data queries are cached until the end of the commit.
+            if (query.shouldCascadeOnlyDependentParts()) {
+                query.getSession().getCommitManager().addDataModificationEvent(this, new Object[] {ObjectAdded, query, objectMoved, null});
+            } else {
+                updateTargetForeignKeyPostUpdateSource_ObjectAdded(query, objectMoved, null);
+            }
+        }
+    }
 
     /**
      * INTERNAL:

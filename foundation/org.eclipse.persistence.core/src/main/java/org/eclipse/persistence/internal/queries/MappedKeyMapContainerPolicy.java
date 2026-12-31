@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -27,6 +28,7 @@ import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.core.queries.CoreMappedKeyMapContainerPolicy;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
+import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
@@ -67,6 +69,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -90,6 +93,9 @@ import java.util.Set;
  *
  */
 public class MappedKeyMapContainerPolicy extends MapContainerPolicy implements CoreMappedKeyMapContainerPolicy<AbstractSession> {
+
+    /** The computed value of the releases without this field. */
+    private static final long serialVersionUID = 4068809956798774813L;
 
     protected MapKeyMapping keyMapping;
 
@@ -384,6 +390,41 @@ public class MappedKeyMapContainerPolicy extends MapContainerPolicy implements C
 
     /**
      * INTERNAL:
+     * The key is not stored in the value, so the entries have to be compared. A value can have several keys.
+     */
+    @Override
+    public void compareCollectionsForChange(Object oldCollection, Object newCollection, CollectionChangeRecord changeRecord, AbstractSession session, ClassDescriptor referenceDescriptor) {
+        if (changeRecord.getMapping().isAggregateCollectionMapping()) {
+            super.compareCollectionsForChange(oldCollection, newCollection, changeRecord, session, referenceDescriptor);
+            return;
+        }
+        Map<?, ?> oldMap = oldCollection == null ? Map.of() : (Map<?, ?>)oldCollection;
+        Map<?, ?> newMap = newCollection == null ? Map.of() : (Map<?, ?>)newCollection;
+        UnitOfWorkChangeSet changes = (UnitOfWorkChangeSet)changeRecord.getOwner().getUOWChangeSet();
+        ObjectBuilder builder = referenceDescriptor.getObjectBuilder();
+        changeRecord.clearChanges();
+        oldMap.forEach((key, wrappedValue) -> {
+            Object value = builder.unwrapObject(wrappedValue, session);
+            if (value != null && builder.unwrapObject(newMap.get(key), session) != value) {
+                ObjectChangeSet change = session.getDescriptor(value.getClass()).getObjectBuilder().createObjectChangeSet(value, changes, session);
+                changeRecord.recordMapRemoval(change, key);
+                change.setOldKey(key);
+            }
+        });
+        newMap.forEach((key, wrappedValue) -> {
+            Object value = builder.unwrapObject(wrappedValue, session);
+            if (value != null && builder.unwrapObject(oldMap.get(key), session) != value) {
+                ObjectChangeSet change = session.getDescriptor(value.getClass()).getObjectBuilder().createObjectChangeSet(value, changes, session);
+                changeRecord.recordMapAddition(change, key);
+                change.setNewKey(key);
+            }
+        });
+        changeRecord.setIsDeferred(false);
+        changeRecord.setLatestCollection(null);
+    }
+
+    /**
+     * INTERNAL:
      * Create change sets that contain map keys.
      */
     @Override
@@ -486,11 +527,7 @@ public class MappedKeyMapContainerPolicy extends MapContainerPolicy implements C
      * version of it that contains things like map keys.
      */
     @Override
-    public Object getCloneDataFromChangeSet(ObjectChangeSet changeSet) {
-        Object key = changeSet.getNewKey();
-        if (key == null) {
-            key = changeSet.getOldKey();
-        }
+    public Object getCloneDataFromChangeSet(ObjectChangeSet changeSet, Object key) {
         return new Association(key ,changeSet.getUnitOfWorkClone());
     }
 
