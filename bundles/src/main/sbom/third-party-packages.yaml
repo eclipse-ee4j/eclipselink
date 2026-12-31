@@ -33,6 +33,8 @@ jakarta.persistence:jakarta.persistence-api:
   - jakarta.persistence
 jakarta.servlet:jakarta.servlet-api:
   - jakarta.servlet
+jakarta.transaction:jakarta.transaction-api:
+  - jakarta.transaction
 jakarta.validation:jakarta.validation-api:
   - jakarta.validation
 jakarta.xml.bind:jakarta.xml.bind-api:
