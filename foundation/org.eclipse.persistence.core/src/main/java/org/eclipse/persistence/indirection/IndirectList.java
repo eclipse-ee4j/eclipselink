@@ -24,6 +24,7 @@ import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.beans.PropertyChangeListener;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -31,6 +32,8 @@ import java.util.Enumeration;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
+import java.util.Objects;
+import java.util.RandomAccess;
 import java.util.Spliterator;
 import java.util.Vector;
 import java.util.function.Consumer;
@@ -58,6 +61,9 @@ import java.util.stream.Stream;
  * @since TOPLink/Java 2.5
  */
 public class IndirectList<E> extends Vector<E> implements CollectionChangeTracker, IndirectCollection<E, List<E>> {
+
+    /** The value computed for the earlier versions of the class, so that lists serialized by them can still be read. */
+    private static final long serialVersionUID = 1601057160495659815L;
 
     /** Reduce type casting. */
     protected volatile Vector<E> delegate;
@@ -167,8 +173,12 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         raiseAddChangeEvent(element, index, false);
     }
     protected void raiseAddChangeEvent(E element, Integer index, boolean isSet) {
+        if (!isSet) {
+            // The elements are in the delegate, the sub lists look at the counter of this list.
+            this.modCount++;
+        }
         if (hasTrackedPropertyChangeListener()) {
-            _persistence_getPropertyChangeListener().propertyChange(new CollectionChangeEvent(this, getTrackedAttributeName(), this, element, CollectionChangeEvent.ADD, index, isSet, true));
+            firePropertyChange(element, CollectionChangeEvent.ADD, index, isSet);
         }
         if (isRelationshipMaintenanceRequired()) {
             ((UnitOfWorkQueryValueHolder)getValueHolder()).updateForeignReferenceSet(element, null);
@@ -190,8 +200,11 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         raiseRemoveChangeEvent(element, index, false);
     }
     protected void raiseRemoveChangeEvent(Object element, Integer index, boolean isSet) {
+        if (!isSet) {
+            this.modCount++;
+        }
         if (hasTrackedPropertyChangeListener()) {
-            _persistence_getPropertyChangeListener().propertyChange(new CollectionChangeEvent(this, getTrackedAttributeName(), this, element, CollectionChangeEvent.REMOVE, index, isSet, true));
+            firePropertyChange(element, CollectionChangeEvent.REMOVE, index, isSet);
         }
         if (isRelationshipMaintenanceRequired()) {
             ((UnitOfWorkQueryValueHolder)getValueHolder()).updateForeignReferenceRemove(element);
@@ -605,6 +618,8 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         return new ListIterator<>() {
             ListIterator<E> delegateIterator = IndirectList.this.getDelegate().listIterator(index);
             E currentObject;
+            // Whether the current object was returned by previous(), it is after the cursor then.
+            boolean isBackward;
 
             @Override
             public boolean hasNext() {
@@ -629,12 +644,14 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
             @Override
             public E next() {
                 this.currentObject = this.delegateIterator.next();
+                this.isBackward = false;
                 return this.currentObject;
             }
 
             @Override
             public E previous() {
                 this.currentObject = this.delegateIterator.previous();
+                this.isBackward = true;
                 return this.currentObject;
             }
 
@@ -647,8 +664,11 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
             @Override
             public void set(E object) {
                 this.delegateIterator.set(object);
-                Integer index = this.delegateIterator.previousIndex();
-                IndirectList.this.raiseRemoveChangeEvent(this.currentObject, index, true);
+                Integer index = this.isBackward ? this.delegateIterator.nextIndex() : this.delegateIterator.previousIndex();
+                E oldObject = this.currentObject;
+                // The new object can be replaced or removed next.
+                this.currentObject = object;
+                IndirectList.this.raiseRemoveChangeEvent(oldObject, index, true);
                 IndirectList.this.raiseAddChangeEvent(object, index, true);
             }
 
@@ -660,7 +680,11 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
 
             @Override
             public void forEachRemaining(Consumer<? super E> action) {
-                this.delegateIterator.forEachRemaining(action);
+                Objects.requireNonNull(action);
+                // The last object can be replaced or removed afterwards.
+                while (hasNext()) {
+                    action.accept(next());
+                }
             }
         };
     }
@@ -811,11 +835,13 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     public void setSize(int newSize) {
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
-            if (newSize > size()) {
+            // A negative size is refused by the delegate.
+            if (newSize >= 0) {
                 for (int index = size(); index > newSize; index--) {
                     this.remove(index - 1);
                 }
             }
+            this.modCount++;
         }
         getDelegate().setSize(newSize);
     }
@@ -864,7 +890,27 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
      */
     @Override
     public List<E> subList(int fromIndex, int toIndex) {
+        // Must trigger add/remove events if tracked or uow.
+        if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            return new TrackedSubList(super.subList(fromIndex, toIndex), fromIndex);
+        }
         return getDelegate().subList(fromIndex, toIndex);
+    }
+
+    /**
+     * Called to clear a sub list.
+     * @see java.util.Vector#removeRange(int, int)
+     */
+    @Override
+    protected synchronized void removeRange(int fromIndex, int toIndex) {
+        // Must trigger remove events if tracked or uow.
+        if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
+            for (int index = toIndex; index > fromIndex; index--) {
+                this.remove(index - 1);
+            }
+            return;
+        }
+        getDelegate().subList(fromIndex, toIndex).clear();
     }
 
     /**
@@ -934,8 +980,50 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     }
 
     @Override
-    public void sort(Comparator<? super E> c) {
-        getDelegate().sort(c);
+    public synchronized void sort(Comparator<? super E> c) {
+        // Must trigger remove/add events if the order is tracked.
+        if (isOrderTracked()) {
+            sortRange(0, size(), c);
+        } else {
+            getDelegate().sort(c);
+        }
+    }
+
+    /**
+     * Sort a part of the list, and raise the events of every element that is moved.
+     * An element is added again right after its removal, so that it never looks like a removed or a new one.
+     * The relationships are not maintained, because the elements stay in the list.
+     */
+    private void sortRange(int fromIndex, int toIndex, Comparator<? super E> c) {
+        Vector<E> elements = getDelegate();
+        List<E> sorted = new ArrayList<>(elements.subList(fromIndex, toIndex));
+        sorted.sort(c);
+        for (int index = fromIndex; index < toIndex; index++) {
+            E element = sorted.get(index - fromIndex);
+            int oldIndex = index;
+            while (elements.get(oldIndex) != element) {
+                oldIndex++;
+            }
+            if (oldIndex != index) {
+                elements.remove(oldIndex);
+                firePropertyChange(element, CollectionChangeEvent.REMOVE, oldIndex, false);
+                elements.add(index, element);
+                firePropertyChange(element, CollectionChangeEvent.ADD, index, false);
+            }
+        }
+        this.modCount++;
+    }
+
+    /**
+     * Return whether a new order of the same elements is a change.
+     * It is not if the list is mapped without an order column.
+     */
+    private boolean isOrderTracked() {
+        if (this.changeListener instanceof AttributeChangeListener listener) {
+            DatabaseMapping mapping = listener.getDescriptor().getObjectBuilder().getMappingForAttributeName(getTrackedAttributeName());
+            return !(mapping instanceof CollectionMapping collectionMapping) || collectionMapping.getListOrderField() != null;
+        }
+        return hasTrackedPropertyChangeListener();
     }
 
     /**
@@ -1088,5 +1176,75 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
     }
     public void setIsListOrderBrokenInDb(boolean isBroken) {
         this.isListOrderBrokenInDb = isBroken;
+    }
+
+    private void firePropertyChange(Object element, int changeType, Integer index, boolean isSet) {
+        _persistence_getPropertyChangeListener().propertyChange(new CollectionChangeEvent(this, getTrackedAttributeName(), this, element, changeType, index, isSet, true));
+    }
+
+    /**
+     * A sub list of a tracked list. The changes go through the methods of the list, which raise the events.
+     */
+    private final class TrackedSubList extends AbstractList<E> implements RandomAccess {
+
+        private final List<E> elements;
+
+        private final int offset;
+
+        private TrackedSubList(List<E> elements, int offset) {
+            this.elements = elements;
+            this.offset = offset;
+        }
+
+        @Override
+        public E get(int index) {
+            return this.elements.get(index);
+        }
+
+        @Override
+        public int size() {
+            return this.elements.size();
+        }
+
+        @Override
+        public E set(int index, E element) {
+            return this.elements.set(index, element);
+        }
+
+        @Override
+        public void add(int index, E element) {
+            this.elements.add(index, element);
+            this.modCount++;
+        }
+
+        @Override
+        public E remove(int index) {
+            E element = this.elements.remove(index);
+            this.modCount++;
+            return element;
+        }
+
+        @Override
+        protected void removeRange(int fromIndex, int toIndex) {
+            this.elements.subList(fromIndex, toIndex).clear();
+            this.modCount++;
+        }
+
+        @Override
+        public List<E> subList(int fromIndex, int toIndex) {
+            return new TrackedSubList(this.elements.subList(fromIndex, toIndex), this.offset + fromIndex);
+        }
+
+        @Override
+        public void sort(Comparator<? super E> c) {
+            synchronized (IndirectList.this) {
+                int size = size();
+                if (isOrderTracked()) {
+                    sortRange(this.offset, this.offset + size, c);
+                } else {
+                    getDelegate().subList(this.offset, this.offset + size).sort(c);
+                }
+            }
+        }
     }
 }
