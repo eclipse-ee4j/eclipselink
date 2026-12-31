@@ -339,6 +339,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     // session name should uniquely identify the session
     protected String sessionName;
     private String sessionComponentIdentity;
+    private List<ComponentSetting> sessionComponentSettings = List.of();
 
     private MetadataProcessor processor = null;
     // Definition snapshots survive processor disposal; instances belong to each public factory.
@@ -693,11 +694,24 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     private static String sessionComponentSuffix(Map<?, ?> properties) {
+        return sessionComponentSuffix(componentSettings(properties));
+    }
+
+    private static String sessionComponentSuffix(List<ComponentSetting> settings) {
         StringBuilder suffix = new StringBuilder();
-        for (ComponentSetting setting : componentSettings(properties)) {
+        if (settings == null) {
+            return suffix.toString();
+        }
+        for (ComponentSetting setting : settings) {
             suffix.append('_').append(setting.key).append('=').append(setting.value);
         }
         return suffix.toString();
+    }
+
+    void installSessionComponentIdentity(Map<?, ?> properties) {
+        List<ComponentSetting> settings = List.copyOf(componentSettings(properties));
+        this.sessionComponentSettings = settings;
+        this.sessionComponentIdentity = sessionComponentSuffix(settings);
     }
 
     private static List<ComponentSetting> componentSettings(Map<?, ?> properties) {
@@ -733,22 +747,22 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
     }
 
-    private static ValidationException incompatibleSessionComponents(String sessionName, String deployedSuffix, String requestedSuffix) {
-        List<ComponentSetting> deployed = parseComponentSuffix(deployedSuffix);
-        List<ComponentSetting> requested = parseComponentSuffix(requestedSuffix);
+    private static ValidationException incompatibleSessionComponents(String sessionName, List<ComponentSetting> deployed, List<ComponentSetting> requested) {
+        List<ComponentSetting> deployedSettings = deployed == null ? List.of() : deployed;
+        List<ComponentSetting> requestedSettings = requested == null ? List.of() : requested;
         int left = 0;
         int right = 0;
-        while (left < deployed.size() || right < requested.size()) {
-            if (right >= requested.size()) {
-                ComponentSetting existing = deployed.get(left);
+        while (left < deployedSettings.size() || right < requestedSettings.size()) {
+            if (right >= requestedSettings.size()) {
+                ComponentSetting existing = deployedSettings.get(left);
                 return ValidationException.incompatibleSessionComponentSharing(sessionName, existing.key, existing.value, "default");
             }
-            if (left >= deployed.size()) {
-                ComponentSetting incoming = requested.get(right);
+            if (left >= deployedSettings.size()) {
+                ComponentSetting incoming = requestedSettings.get(right);
                 return ValidationException.incompatibleSessionComponentSharing(sessionName, incoming.key, "default", incoming.value);
             }
-            ComponentSetting existing = deployed.get(left);
-            ComponentSetting incoming = requested.get(right);
+            ComponentSetting existing = deployedSettings.get(left);
+            ComponentSetting incoming = requestedSettings.get(right);
             int order = compareComponentKeys(existing.key, incoming.key);
             if (order == 0) {
                 if (!existing.value.equals(incoming.value)) {
@@ -762,44 +776,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 return ValidationException.incompatibleSessionComponentSharing(sessionName, incoming.key, "default", incoming.value);
             }
         }
-        return ValidationException.incompatibleSessionComponentSharing(sessionName, COMPONENT_CLASS_KEYS[0], deployedSuffix, requestedSuffix);
-    }
-
-    private static List<ComponentSetting> parseComponentSuffix(String suffix) {
-        if (suffix == null || suffix.isEmpty()) {
-            return List.of();
-        }
-        List<ComponentSetting> settings = new ArrayList<>();
-        int position = 0;
-        while (position < suffix.length()) {
-            if (suffix.charAt(position) != '_') {
-                break;
-            }
-            int equals = suffix.indexOf('=', position);
-            if (equals < 0) {
-                break;
-            }
-            String key = suffix.substring(position + 1, equals);
-            int valueEnd = nextComponentSetting(suffix, equals + 1);
-            settings.add(new ComponentSetting(key, suffix.substring(equals + 1, valueEnd)));
-            position = valueEnd;
-        }
-        return settings;
-    }
-
-    private static int nextComponentSetting(String suffix, int from) {
-        int best = suffix.length();
-        int member = suffix.indexOf("_member.", from);
-        if (member >= 0) {
-            best = member;
-        }
-        for (String key : COMPONENT_CLASS_KEYS) {
-            int index = suffix.indexOf("_" + key + "=", from);
-            if (index >= 0 && index < best) {
-                best = index;
-            }
-        }
-        return best;
+        return ValidationException.incompatibleSessionComponentSharing(sessionName, COMPONENT_CLASS_KEYS[0],
+                sessionComponentSuffix(deployedSettings), sessionComponentSuffix(requestedSettings));
     }
 
     private static int compareComponentKeys(String left, String right) {
@@ -2222,10 +2200,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             Map merged = mergeMaps(extendedProperties, persistenceUnitInfo.getProperties());
             SessionComponentRegistry.checkClassNames(merged, persistenceUnitInfo.getClassLoader());
             String deployedSuffix = this.sessionComponentIdentity == null ? "" : this.sessionComponentIdentity;
-            String requestedSuffix = sessionComponentSuffix(merged);
+            List<ComponentSetting> requestedSettings = componentSettings(merged);
+            String requestedSuffix = sessionComponentSuffix(requestedSettings);
             if (!deployedSuffix.equals(requestedSuffix)) {
                 String deployedName = session.getName() != null ? session.getName() : this.sessionName;
-                throw incompatibleSessionComponents(deployedName, deployedSuffix, requestedSuffix);
+                throw incompatibleSessionComponents(deployedName, this.sessionComponentSettings, requestedSettings);
             }
             session.log(SessionLog.FINEST, SessionLog.JPA, "predeploy_begin", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), session.getName(), state, factoryCount});
             factoryCount++;
@@ -2252,6 +2231,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         try {
             // properties not used in STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER
             Map predeployProperties = null;
+            // Taken before member persistence units are merged into this map.
+            List<ComponentSetting> componentSettingsSnapshot = null;
             // composite can't be in STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER
             boolean isComposite = false;
             if (state == STATE_HALF_PREDEPLOYED_COMPOSITE_MEMBER) {
@@ -2267,6 +2248,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 // Translate old properties.
                 // This should be done before using properties (i.e. ServerPlatform).
                 translateOldProperties(predeployProperties, null);
+                componentSettingsSnapshot = List.copyOf(componentSettings(predeployProperties));
 
                 String sessionsXMLStr = (String)predeployProperties.get(PersistenceUnitProperties.SESSIONS_XML);
                 if (sessionsXMLStr != null) {
@@ -2643,7 +2625,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             }
 
             if (predeployProperties != null) {
-                this.sessionComponentIdentity = sessionComponentSuffix(predeployProperties);
+                this.sessionComponentSettings = componentSettingsSnapshot == null ? List.of() : componentSettingsSnapshot;
+                this.sessionComponentIdentity = sessionComponentSuffix(this.sessionComponentSettings);
             }
             state = STATE_PREDEPLOYED;
             session.log(SessionLog.FINEST, SessionLog.JPA, "predeploy_end", new Object[]{getPersistenceUnitInfo().getPersistenceUnitName(), session.getName(), state, factoryCount});

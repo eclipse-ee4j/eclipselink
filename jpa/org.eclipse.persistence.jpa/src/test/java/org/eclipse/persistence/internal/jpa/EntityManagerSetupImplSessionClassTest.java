@@ -11,10 +11,11 @@
  */
 package org.eclipse.persistence.internal.jpa;
 
-import java.lang.reflect.Field;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
@@ -318,8 +319,9 @@ class EntityManagerSetupImplSessionClassTest {
         assertTrue(serverFailure.getMessage().contains("default"), serverFailure.getMessage());
         assertEquals(beforeReject, setup.getFactoryCount());
 
-        String clientSuffix = "_" + PersistenceUnitProperties.SESSION_CLIENT_CLASS + "=" + RecordingClientSession.class.getName();
-        setSessionComponentIdentity(setup, clientSuffix);
+        Map<String, Object> deployedClient = new HashMap<>();
+        deployedClient.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, RecordingClientSession.class.getName());
+        setup.installSessionComponentIdentity(deployedClient);
         Map<String, Object> matching = new HashMap<>();
         matching.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, RecordingClientSession.class.getName());
         assertNull(setup.predeploy(info, matching));
@@ -349,7 +351,13 @@ class EntityManagerSetupImplSessionClassTest {
         assertTrue(changed.getMessage().contains(AlternateClientSession.class.getName()), changed.getMessage());
         assertEquals(matched + 1, setup.getFactoryCount());
 
-        setSessionComponentIdentity(setup, "_member.alpha." + PersistenceUnitProperties.SESSION_CLIENT_CLASS + "=a.Client");
+        Map<String, Object> deployedMemberClient = new HashMap<>();
+        deployedMemberClient.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, "a.Client");
+        Map<String, Object> deployedMembers = new HashMap<>();
+        deployedMembers.put("alpha", deployedMemberClient);
+        Map<String, Object> deployedMember = new HashMap<>();
+        deployedMember.put(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES, deployedMembers);
+        setup.installSessionComponentIdentity(deployedMember);
         Map<String, Object> member = new HashMap<>();
         member.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, RecordingClientSession.class.getName());
         Map<String, Object> members = new HashMap<>();
@@ -364,6 +372,46 @@ class EntityManagerSetupImplSessionClassTest {
         assertTrue(memberShare.getMessage().contains(RecordingClientSession.class.getName()), memberShare.getMessage());
         assertEquals(matched + 1, setup.getFactoryCount());
         assertEquals(ServerSession.class, setup.getSession().getClass());
+    }
+
+    @Test
+    void sharingMessageKeepsClassNameContainingMemberToken() {
+        EntityManagerSetupImpl setup = deployedSetup("shared-session");
+        SEPersistenceUnitInfo info = (SEPersistenceUnitInfo) setup.getPersistenceUnitInfo();
+        Map<String, Object> deployed = new HashMap<>();
+        deployed.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, RecordingClientSession.class.getName());
+        setup.installSessionComponentIdentity(deployed);
+        Map<String, Object> requested = new HashMap<>();
+        requested.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, com.acme._member.Client.class.getName());
+        int before = setup.getFactoryCount();
+        ValidationException failure = assertThrows(ValidationException.class, () -> setup.predeploy(info, requested));
+        assertEquals(ValidationException.INCOMPATIBLE_SESSION_COMPONENT_SHARING, failure.getErrorCode());
+        assertNull(failure.getCause());
+        assertTrue(failure.getMessage().contains(PersistenceUnitProperties.SESSION_CLIENT_CLASS), failure.getMessage());
+        assertTrue(failure.getMessage().contains(RecordingClientSession.class.getName()), failure.getMessage());
+        assertTrue(failure.getMessage().contains("com.acme._member.Client"), failure.getMessage());
+        assertFalse(failure.getMessage().contains(PersistenceUnitProperties.SESSION_SERVER_CLASS), failure.getMessage());
+        assertEquals(before, setup.getFactoryCount());
+        assertEquals(ServerSession.class, setup.getSession().getClass());
+    }
+
+    @Test
+    void compositeMemberPersistenceUnitClassDoesNotBlockSecondFactory() {
+        SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
+        info.setPersistenceUnitName("composite-share");
+        info.setClassLoader(getClass().getClassLoader());
+        Properties pu = new Properties();
+        pu.setProperty(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
+        info.setProperties(pu);
+        Map<String, Object> caller = new HashMap<>();
+        caller.put(PersistenceUnitProperties.WEAVING, "false");
+        CompositeWithMemberClass setup = new CompositeWithMemberClass();
+        assertNull(setup.predeploy(info, caller));
+        AbstractSession session = setup.getSession();
+        int count = setup.getFactoryCount();
+        assertNull(setup.predeploy(info, new HashMap<>(caller)));
+        assertEquals(count + 1, setup.getFactoryCount());
+        assertSame(session, setup.getSession());
     }
 
     @Test
@@ -400,12 +448,6 @@ class EntityManagerSetupImplSessionClassTest {
         return setup;
     }
 
-    private static void setSessionComponentIdentity(EntityManagerSetupImpl setup, String suffix) throws Exception {
-        Field field = EntityManagerSetupImpl.class.getDeclaredField("sessionComponentIdentity");
-        field.setAccessible(true);
-        field.set(setup, suffix);
-    }
-
     @Test
     void misspelledKeyDoesNotBind() {
         EntityManagerSetupImpl setup = new EntityManagerSetupImpl("misspelled", "misspelled");
@@ -414,6 +456,23 @@ class EntityManagerSetupImplSessionClassTest {
         SessionComponentRegistry registry = setup.createRegistry(properties, getClass().getClassLoader());
         ServerSession session = registry.get(ServerSessionFactory.class).create(new Project(new DatabaseLogin()));
         assertEquals(ServerSession.class, session.getClass());
+    }
+
+    static final class CompositeWithMemberClass extends EntityManagerSetupImpl {
+        CompositeWithMemberClass() {
+            super("composite-share", "composite-share");
+        }
+
+        @Override
+        protected void predeployCompositeMembers(Map predeployProperties, ClassLoader tempClassLoader) {
+            SEPersistenceUnitInfo member = new SEPersistenceUnitInfo();
+            member.setPersistenceUnitName("member-a");
+            Properties memberProperties = new Properties();
+            memberProperties.setProperty(PersistenceUnitProperties.SESSION_CLIENT_CLASS, RecordingClientSession.class.getName());
+            member.setProperties(memberProperties);
+            updateCompositeMembersProperties(Set.of(member), predeployProperties);
+            this.compositeMemberEmSetupImpls = new LinkedHashSet<>();
+        }
     }
 
     public static class RecordingClientSession extends ClientSession {
