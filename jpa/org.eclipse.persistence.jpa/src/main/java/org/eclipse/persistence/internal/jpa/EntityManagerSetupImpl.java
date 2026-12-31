@@ -314,6 +314,7 @@ import static org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider.
 import static org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider.mergeMaps;
 import static org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider.translateOldProperties;
 import static org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider.warnOldProperties;
+import static org.eclipse.persistence.internal.jpa.EntityManagerFactoryProvider.withDefaults;
 
 /**
  * INTERNAL:
@@ -606,7 +607,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         // if SESSION_NAME is specified in either properties or puInfo properties - use it as session name (unless it's an empty String).
         String sessionName = (String)properties.get(PersistenceUnitProperties.SESSION_NAME);
         if (sessionName == null) {
-            sessionName = (String)puInfo.getProperties().get(PersistenceUnitProperties.SESSION_NAME);
+            sessionName = (String)withDefaults(puInfo.getProperties()).get(PersistenceUnitProperties.SESSION_NAME);
         }
         // Specifying empty String in properties allows to remove SESSION_NAME specified in puInfo properties.
         if(sessionName != null && !sessionName.isEmpty()) {
@@ -2521,6 +2522,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             // If DDL schame generation is turned on, we need to deploy.
             return hasSchemaDatabaseGeneration(m) || hasSchemaScriptsGeneration(m);
         }
+    }
+
+    /**
+     * Return if the properties request schema generation in the database or in scripts.
+     */
+    public boolean isSchemaGenerationRequested(Map m) {
+        m = mergeWithExistingMap(m);
+        return hasSchemaDatabaseGeneration(m) || hasSchemaScriptsGeneration(m);
     }
 
     protected Map mergeWithExistingMap(Map m) {
@@ -4637,7 +4646,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     public static boolean mustBeCompositeMember(PersistenceUnitInfo puInfo) {
-        String mustBeCompositeMemberStr = PropertiesHandler.getPropertyValue(PersistenceUnitProperties.COMPOSITE_UNIT_MEMBER, puInfo.getProperties(), false);
+        String mustBeCompositeMemberStr = PropertiesHandler.getPropertyValue(PersistenceUnitProperties.COMPOSITE_UNIT_MEMBER, withDefaults(puInfo.getProperties()), false);
         if(mustBeCompositeMemberStr != null) {
             return mustBeCompositeMemberStr.equals("true");
         } else {
@@ -4645,7 +4654,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
     }
     public static boolean isComposite(PersistenceUnitInfo puInfo) {
-        String isCompositeString = PropertiesHandler.getPropertyValue(PersistenceUnitProperties.COMPOSITE_UNIT, puInfo.getProperties(), false);
+        String isCompositeString = PropertiesHandler.getPropertyValue(PersistenceUnitProperties.COMPOSITE_UNIT, withDefaults(puInfo.getProperties()), false);
         if(isCompositeString != null) {
             return isCompositeString.equals("true");
         } else {
@@ -4880,7 +4889,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                 newCompositeMemberProperties = new HashMap<>();
             } else {
                 // Don't alter user-supplied properties - create a copy instead
-                newCompositeMemberProperties = new HashMap<>(compositeMemberProperties);
+                newCompositeMemberProperties = EntityManagerFactoryProvider.copyWithDefaults(compositeMemberProperties);
             }
             overrideMemberProperties(newCompositeMemberProperties, compositeProperties);
             newCompositeMemberProperties = mergeMaps(newCompositeMemberProperties, compositePuInfo.getProperties());
@@ -4910,7 +4919,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             memberProperties.remove(PersistenceUnitProperties.TARGET_SERVER);
         }
 
-        Boolean isValidationOnly =  (Boolean)compositeProperties.get(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY);
+        Object isValidationOnly = compositeProperties.get(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY);
         if (isValidationOnly != null) {
             memberProperties.put(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY, isValidationOnly);
         } else {
@@ -4936,7 +4945,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             // override transaction type with composite's transaction type
             memberPuInfo.setTransactionType(puInfo.getTransactionType());
             // override properties that should be overridden by composit's properties
-            overrideMemberProperties(memberPuInfo.getProperties(), puInfo.getProperties());
+            overrideMemberProperties(memberPuInfo.getProperties(), withDefaults(puInfo.getProperties()));
             if (isComposite(memberPuInfo)) {
                 Map<String, SEPersistenceUnitInfo> containedMemberPuInfoMap = getCompositeMemberPuInfoMap(memberPuInfo, memberPuInfo.getProperties());
                 Iterator<Map.Entry<String, SEPersistenceUnitInfo>> it = containedMemberPuInfoMap.entrySet().iterator();
@@ -4994,7 +5003,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         EntityManagerSetupImpl newSetupImpl = new EntityManagerSetupImpl(uniqueName, sessionName);
         newSetupImpl.setIsInContainerMode(isInContainerMode);
         newSetupImpl.enableWeaving = enableWeaving;
-        Map<Object, Object> refreshProperties = new HashMap<>(getSession().getProperties());
+        Map<Object, Object> refreshProperties = EntityManagerFactoryProvider.copyWithDefaults(getSession().getProperties());
         if (properties != null){
             refreshProperties.putAll(properties);
         }

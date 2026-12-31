@@ -105,15 +105,19 @@ public class TestReadOnlySessionCompositeUnit {
             output.closeEntry();
         }
 
-        Map<String, Object> properties = new HashMap<>();
         SEPersistenceUnitInfo info = compositeUnit(jar.toUri().toURL());
+        emf = Persistence.createEntityManagerFactory(info.getPersistenceUnitName(), unitProperties(info));
+    }
+
+    private Map<String, Object> unitProperties(SEPersistenceUnitInfo info) {
+        Map<String, Object> properties = new HashMap<>();
         properties.put(PersistenceUnitProperties.ECLIPSELINK_SE_PUINFO, info);
         properties.put(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
         properties.put(PersistenceUnitProperties.WEAVING, "false");
         properties.put(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
         properties.put(PersistenceUnitProperties.COMPOSITE_UNIT_PROPERTIES,
                 Map.of(countries, databaseProperties(countries), cities, databaseProperties(cities)));
-        emf = Persistence.createEntityManagerFactory(info.getPersistenceUnitName(), properties);
+        return properties;
     }
 
     @After
@@ -146,6 +150,35 @@ public class TestReadOnlySessionCompositeUnit {
             SessionBroker session = readOnlySession(em);
             assertEquals("countries", session.getSessionForName(countries).getProperty(MEMBER_PROPERTY));
             assertEquals("cities", session.getSessionForName(cities).getProperty(MEMBER_PROPERTY));
+        }
+    }
+
+    @Test
+    public void validationOnlyInDefaultsOfCompositeUnit() throws Exception {
+        emf.close();
+        Properties defaults = new Properties();
+        defaults.setProperty(PersistenceUnitProperties.VALIDATION_ONLY_PROPERTY, "false");
+        Properties properties = new Properties(defaults);
+        SEPersistenceUnitInfo info = compositeUnit(jar.toUri().toURL());
+        properties.putAll(unitProperties(info));
+        emf = Persistence.createEntityManagerFactory(info.getPersistenceUnitName(), properties);
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("city", cityName(em));
+        }
+    }
+
+    @Test
+    public void memberPropertiesWithDefaults() {
+        Properties defaults = new Properties();
+        defaults.setProperty(MEMBER_PROPERTY, "default");
+        Map<String, Object> properties = Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
+                Map.of(cities, new Properties(defaults)));
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            assertEquals("default", readOnlySession(em).getSessionForName(cities).getProperty(MEMBER_PROPERTY));
+        }
+        try (EntityManager em = emf.createEntityManager(properties)) {
+            SessionBroker session = (SessionBroker) em.unwrap(JpaEntityManager.class).getUnitOfWork().getParent();
+            assertEquals("default", session.getSessionForName(cities).getProperty(MEMBER_PROPERTY));
         }
     }
 

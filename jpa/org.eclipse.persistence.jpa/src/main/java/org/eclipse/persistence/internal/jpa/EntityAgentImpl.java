@@ -234,7 +234,7 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
     static Map<String, Object> copyProperties(Map<?, ?> supplied) {
         Map<String, Object> copy = new HashMap<>();
         if (supplied != null) {
-            supplied.forEach((key, value) -> {
+            EntityManagerFactoryProvider.withDefaults(supplied).forEach((key, value) -> {
                 if (key instanceof String name) {
                     copy.put(name, value);
                 }

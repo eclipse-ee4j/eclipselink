@@ -34,10 +34,13 @@ package org.eclipse.persistence.internal.jpa;
 
 import java.security.AccessController;
 import java.sql.Connection;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
@@ -273,19 +276,139 @@ public class EntityManagerFactoryProvider {
 
     /**
      * Merge the properties from the source object into the target object.  If the property
-     * exists in both objects, use the one from the target
+     * exists in both objects, use the one from the target, also if the source has it under an old name. The
+     * defaults of {@link Properties} count as their properties.
      * @return the target object
      */
     public static <K, V> Map<K, V> mergeMaps(Map<K, V> target, Map<K, V> source){
-        Map<K, V> map = new HashMap<>();
+        Map<K, V> map = new PropertyMap<>();
         if (source != null){
-            map.putAll(source);
+            map.putAll(withDefaults(source));
         }
 
         if (target != null){
-            map.putAll(target);
+            Map<K, V> overriding = withDefaults(target);
+            // The old names are translated after the merge and would replace the values of the target.
+            map.keySet().removeIf(name -> isOldName(name) && isSpecified(name, overriding));
+            map.putAll(overriding);
         }
         return map;
+    }
+
+    /**
+     * Make the defaults of {@link Properties} visible as entries. The methods of {@link Map}, such as
+     * {@link Map#get(Object)} and {@link Map#entrySet()}, do not see them. A property overrides a default also if one
+     * of them has an old name. Defaults with an old name are returned under the current name, because some properties
+     * are read, removed or overridden before {@link #translateOldProperties} is called, which still logs the old name.
+     * @return a copy with the defaults if there are any that the map does not override, otherwise the map itself
+     */
+    @SuppressWarnings("unchecked")
+    public static <K, V> Map<K, V> withDefaults(Map<K, V> map) {
+        if (!((Object) map instanceof Properties properties)) {
+            return map;
+        }
+        PropertyMap<Object, Object> all = new PropertyMap<>();
+        for (String name : properties.stringPropertyNames()) {
+            if (!isSpecified(name, properties)) {
+                all.put(name, properties.getProperty(name));
+            }
+        }
+        if (all.isEmpty()) {
+            return map;
+        }
+        // Defaults can have defaults, but it is not visible which name comes from which level. Prefer the current name,
+        // then the last old name, as translateOldProperties does.
+        Map<String, Object> translated = new HashMap<>();
+        Map<String, List<String>> oldNames = new HashMap<>();
+        for (String[] names : oldPropertyNames) {
+            Object value = all.remove(names[1]);
+            if (value != null && !all.containsKey(names[0])) {
+                translated.put(names[0], value);
+                oldNames.computeIfAbsent(names[0], name -> new ArrayList<>()).add(names[1]);
+            }
+        }
+        all.putAll(translated);
+        all.oldNames.putAll(oldNames);
+        all.putAll(properties);
+        return (Map<K, V>) all;
+    }
+
+    /**
+     * Copy the properties with their defaults.
+     */
+    static <K, V> Map<K, V> copyWithDefaults(Map<? extends K, ? extends V> map) {
+        Map<K, V> copy = new PropertyMap<>();
+        copy.putAll(withDefaults(map));
+        return copy;
+    }
+
+    /**
+     * Properties that remember which of their values came from defaults with an old name, to log these names.
+     */
+    private static final class PropertyMap<K, V> extends HashMap<K, V> {
+        private static final long serialVersionUID = 1L;
+
+        /** The old names by the current name. */
+        private final HashMap<Object, List<String>> oldNames = new HashMap<>();
+
+        @Override
+        public V put(K key, V value) {
+            oldNames.remove(key);
+            return super.put(key, value);
+        }
+
+        @Override
+        public void putAll(Map<? extends K, ? extends V> map) {
+            map.keySet().forEach(oldNames::remove);
+            super.putAll(map);
+            if (map instanceof PropertyMap<?, ?> properties) {
+                oldNames.putAll(properties.oldNames);
+            }
+        }
+
+        @Override
+        public V remove(Object key) {
+            oldNames.remove(key);
+            return super.remove(key);
+        }
+
+        void logOldNames(AbstractSession session) {
+            oldNames.forEach((current, names) -> names.forEach(old ->
+                    session.log(SessionLog.INFO, SessionLog.TRANSACTION, "deprecated_property", new Object[] {current, old})));
+        }
+    }
+
+    private static boolean isOldName(Object name) {
+        for (String[] names : oldPropertyNames) {
+            if (names[1].equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return whether the map contains the property under the given name, its current name or any of its old names.
+     */
+    private static boolean isSpecified(Object name, Map<?, ?> map) {
+        if (map.containsKey(name)) {
+            return true;
+        }
+        Object current = name;
+        for (String[] names : oldPropertyNames) {
+            if (names[1].equals(name)) {
+                current = names[0];
+            }
+        }
+        if (map.containsKey(current)) {
+            return true;
+        }
+        for (String[] names : oldPropertyNames) {
+            if (names[0].equals(current) && map.containsKey(names[1])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -331,16 +454,16 @@ public class EntityManagerFactoryProvider {
      */
     public static <K, V> Map<K, V>[] splitSpecifiedProperties(Map<K, V> source, Collection<K> keysToBeKept){
         HashMap<K, V> in = new HashMap<>();
-        HashMap<K, V> out = new HashMap<>();
+        Map<K, V> out = new PropertyMap<>();
         Map[] target = new Map[]{in, out};
         if (source != null){
+            out.putAll(source);
             Iterator<Map.Entry<K, V>> it = source.entrySet().iterator();
             while(it.hasNext()) {
                 Map.Entry<K, V> entry = it.next();
                 if(keysToBeKept.contains(entry.getKey())) {
                     in.put(entry.getKey(), entry.getValue());
-                } else {
-                    out.put(entry.getKey(), entry.getValue());
+                    out.remove(entry.getKey());
                 }
             }
         }
@@ -391,6 +514,9 @@ public class EntityManagerFactoryProvider {
         if (m == null) {
             return;
         }
+        if (session != null && m instanceof PropertyMap<?, ?> properties) {
+            properties.logOldNames(session);
+        }
         for(int i=0; i < oldPropertyNames.length; i++) {
             Object value = getConfigPropertyAsString(oldPropertyNames[i][1], m);
             if(value != null) {
@@ -403,6 +529,9 @@ public class EntityManagerFactoryProvider {
     }
 
     protected static void warnOldProperties(Map m, AbstractSession session) {
+        if (m instanceof PropertyMap<?, ?> properties) {
+            properties.logOldNames(session);
+        }
         for(int i=0; i < oldPropertyNames.length; i++) {
             Object value = m.get(oldPropertyNames[i][1]);
             if(value != null) {

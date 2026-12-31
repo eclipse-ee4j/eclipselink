@@ -229,6 +229,7 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
      * properties and descriptors.
      */
     public EntityManagerFactoryDelegate(String persistenceUnitName, Map<String, Object> properties, List<ClassDescriptor> descriptors, JpaEntityManagerFactory owner) {
+        properties = EntityManagerFactoryProvider.withDefaults(properties);
         this.properties = properties;
         this.owner = owner;
         this.entityListenerRegistry = owner instanceof EntityManagerFactoryImpl factory
