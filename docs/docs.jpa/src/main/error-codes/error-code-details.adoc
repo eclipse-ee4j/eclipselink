@@ -17,6 +17,7 @@
         Doug Clarke - cause and action text carried over from the EclipseLink
                       User's Guide error reference and brought up to date
         Doug Clarke - 5013, history versions (#3454)
+        Doug Clarke - 224 to 227, history policy configuration
     Generated with the assistance of Claude Code (Anthropic)
 ////
 ////
@@ -817,6 +818,22 @@ Action:: Ensure that the object exists in the cache before you merge a deseriali
 === 201
 Cause:: Attempt to build an object in the session cache, but the descriptor is marked as isolated in the unit of work.
 Action:: Ensure that the descriptor is never accessed outside of a unit of work.
+
+=== 224
+Cause:: A history policy has no start field or no end field, so its history rows could not say when each version starts or ends.
+Action:: Name the start and end fields with `HistoryPolicy.addStartFieldName` and `addEndFieldName`.
+
+=== 225
+Cause:: A history policy names no history table.
+Action:: Name the history table of each table with `HistoryPolicy.addHistoryTableName(sourceTableName, historyTableName)`, or one per table, in the order of the descriptor's tables, with `addHistoryTableName(historyTableName)`.
+
+=== 226
+Cause:: The start or end fields of a history policy are named with tables, such as `EMPLOYEE_HIST.ROW_START`, but none is named for this history table. This includes the history table of a JOINED subclass table that the parent's policy names, and a field whose table name is misspelled.
+Action:: Name a start and an end field for every history table of the policy, with the history table or the table it mirrors, or name each field once without a table to use it for every history table.
+
+=== 227
+Cause:: A history policy names more history tables by position, with `addHistoryTableName(historyTableName)`, than the descriptor has tables.
+Action:: Name each history table with the table it mirrors, with `HistoryPolicy.addHistoryTableName(sourceTableName, historyTableName)`, or remove the extra names.
 
 == ConcurrencyException
 

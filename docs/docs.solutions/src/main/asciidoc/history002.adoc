@@ -155,8 +155,10 @@ table of one table. Add one for each table of the entity, including
 secondary tables and, for a subclass with joined inheritance, the
 subclass table.
 * `addStartFieldName` and `addEndFieldName` name the start and end
-columns. Use the same start and end column names in every history
-table of the policy.
+columns. When the history tables use different column names, qualify
+the name with the history table, for example
+`addEndFieldName("SALARY_HIST.VALID_UNTIL")`, and name one for every
+history table of the policy.
 * Set the policy on the entity's descriptor with `setHistoryPolicy`.
 A subclass without a policy of its own uses its parent's. With joined
 inheritance, the subclass table has history only if the parent's policy
@@ -238,6 +240,25 @@ uses the policy for queries only and writes nothing to the history
 tables. The triggers must keep the start and end columns in the form
 described in
 xref:{relativedir}/history001.adoc#HISTORY001[Introduction to the Solution].
+
+A policy is checked when the persistence unit is deployed. A null,
+empty or blank table or field name is refused when it is set, with an
+`IllegalArgumentException`. Deployment fails if a policy has no start
+field, no end field, or no history table (errors 224 and 225), if a
+history table has no start or end field because the fields are named
+for other tables (error 226), or if more history tables are named by
+position than the entity has tables (error 227). A history table named
+for a table that neither the entity nor its subclasses have is logged
+as a warning, and nothing is written to it.
+
+A start or end field named with a table, such as
+`EMPLOYEE_HIST.ROW_START`, applies to that history table only. The
+history table, with or without its schema, or the table it mirrors, can
+be named. This also gives the table of a JOINED subclass with no policy
+of its own its own start and end fields: name them for the subclass's
+history table in the parent's policy. If the fields are named with
+tables but none is named for a subclass's history table, deployment
+fails with error 226 instead of using the parent's fields.
 
 [[HISTORY002C]]
 
