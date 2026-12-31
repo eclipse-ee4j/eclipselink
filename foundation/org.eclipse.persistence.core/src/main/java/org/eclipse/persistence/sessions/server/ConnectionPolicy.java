@@ -96,8 +96,8 @@ public class ConnectionPolicy implements Cloneable, Serializable {
      */
     public enum ExclusiveMode {
         /**
-         * The default. The client session holds a write connection only during a
-         * transaction; reads outside a transaction use the server session's read pool.
+         * The default. With a lazy policy, the client session holds a write connection only
+         * during a transaction; reads outside a transaction use the server session's read pool.
          */
         Transactional,
         /**
@@ -305,6 +305,8 @@ public class ConnectionPolicy implements Cloneable, Serializable {
      * PUBLIC:
      * Set if a lazy connection should be used, a lazy connection only acquire a physical connection
      * when a transaction is started and releases the connection when the transaction completes.
+     * A policy that is not lazy acquires the write connection with the client session and holds
+     * it until the client session is released, also after a commit.
      * With an Isolated or Always exclusive mode, a lazy policy acquires the exclusive connection
      * at the first query, and a policy that is not lazy acquires it with the client session.
      * Either way the exclusive connection is held until the client session is released.

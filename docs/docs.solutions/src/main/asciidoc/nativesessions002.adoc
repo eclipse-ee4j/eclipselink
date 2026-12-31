@@ -157,10 +157,11 @@ Server server = (Server) manager.getSession("employee");
 
 The session manager reads `sessions.xml` (or `META-INF/sessions.xml`),
 builds the session, logs in to it, and returns the same session to every
-later call with the same name. By default it loads the file and the
-classes that it names with the class loader that loaded EclipseLink, so
-when EclipseLink is a shared library of an application server, pass the
-application's class loader as in xref:#NATIVESESSIONS_EX3[Example 24-3].
+later call with the same name. By default it finds the file and loads
+the classes that it names with the calling thread's context class
+loader. Where that is not the application's class loader, for example
+on a thread that the application did not start, pass the application's
+class loader as in xref:#NATIVESESSIONS_EX3[Example 24-3].
 Session names must be unique within the session manager. The
 `SessionManager` Javadoc describes the lookup in detail.
 
@@ -195,9 +196,10 @@ Server server = (Server) manager.getSession(
         true);   // check class loader: refresh if the class loader changed
 ----
 
-Pass `false` for log in to supply the password at run time: call
-`login(userName, password)`, or set it on `server.getLogin()` before
-`login()`. Refresh and check class loader are for applications that are
+Pass `false` for log in on the first lookup to supply the password at
+run time: call `login(userName, password)`, or set it on
+`server.getLogin()` before `login()`. Once the session is connected,
+`false` returns that same connected session. Refresh and check class loader are for applications that are
 redeployed without a restart; a refresh logs out of the old session, so
 use it only when no thread is using that session.
 
@@ -286,7 +288,8 @@ import org.eclipse.persistence.sessions.server.ConnectionPolicy;
 // Write connections from the named pool "reports" (defined in sessions.xml).
 Session reports = server.acquireClientSession(new ConnectionPolicy("reports"));
 
-// Acquire the write connection now instead of at the first transaction.
+// Acquire the write connection now instead of at the first transaction,
+// and keep it until release(), also after commit.
 ConnectionPolicy eager = new ConnectionPolicy();
 eager.setIsLazy(false);
 Session eagerClient = server.acquireClientSession(eager);
@@ -297,10 +300,12 @@ ConnectionPolicy exclusive = new ConnectionPolicy();
 exclusive.setExclusiveMode(ConnectionPolicy.ExclusiveMode.Always);
 exclusive.setProperty("userLevel", 5);
 Session exclusiveClient = server.acquireClientSession(exclusive);
+
+// Release each one in a finally block, as in Example 24-5.
 ----
 
-With the default `ExclusiveMode.Transactional`, the client session
-holds a write connection only during a transaction. `Isolated` and
+With the default `ExclusiveMode.Transactional` and a lazy policy, the
+client session holds a write connection only during a transaction. `Isolated` and
 `Always` keep one connection from the first query until `release()`:
 `Isolated` uses it for writes and for reads of isolated classes (a
 descriptor with `setCacheIsolation(CacheIsolationType.ISOLATED)`), and
@@ -342,10 +347,12 @@ queries and calls.
 
 ===== Exclusive Connection Events
 
-EclipseLink raises `postAcquireExclusiveConnection` right after a client
+EclipseLink raises `postAcquireExclusiveConnection` each time a client
 session with an exclusive connection (`ExclusiveMode.Isolated` or
-`Always`) gets its connection, and `preReleaseExclusiveConnection`
-right before that connection goes back to the pool. Use them to prepare
+`Always`) acquires that connection, and `preReleaseExclusiveConnection`
+each time before the connection goes back to the pool. Usually that is
+one pair per client session, but write the listener so that it can run
+again for a connection that is acquired again. Use them to prepare
 the connection for one user and to clean it up afterwards, for example
 to set the application context that an Oracle Virtual Private Database
 (VPD) policy reads. With Oracle proxy authentication, the database sets
@@ -354,6 +361,19 @@ the user for you and you don't need these events for that.
 `event.getSession()` returns the client session, and SQL that the
 listener runs through it uses the exclusive connection. Like the other
 events, these reach only listeners added to the server session.
+
+[WARNING]
+====
+An exclusive connection does not isolate the shared cache. An object
+that one client session read is in the shared cache, and another client
+session can get it by primary key from the cache without running SQL,
+before its connection is acquired or the listener runs, even with
+`ExclusiveMode.Always`. Make every class whose rows depend on the
+database user or session context isolated:
+`descriptor.setCacheIsolation(CacheIsolationType.ISOLATED)` in a native
+project, or in JPA, for example,
+`eclipselink.cache.shared.Employee=false` in the persistence unit.
+====
 
 [[NATIVESESSIONS_EX7]]
 
@@ -412,6 +432,11 @@ session manager do it:
 manager.destroySession("employee");   // logs out and removes one session
 manager.destroyAllSessions();         // logs out and removes all of them
 ----
+
+The session manager is shared by everything that the class loader of
+EclipseLink can see, so call `destroyAllSessions` only from code that
+owns the whole session manager, for example the application that is
+the only user of its EclipseLink library.
 
 `destroySession` throws a `ValidationException` (error 7033) when no
 session has that name. Destroy a session only when no thread is using

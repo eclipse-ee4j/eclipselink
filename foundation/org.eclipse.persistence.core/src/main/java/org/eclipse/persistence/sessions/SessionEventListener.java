@@ -96,11 +96,12 @@ public interface SessionEventListener extends CoreSessionEventListener {
 
     /**
      * PUBLIC:
-     * This event is raised right after a ClientSession whose connection policy uses
+     * This event is raised each time a ClientSession whose connection policy uses
      * {@link org.eclipse.persistence.sessions.server.ConnectionPolicy.ExclusiveMode#Isolated Isolated}
      * or {@link org.eclipse.persistence.sessions.server.ConnectionPolicy.ExclusiveMode#Always Always}
      * exclusive mode acquires its exclusive connection. The connection is acquired lazily, at the
-     * first query, unless the policy is not lazy, and the event is raised once for each client session.
+     * first query, unless the policy is not lazy. Usually this happens once for each client session,
+     * but a listener should not assume so.
      * It is raised only to the listeners of the server session, not to a listener added to the
      * client session itself.
      * <p>
@@ -108,6 +109,12 @@ public interface SessionEventListener extends CoreSessionEventListener {
      * exclusive connection, so this event can prepare the connection for one user, for example by
      * setting the application context that an Oracle Virtual Private Database policy reads.
      * The event "result" is the internal accessor that wraps the connection.
+     * <p>
+     * An exclusive connection does not isolate the shared cache: another client session can get
+     * an object from the shared cache by primary key without SQL, before its connection is
+     * acquired or this event is raised. Isolate every class whose rows depend on the database
+     * user or session context ({@code CacheIsolationType.ISOLATED}, or in JPA
+     * {@code eclipselink.cache.shared.<entity>=false}).
      * <p>
      * Values set with {@code ConnectionPolicy.setProperty} are read with
      * {@code clientSession.getConnectionPolicy().getProperty(name)}. In JPA, the properties
@@ -299,8 +306,8 @@ public interface SessionEventListener extends CoreSessionEventListener {
 
     /**
      * PUBLIC:
-     * This event is raised right before a ClientSession returns its exclusive connection
-     * to the pool, on {@code release()}. It is raised only if the client session acquired an
+     * This event is raised each time before a ClientSession returns its exclusive connection
+     * to the pool, usually on {@code release()}. It is raised only if the client session acquired an
      * exclusive connection (see {@link #postAcquireExclusiveConnection(SessionEvent)}), and,
      * like that event, only to the listeners of the server session.
      * {@link SessionEvent#getSession()} returns the ClientSession, and SQL run through it still

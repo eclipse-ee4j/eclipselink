@@ -65,12 +65,13 @@ import java.util.concurrent.ConcurrentMap;
  * <p>
  * A {@code getSession} call without an {@link XMLSessionConfigLoader} reads the resource
  * {@code sessions.xml}, then {@code META-INF/sessions.xml}. Without a class loader argument it
- * uses EclipseLink's default class loader, the one that loaded EclipseLink, both to find the
- * file and to load the classes it names: pass the application's class loader when EclipseLink
- * is loaded by another class loader, for example as a shared library of an application server.
+ * uses EclipseLink's default class loader, which by default is the calling thread's context class
+ * loader, both to find the file and to load the classes it names: pass the application's class
+ * loader when the calling thread's context class loader is not the application's.
  * The first call builds the session and, unless told otherwise, logs in to it; later calls with
- * the same name return the same session without reading the file again. Session names must be
- * unique within the manager, which an application server can share between applications.
+ * the same name return the same session without reading the file again, connected or not as it
+ * is. Session names must be unique within the manager, which an application server can share
+ * between applications.
  * </p>
  *
  * @author James Sutherland
@@ -243,7 +244,8 @@ public class SessionManager {
     /**
      * INTERNAL:
      * Destroy all sessions held onto by this manager: log out of each connected session
-     * and remove it.
+     * and remove it. The manager can be shared by other applications that see the same
+     * EclipseLink classes, so call this only from code that owns the whole manager.
      */
     public void destroyAllSessions() {
         Iterator<Session> toRemoveSessions = new ArrayList<>(getSessions().values()).iterator();

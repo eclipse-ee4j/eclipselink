@@ -52,9 +52,11 @@ import org.eclipse.persistence.sessions.coordination.TransportManager;
  * serializer and passes the bytes to the connection's {@code executeCommandInternal(Object)},
  * which publishes them.
  * <li>When a message arrives, the connection deserializes it with
- * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#deserializeRemoteCommand},
- * which applies EclipseLink's deserialization filter, and passes the result to
- * {@code processReceivedObject}, which ignores other channels and runs the command.
+ * {@link org.eclipse.persistence.sessions.serializers.JavaSerializer#deserializeRemoteCommand}
+ * and passes the result to {@code processReceivedObject}, which ignores other channels and
+ * runs the command. With the default {@code JavaSerializer}, that method applies EclipseLink's
+ * deserialization filter; another serializer set with
+ * {@link RemoteCommandManager#setSerializer} is called directly and must restrict its own input.
  * Never deserialize received bytes with a plain {@code ObjectInputStream}.
  * <li>At logout the remote command manager calls {@link #removeLocalConnection()} and then
  * closes every connection in {@code connectionsToExternalServices} ({@code closeInternal()}).

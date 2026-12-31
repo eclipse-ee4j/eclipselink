@@ -89,15 +89,20 @@ rcm.setChannel("EmployeeChannel");
 rcm.getTransportManager().setNamingServiceType(TransportManager.REGISTRY_NAMING_SERVICE);
 rcm.setUrl("rmi://$HOST:1099");
 
-// Discovery (see below); these are the defaults except for the group.
+// Discovery (see below); the same settings as Example 24-9.
 rcm.getDiscoveryManager().setMulticastGroupAddress("239.192.0.10");
-rcm.getDiscoveryManager().setMulticastPort(3121);
-rcm.getDiscoveryManager().setAnnouncementDelay(1000);
-rcm.getDiscoveryManager().setPacketTimeToLive(2);
+rcm.getDiscoveryManager().setMulticastPort(3122);
+rcm.getDiscoveryManager().setAnnouncementDelay(2000);
+rcm.getDiscoveryManager().setPacketTimeToLive(4);
 
 server.setShouldPropagateChanges(true);
 server.login();
 ----
+
+With RMI registry naming, the RMI registry at the URL must already be
+running when the session logs in, for example started with
+`rmiregistry 1099` or `LocateRegistry.createRegistry(1099)`. EclipseLink
+does not start it.
 
 The `RemoteCommandManager` constructor registers itself with the
 session, and its constructor takes a `CommandProcessor`, which the
@@ -111,8 +116,10 @@ Other settings of the `RemoteCommandManager` and its transport:
 
 * `setShouldPropagateAsynchronously(boolean)`: by default (`true`), a
 commit sends its changes on another thread and returns at once. With
-`false`, the commit returns only after every other session has received
-and applied the changes.
+`false`, the commit waits for the transport's send operation. With RMI
+that is a remote call to each other session, which applies the changes
+before it returns. JMS and JGroups return once the message is
+published, so other sessions may not have applied the changes yet.
 * `getTransportManager().setShouldRemoveConnectionOnError(boolean)`: by
 default (`true`), the connection to a session that fails to receive a
 message is dropped. See xref:#NATIVESESSIONS003_DISCOVERY[How RMI
@@ -342,7 +349,7 @@ public class InMemoryTransportManager extends BroadcastTransportManager {
                 if (serializer == null) {
                     serializer = JavaSerializer.instance;
                 }
-                // Applies EclipseLink's deserialization filter for commands.
+                // With JavaSerializer, applies EclipseLink's deserialization filter.
                 command = JavaSerializer.deserializeRemoteCommand(
                         serializer, bytes, (Session) rcm.getCommandProcessor());
             } catch (Exception exception) {
@@ -367,8 +374,11 @@ At login the `RemoteCommandManager` calls `createConnections`, which
 puts the one connection into `connectionsToExternalServices`, the map
 that commands are sent through. On commit, the serialized command reaches
 `executeCommandInternal`; on receipt, `onMessage` deserializes it with
-`JavaSerializer.deserializeRemoteCommand`, which applies EclipseLink's
-deserialization filter, and passes it to `processReceivedObject`. Never
+`JavaSerializer.deserializeRemoteCommand`, and passes it to
+`processReceivedObject`. With the default Java serializer, that method
+applies EclipseLink's deserialization filter. With another serializer
+(`rcm.setSerializer(...)`), it calls that serializer directly, which
+must restrict its own input. Never
 deserialize the bytes with a plain `ObjectInputStream`: a message from
 the network is untrusted input. The `BroadcastTransportManager` Javadoc
 describes each step, including the order in which logout closes the
