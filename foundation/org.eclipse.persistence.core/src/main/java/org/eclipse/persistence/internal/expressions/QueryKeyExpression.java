@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1094,9 +1094,9 @@ public class QueryKeyExpression extends ObjectExpression {
         builder.setSession(getSession().getRootSession(null));
         boolean[] usesRelationship = {false};
         boolean[] hasSubquery = {false};
-        new ExpressionIterator<Void>() {
+        new CompleteExpressionIterator() {
             @Override
-            public void iterate(Expression each) {
+            protected void visit(Expression each) {
                 if (each.isSubSelectExpression()) {
                     hasSubquery[0] = true;
                 } else if (each.isQueryKeyExpression() && each.getBuilder() == builder) {
@@ -1105,11 +1105,6 @@ public class QueryKeyExpression extends ObjectExpression {
                     usesRelationship[0] |= !step.isAttribute()
                             && (step.getMapping() == null || !step.getMapping().isAggregateObjectMapping());
                 }
-            }
-
-            @Override
-            public boolean shouldIterateOverSubSelects() {
-                return true;
             }
         }.iterateOn(criteria.clone().rebuildOn(builder));
         // The target is replaced with a derived table, in which only its first table is visible.

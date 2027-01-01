@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022,2026 IBM Corporation. All rights reserved.
  *
@@ -39,8 +39,10 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.util.Calendar;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -440,7 +442,23 @@ public class ParameterExpression extends BaseExpression {
         if (type == null || !values.stream().allMatch(type::isInstance)) {
             return value;
         }
-        return attribute.getFieldValue(value, session);
+        // The converter may change the value, which belongs to the application.
+        Object copy = value instanceof Collection<?>
+                ? values.stream().map(ParameterExpression::copyMutableValue).toList() : copyMutableValue(value);
+        return attribute.getFieldValue(copy, session);
+    }
+
+    private static Object copyMutableValue(Object value) {
+        if (value instanceof Date date) {
+            return date.clone();
+        } else if (value instanceof Calendar calendar) {
+            return calendar.clone();
+        } else if (value instanceof byte[] bytes) {
+            return bytes.clone();
+        } else if (value instanceof char[] chars) {
+            return chars.clone();
+        }
+        return value;
     }
 
     /** Preserve relational or explicit type information when a parameter is null. */

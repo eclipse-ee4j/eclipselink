@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -37,17 +37,13 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
-import org.eclipse.persistence.internal.expressions.CompoundExpression;
-import org.eclipse.persistence.internal.expressions.ExpressionIterator;
-import org.eclipse.persistence.internal.expressions.FunctionExpression;
-import org.eclipse.persistence.internal.expressions.ObjectExpression;
+import org.eclipse.persistence.internal.expressions.CompleteExpressionIterator;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.SubSelectExpression;
 import org.eclipse.persistence.internal.helper.ConcurrentFixedCache;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
-import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.ChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
@@ -63,16 +59,13 @@ import org.eclipse.persistence.queries.QueryResultsCachePolicy;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.queries.ReadQuery;
-import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 
 import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1053,53 +1046,14 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
      * @see #postInitialize
      */
     protected void updatePropertyParameterExpression(Expression exp) {
-        if (exp.isCompoundExpression()) {
-            updatePropertyParameterExpression(((CompoundExpression) exp).getFirstChild());
-            updatePropertyParameterExpression(((CompoundExpression) exp).getSecondChild());
-        } else if (exp.isFunctionExpression()) {
-            for (Expression e : ((FunctionExpression) exp).getChildren()) {
-                updatePropertyParameterExpression(e);
-            }
-        } else if (exp.isSubSelectExpression()) {
-            ReportQuery subSelectQuery = ((SubSelectExpression) exp).getSubQuery();
-            for (ReportItem item : subSelectQuery.getItems()) {
-                updatePropertyParameterExpression(item.getAttributeExpression());
-            }
-            markPropertyParameters(subSelectQuery.getSelectionCriteria());
-            markPropertyParameters(subSelectQuery.getHavingExpression());
-            for (Expression join : subSelectQuery.getNonFetchJoinAttributeExpressions()) {
-                markPropertyParameters(join);
-            }
-        }
-
-        if (exp.isParameterExpression()) {
-            ((ParameterExpression) exp).setIsProperty(true);
-        }
-    }
-
-    /**
-     * Mark the parameters in a clause of a subquery, also those in nested subqueries and ON clauses.
-     */
-    private void markPropertyParameters(Expression clause) {
-        if (clause == null) {
-            return;
-        }
-        Set<Expression> onClauses = Collections.newSetFromMap(new IdentityHashMap<>());
-        new ExpressionIterator<Void>() {
+        new CompleteExpressionIterator() {
             @Override
-            public void iterate(Expression each) {
+            protected void visit(Expression each) {
                 if (each.isParameterExpression()) {
                     ((ParameterExpression) each).setIsProperty(true);
-                } else if (each.isSubSelectExpression()) {
-                    updatePropertyParameterExpression(each);
-                } else if (each.isObjectExpression()) {
-                    Expression onClause = ((ObjectExpression) each).getOnClause();
-                    if (onClause != null && onClauses.add(onClause)) {
-                        iterateOn(onClause);
-                    }
                 }
             }
-        }.iterateOn(clause);
+        }.iterateOn(exp);
     }
 
     /**

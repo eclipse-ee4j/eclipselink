@@ -19,10 +19,12 @@
     <persistence-unit name="additional-criteria">
         <provider>org.eclipse.persistence.jpa.PersistenceProvider</provider>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Bolt</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.DayConverter</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Eater</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Food</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Inspection</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Licence</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid</class>
@@ -32,12 +34,15 @@
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Person</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Rabbit</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.RabbitFoot</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Receipt</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Sandwich</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.School</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Student</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Pouch</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Ticket</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Toolbox</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Volume</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Voucher</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.YesNoConverter</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>

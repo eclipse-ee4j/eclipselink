@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -22,6 +22,7 @@ import jakarta.persistence.ManyToMany;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.MapKeyJoinColumn;
 import jakarta.persistence.OneToMany;
+import jakarta.persistence.OrderColumn;
 import jakarta.persistence.Table;
 import org.eclipse.persistence.annotations.JoinFetch;
 import org.eclipse.persistence.annotations.JoinFetchType;
@@ -118,4 +119,30 @@ public class Toolbox {
     @OneToMany
     @JoinColumn(name="TOOLBOX_ID")
     public List<Volume> volumes = new ArrayList<>();
+
+    /** The criteria of the target have a parameter and an attribute in a list. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Ticket> tickets = new ArrayList<>();
+
+    /** The criteria of the target refer to it in the ON clause of a subquery. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Voucher> vouchers = new ArrayList<>();
+
+    /** The criteria of the target refer to it in the HAVING clause of a subquery. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    @OrderColumn(name="RECEIPT_ORDER")
+    public List<Receipt> receipts = new ArrayList<>();
+
+    /** The criteria of the target have a parameter for an attribute with a converter that changes the value. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Inspection> inspections = new ArrayList<>();
+
+    /** Used by the criteria of Voucher. */
+    @ManyToOne(fetch=FetchType.LAZY)
+    @JoinColumn(foreignKey=@ForeignKey(NO_CONSTRAINT))
+    public Nut spareNut;
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -46,6 +46,7 @@ import org.eclipse.persistence.internal.helper.FunctionField;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.history.DecoratedDatabaseTable;
 import org.eclipse.persistence.internal.history.UniversalAsOfClause;
+import org.eclipse.persistence.internal.queries.StatementQueryMechanism;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.AggregateCollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -2294,6 +2295,63 @@ public class SQLSelectStatement extends SQLStatement {
      */
     public void setParentStatement(SQLSelectStatement parentStatement) {
         this.parentStatement = parentStatement;
+    }
+
+    /**
+     * Add the columns of the aliased table that are used in this statement and its sub-selects.
+     */
+    void collectColumns(DatabaseTable alias, Set<DatabaseField> columns) {
+        ExpressionIterator<Void> iterator = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isSubSelectExpression()) {
+                    if (((SubSelectExpression) each).getSubQuery().getQueryMechanism() instanceof StatementQueryMechanism mechanism
+                            && mechanism.getSQLStatement() instanceof SQLSelectStatement subSelect) {
+                        subSelect.collectColumns(alias, columns);
+                    }
+                } else if (each.isFieldExpression() || (each.isQueryKeyExpression() && ((QueryKeyExpression) each).isAttribute())) {
+                    DatabaseField field = ((DataExpression) each).getAliasedField();
+                    if (field != null && alias.equals(field.getTable())) {
+                        columns.add(field);
+                    }
+                }
+            }
+        };
+        List<Object> clauses = new ArrayList<>(getFields());
+        clauses.add(getWhereClause());
+        clauses.add(getHavingExpression());
+        clauses.add(getStartWithExpression());
+        clauses.add(getConnectByExpression());
+        if (hasNonSelectFields()) {
+            clauses.addAll(getNonSelectFields());
+        }
+        if (hasGroupByExpressions()) {
+            clauses.addAll(getGroupByExpressions());
+        }
+        if (hasOrderByExpressions()) {
+            clauses.addAll(getOrderByExpressions());
+        }
+        if (hasOrderSiblingsByExpressions()) {
+            clauses.addAll(getOrderSiblingsByExpressions());
+        }
+        if (hasUnionExpressions()) {
+            clauses.addAll(getUnionExpressions());
+        }
+        for (OuterJoinExpressionHolder holder : getOuterJoinExpressionsHolders()) {
+            clauses.add(holder.outerJoinedMappingCriteria);
+            clauses.add(holder.targetCriteria);
+            if (holder.joinExpression != null) {
+                clauses.add(holder.joinExpression.getOnClause());
+            }
+            if (holder.outerJoinedAdditionalJoinCriteria != null) {
+                clauses.addAll(holder.outerJoinedAdditionalJoinCriteria.values());
+            }
+        }
+        for (Object clause : clauses) {
+            if (clause instanceof Expression expression) {
+                iterator.iterateOn(expression);
+            }
+        }
     }
 
     /**

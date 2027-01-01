@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -41,6 +41,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * This is used to support subselects.
@@ -396,62 +397,7 @@ public class SubSelectExpression extends BaseExpression {
         // Further the twist, rebuildOn, and copy are doing essentially the same thing
         // and should be merged into a single method instead of having three methods doing the same thing 3 different ways
         // and all having various different bugs in them.
-        SubSelectExpression subSelect = (SubSelectExpression) shallowClone();
-
-        // Rebuild base expression
-        subSelect.setBaseExpression(getBaseExpression().rebuildOn(newBase));
-
-        // Clone report query
-        ReportQuery reportQuery = (ReportQuery) getSubQuery().clone();
-
-        // Twist report items
-        List<ReportItem> newItems = new ArrayList<>(getSubQuery().getItems().size());
-
-        for (ReportItem item : reportQuery.getItems()) {
-            newItems.add(new ReportItem(item.getName(), item.getAttributeExpression().twistedForBaseAndContext(newBase, getBuilder(), getBaseExpression())));
-        }
-
-        reportQuery.setItems(newItems);
-
-        // Twist group by expressions
-        if (reportQuery.hasGroupByExpressions()) {
-            List<Expression> groupByExpressions = new ArrayList<>(reportQuery.getGroupByExpressions().size());
-            for (Expression groupByExpression : reportQuery.getGroupByExpressions()) {
-                groupByExpressions.add(groupByExpression.twistedForBaseAndContext(newBase, getBuilder(), getBaseExpression()));
-            }
-
-            reportQuery.setGroupByExpressions(groupByExpressions);
-        }
-
-        // Twist order by expressions
-        if (reportQuery.hasOrderByExpressions()) {
-            List<Expression> orderByExpressions = new ArrayList<>(reportQuery.getOrderByExpressions().size());
-            for (Expression orderByExpression : reportQuery.getOrderByExpressions()) {
-                orderByExpressions.add(orderByExpression.twistedForBaseAndContext(newBase, getBuilder(), getBaseExpression()));
-            }
-
-            reportQuery.setOrderByExpressions(orderByExpressions);
-        }
-
-        // Twist union expressions
-        if (reportQuery.hasUnionExpressions()) {
-            List<Expression> unionExpressions = new ArrayList<>(reportQuery.getUnionExpressions().size());
-            for (Expression unionExpression : reportQuery.getUnionExpressions()) {
-                unionExpressions.add(unionExpression.twistedForBaseAndContext(newBase, getBuilder(), getBaseExpression()));
-            }
-
-            reportQuery.setUnionExpressions(unionExpressions);
-        }
-
-        // Twist selection criteria
-        if (reportQuery.getSelectionCriteria() != null) {
-            reportQuery.setSelectionCriteria(reportQuery.getSelectionCriteria().twistedForBaseAndContext(newBase, getBuilder(), getBaseExpression()));
-        }
-
-        // Set the cloned report query
-        subSelect.setSubQuery(reportQuery);
-
-        return subSelect;
+        return rebuild(getBaseExpression().rebuildOn(newBase), newBase, getBuilder(), getBaseExpression(), true);
     }
 
     /**
@@ -478,65 +424,93 @@ public class SubSelectExpression extends BaseExpression {
 
     @Override
     public Expression twistedForBaseAndContext(Expression newBase, Expression context, Expression oldBase) {
-        SubSelectExpression subSelect = (SubSelectExpression) shallowClone();
-
-        // Twist base expression
-        subSelect.setBaseExpression(subSelect.getBaseExpression().twistedForBaseAndContext(newBase, context, oldBase));
-
         // A sub-select in another one is based on that one, but the base to replace is the one of the outermost sub-select.
-        Expression replacedBase = oldBase == null ? getBaseExpression() : oldBase;
+        return rebuild(getBaseExpression().twistedForBaseAndContext(newBase, context, oldBase), newBase, context,
+                oldBase == null ? getBaseExpression() : oldBase, oldBase == null);
+    }
 
-        // Clone report query
-        ReportQuery reportQuery = (ReportQuery) getSubQuery().clone();
-
-        // Twist report items
-        List<ReportItem> newItems = new ArrayList<>(getSubQuery().getItems().size());
-
-        for (ReportItem item : getSubQuery().getItems()) {
-            newItems.add(new ReportItem(item.getName(), item.getAttributeExpression().twistedForBaseAndContext(newBase, context, replacedBase)));
+    /**
+     * Replace the base in all clauses of the sub-query.
+     */
+    private SubSelectExpression rebuild(Expression newBaseExpression, Expression newBase, Expression context, Expression replacedBase, boolean outermost) {
+        UnaryOperator<Expression> twist = each -> each.twistedForBaseAndContext(newBase, context, replacedBase);
+        // Joins are referred to by identity, so their ON clauses can only be replaced in a copy of the sub-select.
+        // The copy of the outermost sub-select includes the nested ones.
+        if (outermost && !joinsWithOnClause(this, replacedBase).isEmpty()) {
+            Map<Expression, Expression> copies = new IdentityHashMap<>();
+            copies.put(replacedBase, replacedBase);
+            SubSelectExpression copy = (SubSelectExpression) copiedVersionFrom(copies);
+            List<ObjectExpression> joins = joinsWithOnClause(copy, replacedBase);
+            SubSelectExpression result = copy.rebuild(newBaseExpression, newBase, context, replacedBase, false);
+            for (ObjectExpression join : joins) {
+                Expression onClause = join.getOnClause();
+                ((ObjectExpression) twist.apply(join)).setOnClause(twist.apply(onClause));
+            }
+            return result;
         }
 
+        SubSelectExpression subSelect = (SubSelectExpression) shallowClone();
+        subSelect.setBaseExpression(newBaseExpression);
+        ReportQuery original = getSubQuery();
+        ReportQuery reportQuery = (ReportQuery) original.clone();
+
+        List<ReportItem> newItems = new ArrayList<>(original.getItems().size());
+        for (ReportItem item : original.getItems()) {
+            newItems.add(new ReportItem(item.getName(), twist.apply(item.getAttributeExpression())));
+        }
         reportQuery.setItems(newItems);
-
-        // Twist group by expressions
-        if (getSubQuery().hasGroupByExpressions()) {
-            List<Expression> groupByExpressions = new ArrayList<>(getSubQuery().getGroupByExpressions().size());
-            for (Expression groupByExpression : getSubQuery().getGroupByExpressions()) {
-                groupByExpressions.add(groupByExpression.twistedForBaseAndContext(newBase, context, replacedBase));
-            }
-
-            reportQuery.setGroupByExpressions(groupByExpressions);
+        if (original.hasGroupByExpressions()) {
+            reportQuery.setGroupByExpressions(twistAll(original.getGroupByExpressions(), twist));
         }
-
-        // Twist order by expressions
-        if (getSubQuery().hasOrderByExpressions()) {
-            List<Expression> orderByExpressions = new ArrayList<>(getSubQuery().getOrderByExpressions().size());
-            for (Expression orderByExpression : getSubQuery().getOrderByExpressions()) {
-                orderByExpressions.add(orderByExpression.twistedForBaseAndContext(newBase, context, replacedBase));
-            }
-
-            reportQuery.setOrderByExpressions(orderByExpressions);
+        if (original.getHavingExpression() != null) {
+            reportQuery.setHavingExpression(twist.apply(original.getHavingExpression()));
         }
-
-        // Twist union expressions
-        if (getSubQuery().hasUnionExpressions()) {
-            List<Expression> unionByExpressions = new ArrayList<>(getSubQuery().getUnionExpressions().size());
-            for (Expression unionExpression : getSubQuery().getUnionExpressions()) {
-                unionByExpressions.add(unionExpression.twistedForBaseAndContext(newBase, context, replacedBase));
-            }
-
-            reportQuery.setUnionExpressions(unionByExpressions);
+        if (original.hasOrderByExpressions()) {
+            reportQuery.setOrderByExpressions(twistAll(original.getOrderByExpressions(), twist));
         }
-
-        // Twist selection criteria
-        if (getSubQuery().getSelectionCriteria() != null) {
-            reportQuery.setSelectionCriteria(getSubQuery().getSelectionCriteria().twistedForBaseAndContext(newBase, context, replacedBase));
+        if (original.hasUnionExpressions()) {
+            reportQuery.setUnionExpressions(twistAll(original.getUnionExpressions(), twist));
         }
-
-        // Set the clones report query
+        if (original.hasNonFetchJoinedAttributeExpressions()) {
+            reportQuery.setNonFetchJoinAttributeExpressions(twistAll(original.getNonFetchJoinAttributeExpressions(), twist));
+        }
+        if (original.getSelectionCriteria() != null) {
+            reportQuery.setSelectionCriteria(twist.apply(original.getSelectionCriteria()));
+        }
         subSelect.setSubQuery(reportQuery);
-
         return subSelect;
+    }
+
+    private static List<Expression> twistAll(List<Expression> expressions, UnaryOperator<Expression> twist) {
+        List<Expression> result = new ArrayList<>(expressions.size());
+        for (Expression expression : expressions) {
+            result.add(twist.apply(expression));
+        }
+        return result;
+    }
+
+    /**
+     * Return the joins in the sub-select that have an ON clause, if any of them depends on the base.
+     */
+    private static List<ObjectExpression> joinsWithOnClause(SubSelectExpression subSelect, Expression base) {
+        List<ObjectExpression> joins = new ArrayList<>();
+        new CompleteExpressionIterator() {
+            @Override
+            protected void visit(Expression each) {
+                if (each.isObjectExpression() && ((ObjectExpression) each).getOnClause() != null) {
+                    joins.add((ObjectExpression) each);
+                }
+            }
+        }.iterateOn(subSelect);
+        boolean[] usesBase = {false};
+        CompleteExpressionIterator search = new CompleteExpressionIterator() {
+            @Override
+            protected void visit(Expression each) {
+                usesBase[0] |= each == base;
+            }
+        };
+        joins.forEach(search::iterateOn);
+        return usesBase[0] ? joins : List.of();
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2022 IBM Corporation. All rights reserved.
  *
@@ -52,6 +52,7 @@ import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Bo
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Eater;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Inspection;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Licence;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid;
@@ -60,13 +61,17 @@ import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Nu
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Permit;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Rabbit;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.RabbitFoot;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Receipt;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Sandwich;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.School;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Student;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Pouch;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Ticket;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Toolbox;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Volume;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Voucher;
 
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -131,6 +136,8 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
         suite.addTest(new AdvancedJPAJunitTest("testParameterInSubqueryOfCriteria"));
         suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithSubqueryOfTenant"));
         suite.addTest(new AdvancedJPAJunitTest("testOuterJoinWithoutSubqueryInOnClause"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaInAllClausesOfSubquery"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaKeepPropertyValue"));
 
         return suite;
     }
@@ -851,6 +858,45 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
     }
 
     /**
+     * The criteria refer to the target and to parameters in lists, in the ON clause and in the HAVING clause.
+     */
+    public void testCriteriaInAllClausesOfSubquery() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            for (String color : new String[] {"Grey", "Pink", "Black"}) {
+                em.setProperty("NUT_COLOR", color);
+                for (String target : new String[] {"tickets", "receipts", "vouchers"}) {
+                    // The spare nut is grey.
+                    int expected = color.equals("Grey") || (color.equals("Black") && !target.equals("vouchers")) ? 1 : 0;
+                    for (String join : new String[] {"JOIN", "LEFT JOIN"}) {
+                        assertEquals("Incorrect result of " + join + " to " + target + " for " + color, expected,
+                                countInToolbox(em, id, "SELECT COUNT(x) FROM Toolbox t " + join + " t." + target + " x WHERE t.id = :id"));
+                    }
+                }
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The converter changes the value that it is given, which must not be the one of the application.
+     */
+    public void testCriteriaKeepPropertyValue() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            Date day = new Date(1234567L);
+            em.setProperty("INSPECTION_DAY", day);
+            assertEquals("Incorrect number of inspections", 1, countInToolbox(em, id, "SELECT COUNT(i) FROM Toolbox t LEFT JOIN t.inspections i WHERE t.id = :id"));
+            assertEquals("The value of the property was changed", 1234567L, day.getTime());
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
      * Db2 for z/OS does not allow a subquery in the ON clause. The SQL is only prepared, not executed.
      */
     public void testOuterJoinWithoutSubqueryInOnClause() {
@@ -866,15 +912,24 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
             em.setProperty("NAME", "ToolStud1");
             em.setProperty("NUT_SIZE", 8);
             em.setProperty("NUT_COLOR", "Grey");
-            for (String target : new String[] {"bolts", "users", "mascot", "emptyPouch", "manuals", "permits", "licences", "volumes"}) {
-                DatabaseQuery query = em.createQuery("SELECT t.id, x.id FROM Toolbox t LEFT JOIN t." + target + " x", Object[].class)
-                        .unwrap(JpaQuery.class).getDatabaseQuery();
-                query.prepareCall(em.unwrap(JpaEntityManager.class).getActiveSession(), new DatabaseRecord());
-                String sql = query.getSQLString();
+            for (String target : new String[] {"bolts", "users", "mascot", "emptyPouch", "manuals", "permits", "licences", "volumes", "vouchers", "receipts"}) {
+                String sql = prepareSQL(em, "SELECT t.id, x.id FROM Toolbox t LEFT JOIN t." + target + " x");
                 assertTrue(sql, sql.contains("LEFT OUTER JOIN"));
                 assertFalse(sql, hasSubqueryInOnClause(sql));
+                // This would not include hidden columns.
+                assertFalse(sql, sql.contains("*"));
             }
+            // The column for the order of the list is not mapped by the target.
+            String sql = prepareSQL(em, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.receipts");
+            String derivedTable = sql.substring(sql.indexOf("(SELECT"), sql.indexOf(" FROM JPA_AC_RECEIPT"));
+            assertTrue(sql, derivedTable.contains("RECEIPT_ORDER"));
         }
+    }
+
+    private static String prepareSQL(EntityManager em, String jpql) {
+        DatabaseQuery query = em.createQuery(jpql).unwrap(JpaQuery.class).getDatabaseQuery();
+        query.prepareCall(em.unwrap(JpaEntityManager.class).getActiveSession(), new DatabaseRecord());
+        return query.getSQLString();
     }
 
     /**
@@ -917,8 +972,8 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
      * Persist a toolbox with a grey and a black bolt, two users, two borrowers, a rabbit without
      * a foot, a cold sandwich, three lids with a hinge each, two latches,
      * four helpers, an empty pouch and a full one,
-     * two editions of a manual, a permit and a licence for each nut, and three editions of a volume,
-     * the last one of another tenant.
+     * two editions of a manual, a permit, a licence, a ticket, a voucher and a receipt for each nut,
+     * three editions of a volume, the last one of another tenant, and two inspections.
      */
     private Integer createToolbox() {
         EntityManager em = createEntityManager();
@@ -979,6 +1034,8 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
                 em.persist(manual);
                 toolbox.manuals.add(manual);
             }
+            // Some databases generate the id of the nut when it is inserted, and Receipt needs it.
+            em.flush();
             for (Bolt bolt : toolbox.bolts) {
                 Permit permit = new Permit(bolt.getNut());
                 em.persist(permit);
@@ -986,6 +1043,22 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
                 Licence licence = new Licence(permit);
                 em.persist(licence);
                 toolbox.licences.add(licence);
+                Ticket ticket = new Ticket(bolt.getNut().getColor());
+                em.persist(ticket);
+                toolbox.tickets.add(ticket);
+                Voucher voucher = new Voucher(bolt.getNut());
+                em.persist(voucher);
+                toolbox.vouchers.add(voucher);
+                Receipt receipt = new Receipt(bolt.getNut().getId());
+                em.persist(receipt);
+                toolbox.receipts.add(receipt);
+            }
+            toolbox.spareNut = toolbox.bolts.get(0).getNut();
+            // The first and the second day of 1970.
+            for (long time : new long[] {0L, 24L * 60 * 60 * 1000}) {
+                Inspection inspection = new Inspection(new Date(time));
+                em.persist(inspection);
+                toolbox.inspections.add(inspection);
             }
             for (int edition = 1; edition <= 3; edition++) {
                 Volume volume = new Volume(title, edition);
