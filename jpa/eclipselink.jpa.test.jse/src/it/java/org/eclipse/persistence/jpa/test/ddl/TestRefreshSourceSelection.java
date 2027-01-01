@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -11,6 +11,7 @@
  */
 package org.eclipse.persistence.jpa.test.ddl;
 
+import java.io.StringWriter;
 import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -37,6 +38,7 @@ import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.metadata.MetadataSourceAdapter;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.SessionCustomizer;
+import org.eclipse.persistence.tools.tuning.SessionTuner;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -401,6 +403,480 @@ public class TestRefreshSourceSelection {
             b.refreshMetadata(Map.of(ACTION, "create"));
             b.createEntityManager().close();
             assertRowOneSurvives();
+        }
+    }
+
+    public static class ScratchTuner implements SessionTuner {
+        private static volatile java.util.function.Supplier<Map<String, Object>> overrides = Map::of;
+
+        @Override
+        @SuppressWarnings({"unchecked", "rawtypes"})
+        public void tunePreDeploy(Map properties) {
+            properties.putAll(overrides.get());
+        }
+
+        @Override
+        public void tuneDeploy(org.eclipse.persistence.sessions.Session session) {
+        }
+
+        @Override
+        public void tunePostDeploy(org.eclipse.persistence.sessions.Session session) {
+        }
+    }
+
+    private boolean hasTable(Connection database) throws SQLException {
+        try (var tables = database.getMetaData().getTables(null, null, "REFRESH_SOURCE_ROW", null)) {
+            return tables.next();
+        }
+    }
+
+    @Test
+    public void tunerGivenToTheRefreshLoadsItsScript() throws Exception {
+        String seed = script("seed.sql", "INSERT INTO REFRESH_SOURCE_ROW VALUES (1)");
+        ScratchTuner.overrides = () -> Map.of(LOAD, seed);
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(ACTION, "create"))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            b.refreshMetadata(Map.of(PersistenceUnitProperties.TUNING, ScratchTuner.class.getName()));
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** The tuner of the other factory does not change the settings of this one. */
+    @Test
+    public void tunerOfAnotherFactoryDoesNotChangeTheOwnSchemaGeneration() throws Exception {
+        ScratchTuner.overrides = () -> Map.of(ACTION, "drop-and-create");
+        try (var a = factory(Map.of(PersistenceUnitProperties.TUNING, ScratchTuner.class.getName()));
+             var b = factory(Map.of(ACTION, "create"))) {
+            prepare(a, b);
+            a.refreshMetadata(null);
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** This tuner changes the properties in each version, but the second factory did not ask for it. */
+    @Test
+    public void newReaderOfATunerOfAnotherFactoryDoesNotRun() throws Exception {
+        ScratchTuner.overrides = () -> Map.of(LOAD, new java.io.StringReader("DELETE FROM REFRESH_SOURCE_ROW"));
+        try (var a = factory(Map.of(ACTION, "drop-and-create", PersistenceUnitProperties.TUNING, ScratchTuner.class.getName()));
+             var b = factory(Map.of(ACTION, "create"))) {
+            prepare(a, b);
+            a.refreshMetadata(null);
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** The refresh asks for the script again, this time with a tuner. */
+    @Test
+    public void tunerGivenToTheRefreshRunsTheSameScriptAgain() throws Exception {
+        String seed = script("seed.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (1)");
+        ScratchTuner.overrides = () -> Map.of(LOAD, seed);
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(ACTION, "create", LOAD, seed))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            try (var sql = connection.createStatement()) {
+                assertEquals(1, sql.executeUpdate("DELETE FROM REFRESH_SOURCE_ROW"));
+            }
+            b.refreshMetadata(Map.of(PersistenceUnitProperties.TUNING, ScratchTuner.class.getName()));
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    @Test
+    public void newReaderOfATunerDoesNotRunAgain() throws Exception {
+        ScratchTuner.overrides = () -> Map.of(LOAD, new java.io.StringReader("DELETE FROM REFRESH_SOURCE_ROW"));
+        String tuner = ScratchTuner.class.getName();
+        try (var a = factory(Map.of(ACTION, "drop-and-create", PersistenceUnitProperties.TUNING, tuner));
+             var b = factory(Map.of(ACTION, "create", PersistenceUnitProperties.TUNING, tuner))) {
+            prepare(a, b);
+            a.refreshMetadata(null);
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** The other factory refreshes before the second one has used its own refresh. */
+    @Test
+    public void requestedScriptRunsInALaterVersion() throws Exception {
+        String seed = script("seed.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (1)");
+        try (var a = factory(Map.of(ACTION, "drop-and-create", LOAD, seed));
+             var b = factory(Map.of(ACTION, "create", LOAD, seed))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            b.refreshMetadata(Map.of(LOAD, seed));
+            a.createEntityManager().close();
+            a.refreshMetadata(null);
+            a.createEntityManager().close();
+            try (var sql = connection.createStatement()) {
+                assertEquals(1, sql.executeUpdate("DELETE FROM REFRESH_SOURCE_ROW"));
+            }
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    @Test
+    public void requestedScriptRunsOnlyOnce() throws Exception {
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(ACTION, "create"))) {
+            prepare(a, b);
+            b.refreshMetadata(Map.of(LOAD, script("load.sql", "DELETE FROM REFRESH_SOURCE_ROW")));
+            b.createEntityManager().close();
+            try (var sql = connection.createStatement()) {
+                sql.executeUpdate("INSERT INTO REFRESH_SOURCE_ROW VALUES (1)");
+            }
+            a.createEntityManager().close();
+            try (var sql = connection.createStatement()) {
+                sql.executeUpdate("MERGE INTO REFRESH_SOURCE_ROW VALUES (1)");
+            }
+            a.refreshMetadata(Map.of(ACTION, "drop-and-create"));
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** Only the table is created again. */
+    @Test
+    public void eclipseLinkScriptIsNotWrittenAgainWithTheDatabase() throws Exception {
+        var file = folder.getRoot().toPath().resolve("create.ddl");
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(PersistenceUnitProperties.DDL_GENERATION, "create-tables",
+                     PersistenceUnitProperties.DDL_GENERATION_MODE, "both",
+                     PersistenceUnitProperties.APP_LOCATION, folder.getRoot().getPath(),
+                     PersistenceUnitProperties.CREATE_JDBC_DDL_FILE, "create.ddl"))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            assertTrue(Files.size(file) > 0);
+            Files.writeString(file, "edited");
+            try (var sql = connection.createStatement()) {
+                sql.execute("DROP TABLE REFRESH_SOURCE_ROW");
+            }
+            a.refreshMetadata(null);
+            b.createEntityManager().close();
+            assertEquals("edited", Files.readString(file));
+            assertTrue(hasTable(connection));
+        }
+    }
+
+    /** The factory has the action and a target already, and the refresh gives it the properties. */
+    private void assertWritesTargetOfRefresh(String oldTarget, String target, boolean usesSource) throws Exception {
+        String property = PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET;
+        var file = folder.getRoot().toPath();
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(ACTION, "create", PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, "create",
+                     property, file.resolve(oldTarget).toString()))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            Files.writeString(file.resolve(oldTarget), "edited");
+            Map<String, Object> refreshed = Map.of(property, file.resolve(target).toString());
+            b.refreshMetadata(usesSource ? source(refreshed) : refreshed);
+            b.createEntityManager().close();
+            assertTrue(Files.readString(file.resolve(target)).contains("REFRESH_SOURCE_ROW"));
+        }
+    }
+
+    @Test
+    public void requestedTargetIsWrittenWithTheOwnAction() throws Exception {
+        assertWritesTargetOfRefresh("old.ddl", "new.ddl", false);
+    }
+
+    @Test
+    public void requestedTargetIsWrittenAgain() throws Exception {
+        assertWritesTargetOfRefresh("old.ddl", "old.ddl", false);
+    }
+
+    @Test
+    public void newTargetOfAMetadataSourceIsWritten() throws Exception {
+        assertWritesTargetOfRefresh("old.ddl", "new.ddl", true);
+    }
+
+    private void assertUnusedTargetWritesNothing(String action, String target, String unusedTarget) throws Exception {
+        var file = folder.getRoot().toPath().resolve("used.ddl");
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(ACTION, "create", PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, action,
+                     target, file.toString()))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            assertTrue(Files.size(file) > 0);
+            Files.writeString(file, "edited");
+            b.refreshMetadata(Map.of(unusedTarget, new StringWriter()));
+            b.createEntityManager().close();
+            assertEquals("edited", Files.readString(file));
+        }
+    }
+
+    @Test
+    public void unusedDropTargetDoesNotWriteTheCreateScript() throws Exception {
+        assertUnusedTargetWritesNothing("create", PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_DROP_TARGET);
+    }
+
+    @Test
+    public void unusedCreateTargetDoesNotWriteTheDropScript() throws Exception {
+        assertUnusedTargetWritesNothing("drop", PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_DROP_TARGET,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET);
+    }
+
+    /** Both factories write the same file, and each has already done so. */
+    @Test
+    public void commonScriptIsNotWrittenAgain() throws Exception {
+        var file = folder.getRoot().toPath().resolve("common.ddl");
+        Map<String, Object> scripts = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, "create",
+                PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, file.toString());
+        var first = new HashMap<>(scripts);
+        first.put(ACTION, "drop-and-create");
+        var second = new HashMap<>(scripts);
+        second.put(ACTION, "create");
+        try (var a = factory(first); var b = factory(second)) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            a.refreshMetadata(null);
+            a.createEntityManager().close();
+            Files.writeString(file, "edited");
+            b.createEntityManager().close();
+            assertEquals("edited", Files.readString(file));
+        }
+    }
+
+    private void assertPopulated(Map<String, Object> first, Map<String, Object> second, int expectedRows, boolean truncate) throws Exception {
+        assertPopulated(first, second, expectedRows, truncate, false);
+    }
+
+    private void assertPopulated(Map<String, Object> first, Map<String, Object> second, int expectedRows, boolean truncate,
+            boolean isDeployedBySecond) throws Exception {
+        try (var a = factory(first); var b = factory(second)) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            a.refreshMetadata(null);
+            if (!isDeployedBySecond) {
+                a.createEntityManager().close();
+            }
+            b.createEntityManager().close();
+            try (var sql = connection.createStatement()) {
+                sql.executeUpdate("DELETE FROM REFRESH_SOURCE_ROW");
+                sql.executeUpdate("INSERT INTO REFRESH_SOURCE_ROW VALUES (99)");
+                if (truncate) {
+                    b.getSchemaManager().truncate();
+                } else {
+                    b.getSchemaManager().populate();
+                }
+                try (var rows = sql.executeQuery("SELECT COUNT(*), COALESCE(SUM(ID), 0) FROM REFRESH_SOURCE_ROW")) {
+                    assertTrue(rows.next());
+                    assertEquals(expectedRows, rows.getInt(1));
+                    assertEquals(truncate ? 0 : expectedRows == 2 ? 100 : 99, rows.getInt(2));
+                }
+            }
+        }
+    }
+
+    @Test
+    public void populateDoesNotRunTheLoadScriptOfAnotherFactory() throws Exception {
+        assertPopulated(Map.of(ACTION, "drop-and-create", LOAD, script("load.sql", "DELETE FROM REFRESH_SOURCE_ROW")),
+                Map.of(ACTION, "create"), 1, false);
+    }
+
+    @Test
+    public void truncateDoesNotRunTheLoadScriptOfAnotherFactory() throws Exception {
+        assertPopulated(Map.of(ACTION, "drop-and-create", LOAD, script("load.sql", "INSERT INTO REFRESH_SOURCE_ROW VALUES (1)")),
+                Map.of(ACTION, "create"), 0, true);
+    }
+
+    @Test
+    public void populateRunsTheOwnLoadScript() throws Exception {
+        assertPopulated(Map.of(ACTION, "drop-and-create"),
+                Map.of(ACTION, "create", LOAD, script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (1)")), 2, false);
+    }
+
+    /** The factory uses the inherited schema generation, which only creates tables. */
+    @Test
+    public void populateRunsTheOwnLoadScriptAfterTheInheritedSchemaGeneration() throws Exception {
+        assertPopulated(Map.of(ACTION, "create"),
+                Map.of(ACTION, "create", LOAD, script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (1)")), 2, false);
+    }
+
+    /** Without a refresh, the script of the factory that deployed the unit runs, as before. */
+    @Test
+    public void populateWithoutARefreshRunsTheInheritedLoadScript() throws Exception {
+        try (var a = factory(Map.of(ACTION, "create", LOAD, script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (1)")));
+             var b = factory(Map.of(ACTION, "create"));
+             var sql = connection.createStatement()) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            sql.executeUpdate("DELETE FROM REFRESH_SOURCE_ROW");
+            b.getSchemaManager().populate();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** The other factory deploys the new version, for which the common customizer has a load script. */
+    @Test
+    public void populateRunsTheLoadScriptOfACommonCustomizer() throws Exception {
+        var version = new java.util.concurrent.atomic.AtomicInteger();
+        String load = script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (1)");
+        SessionCustomizer customizer = session -> {
+            if (version.incrementAndGet() > 1) {
+                session.setProperty(LOAD, load);
+            }
+        };
+        assertPopulated(Map.of(ACTION, "drop-and-create", PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer),
+                Map.of(ACTION, "create", PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer), 2, false);
+    }
+
+    @Test
+    public void populateDoesNotRunTheLoadScriptOfAnotherCustomizer() throws Exception {
+        String load = script("load.sql", "DELETE FROM REFRESH_SOURCE_ROW");
+        SessionCustomizer first = session -> session.setProperty(LOAD, load);
+        SessionCustomizer second = session -> { };
+        assertPopulated(Map.of(ACTION, "drop-and-create", PersistenceUnitProperties.SESSION_CUSTOMIZER, first),
+                Map.of(ACTION, "create", PersistenceUnitProperties.SESSION_CUSTOMIZER, second), 1, false);
+    }
+
+    @Test
+    public void populateDoesNotRunTheLoadScriptOfAnInheritedCustomizer() throws Exception {
+        String load = script("load.sql", "DELETE FROM REFRESH_SOURCE_ROW");
+        SessionCustomizer first = session -> session.setProperty(LOAD, load);
+        SessionCustomizer second = session -> { };
+        assertPopulated(Map.of(ACTION, "drop-and-create", PersistenceUnitProperties.SESSION_CUSTOMIZER, first),
+                Map.of(ACTION, "create", PersistenceUnitProperties.SESSION_CUSTOMIZER, second), 1, false, true);
+    }
+
+    public static class OtherTuner extends ScratchTuner {
+        @Override
+        @SuppressWarnings("rawtypes")
+        public void tunePreDeploy(Map properties) {
+        }
+    }
+
+    @Test
+    public void populateDoesNotRunTheLoadScriptOfAnInheritedTuner() throws Exception {
+        String load = script("load.sql", "DELETE FROM REFRESH_SOURCE_ROW");
+        ScratchTuner.overrides = () -> Map.of(LOAD, load);
+        try {
+            assertPopulated(Map.of(ACTION, "drop-and-create", PersistenceUnitProperties.TUNING, ScratchTuner.class.getName()),
+                    Map.of(ACTION, "create", PersistenceUnitProperties.TUNING, OtherTuner.class.getName()), 1, false, true);
+        } finally {
+            ScratchTuner.overrides = Map::of;
+        }
+    }
+
+    /** The other factory has the same load script already. */
+    @Test
+    public void tunerGivenToTheRefreshSetsTheInheritedLoadScript() throws Exception {
+        String load = script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (5)");
+        ScratchTuner.overrides = () -> Map.of(LOAD, load);
+        try {
+            assertInheritedLoadScript(load, Map.of(PersistenceUnitProperties.TUNING, ScratchTuner.class.getName()), 2);
+        } finally {
+            ScratchTuner.overrides = Map::of;
+        }
+    }
+
+    /** A customizer runs after the schema generation, so its script is only for populate() and the next version. */
+    @Test
+    public void customizerGivenToTheRefreshSetsTheInheritedLoadScript() throws Exception {
+        String load = script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (5)");
+        SessionCustomizer customizer = session -> session.setProperty(LOAD, load);
+        assertInheritedLoadScript(load, Map.of(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer), 1);
+    }
+
+    private void assertInheritedLoadScript(String load, Map<String, Object> refreshProperties, int expectedRows) throws Exception {
+        try (var a = factory(Map.of(ACTION, "drop-and-create", LOAD, load)); var b = factory(Map.of());
+             var sql = connection.createStatement()) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            sql.executeUpdate("UPDATE REFRESH_SOURCE_ROW SET ID = 1");
+            b.refreshMetadata(refreshProperties);
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+            assertRowCount(expectedRows);
+            sql.executeUpdate("DELETE FROM REFRESH_SOURCE_ROW");
+            b.getSchemaManager().populate();
+            assertRowCount(1);
+        }
+    }
+
+    private void assertRowCount(int expectedRows) throws SQLException {
+        try (var sql = connection.createStatement(); var rows = sql.executeQuery("SELECT COUNT(*) FROM REFRESH_SOURCE_ROW")) {
+            assertTrue(rows.next());
+            assertEquals(expectedRows, rows.getInt(1));
+        }
+    }
+
+    @Test
+    public void ownCreateScriptDoesNotRunWithACommonLoadScript() throws Exception {
+        String load = script("load.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (5)");
+        try (var a = factory(Map.of(ACTION, "create", PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
+                     script("a.sql", "MERGE INTO REFRESH_SOURCE_ROW VALUES (6)"), LOAD, load));
+             var b = factory(Map.of(ACTION, "create", PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE,
+                     script("b.sql", "DELETE FROM REFRESH_SOURCE_ROW"), LOAD, load))) {
+            prepare(a, b);
+            b.refreshMetadata(Map.of(LOAD, load));
+            b.createEntityManager().close();
+            assertRowOneSurvives();
+        }
+    }
+
+    /** In between, the factory uses the inherited schema generation, which writes the script of the other one. */
+    @Test
+    public void ownDdlScriptIsNotWrittenAgainAfterAnInheritedOne() throws Exception {
+        try (var writer = Files.newBufferedWriter(folder.newFile("b-ddl.sql").toPath());
+             var a = factory(Map.of(ACTION, "create", PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, "create",
+                     PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, folder.newFile("a-ddl.sql").toURI().toString()));
+             var b = factory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, "create",
+                     PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, writer))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            a.refreshMetadata(null);
+            b.createEntityManager().close();
+            a.refreshMetadata(Map.of(ACTION, "drop-and-create"));
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            a.refreshMetadata(null);
+            b.createEntityManager().close();
+        }
+    }
+
+    @Test
+    public void eclipseLinkScriptIsWrittenToANewLocation() throws Exception {
+        var location = folder.newFolder("new").toPath();
+        try (var a = factory(Map.of(ACTION, "drop-and-create"));
+             var b = factory(Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY,
+                     PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.DDL_SQL_SCRIPT_GENERATION,
+                     PersistenceUnitProperties.APP_LOCATION, folder.newFolder("old").getPath()))) {
+            a.createEntityManager().close();
+            b.createEntityManager().close();
+            b.refreshMetadata(Map.of(PersistenceUnitProperties.APP_LOCATION, location.toString()));
+            b.createEntityManager().close();
+            assertTrue(Files.exists(location.resolve(PersistenceUnitProperties.DEFAULT_CREATE_JDBC_FILE_NAME)));
+        }
+    }
+
+    /** Nothing is inherited from another factory, so everything is as at the first use. */
+    @Test
+    public void singleFactoryWithDropRunsItsScriptsAgain() throws Exception {
+        var target = folder.newFile("drop-ddl.sql").toPath();
+        try (var sql = connection.createStatement()) {
+            sql.executeUpdate("CREATE TABLE DROPPED (ID INTEGER)");
+            try (var a = factory(Map.of(ACTION, "drop", PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SOURCE, "metadata-then-script",
+                    DROP, script("drop.sql", "INSERT INTO DROPPED VALUES (1)"),
+                    PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, "drop",
+                    PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_DROP_TARGET, target.toUri().toString()))) {
+                a.createEntityManager().close();
+                Files.writeString(target, "");
+                a.refreshMetadata(null);
+                a.createEntityManager().close();
+            }
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM DROPPED")) {
+                assertTrue(rows.next());
+                assertEquals(2, rows.getInt(1));
+            }
+            assertTrue(Files.readString(target).contains("DROP TABLE"));
         }
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -290,8 +290,7 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                     Map[] splitProperties = EntityManagerFactoryProvider.splitSpecifiedProperties(properties, supportedNonServerSessionProperties);
                     Map serverSessionProperties = splitProperties[1];
                     if (schemaGeneration == null) {
-                        schemaGeneration = new EntityManagerSetupImpl.OwnSchemaGeneration(properties,
-                                EntityManagerSetupImpl.MetadataSourceSelection.of(setupImpl.mergeWithExistingMap(properties)));
+                        schemaGeneration = new EntityManagerSetupImpl.OwnSchemaGeneration(properties, setupImpl.mergeWithExistingMap(properties));
                     }
 
                     // the call to setupImpl.deploy() finishes the session creation
@@ -720,7 +719,9 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     @Override
     public SchemaManager getSchemaManager() {
         if (schemaManager == null) {
-            schemaManager = new SchemaManagerImpl(getDatabaseSession(), owner.getProperties());
+            DatabaseSessionImpl databaseSession = getDatabaseSession();
+            schemaManager = new SchemaManagerImpl(databaseSession, setupImpl == null ? owner.getProperties()
+                    : setupImpl.schemaManagerProperties(owner.getProperties(), schemaGeneration));
         }
         return schemaManager;
     }
