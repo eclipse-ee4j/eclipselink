@@ -571,12 +571,13 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
     }
 
     /**
+     * INTERNAL:
      * Copy one fetched value onto the backup clone.
      * Direct values, embedded values, and aggregate collections use the backup
      * operation so a non-mutable Date or Calendar stays the working instance.
      * An independent copy would make deferred change detection flush {@code setTime}.
      */
-    private static void copyToBackup(DatabaseMapping mapping, Object workingClone, Object backupClone, UnitOfWorkImpl uow) {
+    public static void copyToBackup(DatabaseMapping mapping, Object workingClone, Object backupClone, UnitOfWorkImpl uow) {
         if (mapping.isAbstractDirectMapping() || mapping.isAggregateObjectMapping()
                 || mapping.isAggregateCollectionMapping()) {
             mapping.buildBackupClone(workingClone, backupClone, uow);

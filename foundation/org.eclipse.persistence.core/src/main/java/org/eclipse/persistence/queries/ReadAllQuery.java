@@ -26,6 +26,7 @@
 //         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.queries;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
@@ -264,7 +265,12 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
 
             // Must ensure that all of the objects returned are correctly registered in the unit of work.
             if (session.isUnitOfWork()) {
-                allCachedVector = ((UnitOfWorkImpl)session).registerAllObjects(allCachedVector);
+                UnitOfWorkImpl unitOfWork = (UnitOfWorkImpl)session;
+                if (unitOfWork.wasTransactionBegunPrematurely()) {
+                    // The cache has an old state of these objects, and the database must not be used.
+                    allCachedVector.removeIf(object -> isWrittenAndNotRegistered(object, unitOfWork));
+                }
+                allCachedVector = unitOfWork.registerAllObjects(allCachedVector);
             }
 
             this.isCacheCheckComplete = true;
@@ -273,6 +279,14 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
         } else {
             return null;
         }
+    }
+
+    private boolean isWrittenAndNotRegistered(Object object, UnitOfWorkImpl unitOfWork) {
+        Object implementation = this.descriptor.getObjectBuilder().unwrapObject(object, unitOfWork);
+        ClassDescriptor concreteDescriptor = unitOfWork.getDescriptor(implementation);
+        Object primaryKey = concreteDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(implementation, unitOfWork, true);
+        return primaryKey != null && unitOfWork.shouldForceReadFromDB(concreteDescriptor, primaryKey)
+                && !unitOfWork.getIdentityMapAccessorInstance().getIdentityMapManager().containsKey(primaryKey, concreteDescriptor.getJavaClass(), concreteDescriptor);
     }
 
     /**

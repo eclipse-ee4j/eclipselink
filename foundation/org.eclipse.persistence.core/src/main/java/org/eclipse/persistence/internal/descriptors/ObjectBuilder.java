@@ -2680,8 +2680,11 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             // If there is a clone, and it is not a refresh then just return it.
             boolean wasAClone = workingClone != null;
             boolean isARefresh = query.shouldRefreshIdentityMapResult() || (query.isLockQuery() && (!wasAClone || !query.isClonePessimisticLocked(workingClone, unitOfWork)));
+            boolean isCompletion = false;
             // Also need to refresh if the clone is a partial object and query requires more than its fetch group.
             if (wasAClone && fetchGroupManager != null && (fetchGroupManager.isPartialObject(workingClone) && (!fetchGroupManager.isObjectValidForFetchGroup(workingClone, fetchGroupManager.getEntityFetchGroup(fetchGroup))))) {
+                // Only the attributes that are not fetched yet are read, the others can have changes.
+                isCompletion = !isARefresh && !descriptor.hasSerializedObjectPolicy();
                 isARefresh = true;
             }
             if (wasAClone && (!isARefresh)) {
@@ -2764,7 +2767,12 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
             if (wasAClone && (unitOfWorkCacheKey.getLastUpdatedQueryId() >= query.getQueryId())) {
                 return workingClone;
             }
+            Object writeLockValue = unitOfWorkCacheKey.getWriteLockValue();
             copyQueryInfoToCacheKey(unitOfWorkCacheKey, query, databaseRow, unitOfWork, descriptor);
+            if (isCompletion) {
+                // The version belongs to the attributes that are kept.
+                unitOfWorkCacheKey.setWriteLockValue(writeLockValue);
+            }
 
             ObjectChangePolicy policy = descriptor.getObjectChangePolicy();
             // If it was a clone the change listener must be cleared after.
@@ -2775,7 +2783,7 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
 
             // Turn it 'off' to prevent unwanted events.
             policy.dissableEventProcessing(workingClone);
-            if (isARefresh && fetchGroupManager != null) {
+            if (isARefresh && !isCompletion && fetchGroupManager != null) {
                 fetchGroupManager.setObjectFetchGroup(workingClone, query.getExecutionFetchGroup(this.descriptor), unitOfWork);
             }
             if (!unitOfWork.wasTransactionBegunPrematurely() && descriptor.getCachePolicy().isProtectedIsolation() && !isIsolated && !query.shouldStoreBypassCache()) {
@@ -2795,7 +2803,9 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 originalCacheKey = null;
             }
             // Build/refresh the clone from the row (records were fully built above).
-            if (!(workingClone instanceof Record)) {
+            if (isCompletion) {
+                completeWorkingCopyClone(workingClone, unitOfWork.getCloneMapping().get(workingClone), query, joinManager, databaseRow, unitOfWork);
+            } else if (!(workingClone instanceof Record)) {
                 buildAttributesIntoWorkingCopyClone(workingClone, originalCacheKey, query, joinManager, databaseRow, unitOfWork, wasAClone);
             }
             // Set fetch group after building object if not a refresh to avoid checking fetch during building.
@@ -2807,14 +2817,16 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                    fetchGroupManager.setObjectFetchGroup(workingClone, query.getExecutionFetchGroup(this.descriptor), unitOfWork);
                }
             }
-            Object backupClone = policy.buildBackupClone(workingClone, this, unitOfWork);
+            if (!isCompletion) {
+                Object backupClone = policy.buildBackupClone(workingClone, this, unitOfWork);
 
-            // If it was a clone the change listener must be cleared.
-            if (wasAClone) {
-                policy.clearChanges(workingClone, unitOfWork, descriptor, isARefresh);
+                // If it was a clone the change listener must be cleared.
+                if (wasAClone) {
+                    policy.clearChanges(workingClone, unitOfWork, descriptor, isARefresh);
+                }
+                unitOfWork.getCloneMapping().put(workingClone, backupClone);
             }
             policy.enableEventProcessing(workingClone);
-            unitOfWork.getCloneMapping().put(workingClone, backupClone);
             query.recordCloneForPessimisticLocking(workingClone, unitOfWork);
             // PERF: Cache the primary key if implements PersistenceEntity.
             if (workingClone instanceof PersistenceEntity) {
@@ -2827,6 +2839,83 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         instantiateEagerMappings(workingClone, unitOfWork);
 
         return workingClone;
+    }
+
+    /**
+     * Reads the attributes that a partial working copy does not have yet. The fetched ones and their changes are kept.
+     */
+    private void completeWorkingCopyClone(Object workingClone, Object backupClone, ObjectBuildingQuery query, JoinedAttributeManager joinManager, AbstractRecord databaseRow, UnitOfWorkImpl unitOfWork) {
+        FetchGroupManager fetchGroupManager = this.descriptor.getFetchGroupManager();
+        FetchGroup fetched = fetchGroupManager.getObjectFetchGroup(workingClone);
+        FetchGroup executionFetchGroup = query.getExecutionFetchGroup(this.descriptor);
+        boolean hasBackup = backupClone != null && backupClone != workingClone;
+        // Set first, to avoid fetching while the attributes are accessed.
+        FetchGroup union = fetchGroupManager.flatUnionFetchGroups(executionFetchGroup, fetched, false);
+        fetchGroupManager.setObjectFetchGroup(workingClone, union, unitOfWork);
+        if (hasBackup) {
+            fetchGroupManager.setObjectFetchGroup(backupClone, union, unitOfWork);
+        }
+        boolean readAllMappings = query.shouldReadAllMappings();
+        for (DatabaseMapping mapping : this.descriptor.getMappings()) {
+            if (!readAllMappings && !query.shouldReadMapping(mapping, executionFetchGroup)) {
+                continue;
+            }
+            if (!fetched.containsAttributeInternal(mapping.getAttributeName())) {
+                mapping.buildCloneFromRow(databaseRow, joinManager, workingClone, null, query, unitOfWork, unitOfWork, true);
+                if (hasBackup) {
+                    FetchGroupManager.copyToBackup(mapping, workingClone, backupClone, unitOfWork);
+                }
+            } else if (mapping.isAggregateObjectMapping()) {
+                Object embeddable = mapping.getAttributeValueFromObject(workingClone);
+                if (isPartialEmbeddable(mapping, embeddable)) {
+                    mapping.buildCloneFromRow(databaseRow, joinManager, workingClone, null, query, unitOfWork, unitOfWork, true);
+                    Object complete = mapping.getAttributeValueFromObject(workingClone);
+                    mapping.setAttributeValueInObject(workingClone, embeddable);
+                    completeEmbeddable(mapping, embeddable, hasBackup ? mapping.getAttributeValueFromObject(backupClone) : null, complete, unitOfWork);
+                }
+            }
+        }
+        // PERF: Avoid events if no listeners.
+        if (this.descriptor.getEventManager().hasAnyEventListeners()) {
+            postBuildAttributesIntoWorkingCopyCloneEvent(workingClone, databaseRow, query, unitOfWork, true);
+        }
+    }
+
+    private static boolean isPartialEmbeddable(DatabaseMapping mapping, Object embeddable) {
+        ClassDescriptor descriptor = mapping.getReferenceDescriptor();
+        return embeddable != null && descriptor.hasFetchGroupManager() && descriptor.getFetchGroupManager().isPartialObject(embeddable);
+    }
+
+    /** Takes over the attributes that the embeddable does not have yet from one that was built from the row. */
+    private static void completeEmbeddable(DatabaseMapping embeddableMapping, Object embeddable, Object backup, Object complete, UnitOfWorkImpl unitOfWork) {
+        if (complete == null || complete.getClass() != embeddable.getClass()) {
+            return;
+        }
+        ClassDescriptor descriptor = embeddableMapping.getReferenceDescriptor().getObjectBuilder().getDescriptor();
+        FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        FetchGroup fetched = fetchGroupManager.getObjectFetchGroup(embeddable);
+        FetchGroup union = fetchGroupManager.flatUnionFetchGroups(fetchGroupManager.getObjectFetchGroup(complete), fetched, true);
+        boolean hasBackup = backup != null && backup != embeddable && backup.getClass() == embeddable.getClass();
+        fetchGroupManager.setObjectFetchGroup(embeddable, union, unitOfWork);
+        if (hasBackup) {
+            fetchGroupManager.setObjectFetchGroup(backup, union, unitOfWork);
+        }
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (!fetched.containsAttributeInternal(mapping.getAttributeName())) {
+                if (fetchGroupManager.isAttributeFetched(complete, mapping.getAttributeName())) {
+                    mapping.setAttributeValueInObject(embeddable, mapping.getAttributeValueFromObject(complete));
+                    if (hasBackup) {
+                        FetchGroupManager.copyToBackup(mapping, embeddable, backup, unitOfWork);
+                    }
+                }
+            } else if (mapping.isAggregateObjectMapping()) {
+                Object nested = mapping.getAttributeValueFromObject(embeddable);
+                if (isPartialEmbeddable(mapping, nested)) {
+                    completeEmbeddable(mapping, nested, hasBackup ? mapping.getAttributeValueFromObject(backup) : null,
+                            mapping.getAttributeValueFromObject(complete), unitOfWork);
+                }
+            }
+        }
     }
 
     /**
