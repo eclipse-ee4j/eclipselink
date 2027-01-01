@@ -33,7 +33,7 @@
 # With only repository set, it tests that repository's master.
 #
 # Coverage is meant to be a superset of the maven.yml MySQL verify:
-#   - the build job runs the same profiles (staging, oss-release) over the whole reactor, tests skipped;
+#   - the build job runs the same profiles (staged, oss-release) over the whole reactor, tests skipped;
 #   - every other module is tested by exactly one MySQL job: the named jobs below, plus a "Remaining modules"
 #     job whose module list is computed from the reactor, so a new module can't be left out;
 #   - etc/check-versions.sh runs beside the build, same as maven.yml;
@@ -84,19 +84,19 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - name: Checkout ${{ inputs.repository || github.repository }} @ ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
       - id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: 21
       # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
       # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
@@ -105,7 +105,7 @@ jobs:
       # EclipseLink's own artifacts are excluded, so a PR under test can't leak into later runs.
       - name: Drop any EclipseLink artifacts that came with the restored cache
         run: rm -rf ~/.m2/repository/org/eclipse/persistence
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -114,14 +114,14 @@ jobs:
           restore-keys: pr-split-m2-
       # No test-lrg here: in the OXM and MOXy modules it overrides -DskipTests and runs their tests.
       - name: Build and install the whole reactor (maven.yml's build profiles, no tests)
-        run: mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests | tee build.log; test "${PIPESTATUS[0]}" -eq 0
+        run: mvn $MAVEN_ARGS -Pstaged,oss-release,mysql clean install -DskipTests | tee build.log; test "${PIPESTATUS[0]}" -eq 0
       - name: Plan the test jobs
         id: plan
         shell: python
         run: |
           import json, os, re, subprocess
           # Named jobs. Each lists the modules it tests; "amd" adds every module that depends on them.
-          # Profiles: maven.yml's (staging, test-lrg, mysql).
+          # Profiles: maven.yml's (staged, test-lrg, mysql).
           # MySQL JPA testapps is split into directory families. One -amd verify of the aggregator
           # was the longest job. The split has to match that -amd set, or a module would be skipped
           # or tested twice.
@@ -151,7 +151,7 @@ jobs:
                   if part.startswith('jpa.test.advanced'):
                       return 'advanced'
               return 'other'
-          testapps_out = subprocess.run(['mvn', '-B', '-o', '-Pstaging,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
+          testapps_out = subprocess.run(['mvn', '-B', '-o', '-Pstaged,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
                                          '-pl', ':org.eclipse.persistence.jpa.testapps', '-amd'],
                                         capture_output=True, text=True, check=True).stdout.splitlines()
           testapps_amd = reactor(testapps_out)
@@ -198,7 +198,7 @@ jobs:
           covered = set()
           for leg in legs:
               if leg.get('amd'):
-                  out = subprocess.run(['mvn', '-B', '-o', '-Pstaging,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
+                  out = subprocess.run(['mvn', '-B', '-o', '-Pstaged,test-lrg,mysql', 'validate', '-Denforcer.skip=true',
                                         '-pl', ','.join(leg['pl']), '-amd'],
                                        capture_output=True, text=True, check=True).stdout.splitlines()
                   covered.update(reactor(out))
@@ -212,19 +212,19 @@ jobs:
           print('\n'.join(rest))
           include = []
           for leg in legs:
-              profiles = ','.join(filter(None, ['staging', 'test-lrg', 'mysql', leg.get('profiles')]))
+              profiles = ','.join(filter(None, ['staged', 'test-lrg', 'mysql', leg.get('profiles')]))
               cmd = f"verify -pl {','.join(leg['pl'])}{' -amd' if leg.get('amd') else ''} -P{profiles}"
               include.append({'leg': leg['leg'] + ' (MySQL, JDK 21)', 'mysql': True, 'cmd': cmd})
           include.append({'leg': 'Remaining modules (MySQL, JDK 21)', 'mysql': True,
-                          'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaging,test-lrg,mysql'})
+                          'cmd': 'verify -pl ' + ','.join(':' + a for a in rest) + ' -Pstaged,test-lrg,mysql'})
           include.append({'leg': 'JPA JSE (Derby, JDK 21)', 'mysql': False,
-                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
+                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaged'})
           # JDK 25 (required): the tested module is compiled and run on JDK 25, against the
           # JDK 21 build of the rest. The "Build (JDK 25)" job compiles the whole reactor on JDK 25.
           include.append({'leg': 'Core LRG (MySQL, JDK 25)', 'mysql': True, 'jdk': 25,
-                          'cmd': 'verify -pl :org.eclipse.persistence.core.test -Pstaging,test-lrg,mysql'})
+                          'cmd': 'verify -pl :org.eclipse.persistence.core.test -Pstaged,test-lrg,mysql'})
           include.append({'leg': 'JPA JSE (Derby, JDK 25)', 'mysql': False, 'jdk': 25,
-                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaging'})
+                          'cmd': 'verify -pl :org.eclipse.persistence.jpa.jse.test -Pstaged'})
           # The Core and JPA tests on other databases. -fae runs every module even after a failure.
           # Settings come from etc/el-test.<db>.properties: PostgreSQL scott/tiger@localhost:5432/ecltests
           # (container started by the test job), H2 embedded file database target/h2/ecltests-6.
@@ -236,13 +236,13 @@ jobs:
                                ('JPA testapps', ':org.eclipse.persistence.jpa.testapps -amd')]:
                   include.append({'leg': f"{name} ({label}, JDK 21{', allowed to fail' if optional else ''})", 'mysql': False,
                                   'pgsql': profile == 'pgsql', 'db': label, 'allow_failure': optional,
-                                  'cmd': f'-fae verify -pl {pl} -Pstaging,test-lrg,{profile}'
+                                  'cmd': f'-fae verify -pl {pl} -Pstaged,test-lrg,{profile}'
                                          + (' -Dtest.db.per-module=true' if profile == 'pgsql' else '')})
           with open(os.environ['GITHUB_OUTPUT'], 'a') as f:
               f.write('matrix=' + json.dumps({'include': include}) + '\n')
       - name: Package the installed EclipseLink artifacts
         run: tar -C ~/.m2/repository -czf el-m2.tgz org/eclipse/persistence
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: el-m2
           path: el-m2.tgz
@@ -276,29 +276,29 @@ jobs:
             sleep 2
           done
           docker logs postgres; exit 1
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ needs.build.outputs.sha }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: ${{ matrix.jdk || 21 }}
       # Read-only use of the cache maven.yml saves (it holds the test plugins and providers too).
       # Same path string and key format as setup-java, or the cache can't be matched. Never saved here.
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: setup-java-Linux-x64-maven-
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
             !~/.m2/repository/org/eclipse/persistence
           key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
           restore-keys: pr-split-m2-
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: el-m2
       - name: Restore the installed EclipseLink artifacts
@@ -323,7 +323,7 @@ jobs:
           mkdir -p reports
           find . -path ./reports -prune -o \( -path '*/target/surefire-reports/TEST-*.xml' -o -path '*/target/failsafe-reports/TEST-*.xml' \) -print \
             | while read -r f; do d="reports/${LEG}/$(dirname "$f" | sed 's|^\./||; s|/target/.*||; s|/|_|g')"; mkdir -p "$d"; cp "$f" "$d/"; done
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: reports-${{ strategy.job-index }}
@@ -337,20 +337,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: 25
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: setup-java-Linux-x64-maven-
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -360,7 +360,7 @@ jobs:
       - name: Build and install the whole reactor on JDK 25 (no tests)
         run: |
           rm -rf ~/.m2/repository/org/eclipse/persistence
-          mvn $MAVEN_ARGS -Pstaging,oss-release,mysql clean install -DskipTests
+          mvn $MAVEN_ARGS -Pstaged,oss-release,mysql clean install -DskipTests
 
   # The documentation books (-Pdocs, all but the aggregated Javadoc of docs.api), from the artifacts of the
   # build job. Catches a book that no longer builds and, through the JPA Extensions book, an exception
@@ -373,27 +373,27 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ needs.build.outputs.sha }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: 21
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: setup-java-Linux-x64-maven-
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
             !~/.m2/repository/org/eclipse/persistence
           key: pr-split-m2-${{ hashFiles('**/pom.xml') }}
           restore-keys: pr-split-m2-
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: el-m2
       - name: Restore the installed EclipseLink artifacts
@@ -413,20 +413,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.repository || github.repository }}
           ref: ${{ inputs.ref || (inputs.repository && 'master') || github.ref }}
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'zulu'
           java-version: 21
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.m2/repository
           key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
           restore-keys: setup-java-Linux-x64-maven-
-      - uses: actions/cache/restore@v6
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -442,7 +442,7 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: reports-*
           path: reports
