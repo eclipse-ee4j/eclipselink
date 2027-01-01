@@ -464,6 +464,10 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
         }
     }
 
+    /** Cached results were not built by this execution, so a query that loads while building has to load them here. */
+    void loadCachedResults(Object results, AbstractSession session) {
+    }
+
     /**
      * INTERNAL:
      * Execute the query. If there are cached results return those.
@@ -503,8 +507,10 @@ public class ReadAllQuery extends ObjectLevelReadQuery {
                             Object result = ((UnitOfWorkImpl)session).registerExistingObject(policy.next(iterator, session), this.descriptor, null, true);
                             policy.addInto(result, resultCollection, session);
                         }
+                        loadCachedResults(resultCollection, session);
                         return resultCollection;
                     }
+                    loadCachedResults(results, session);
                     return results;
                 }
             }

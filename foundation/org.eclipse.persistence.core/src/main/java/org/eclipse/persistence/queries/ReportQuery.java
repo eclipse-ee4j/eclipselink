@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2026 IBM Corporation. All rights reserved.
  *
@@ -29,8 +29,10 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.NonSynchronizedVector;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
+import org.eclipse.persistence.internal.queries.FetchedLockContext;
 import org.eclipse.persistence.internal.queries.JoinedAttributeManager;
 import org.eclipse.persistence.internal.queries.ReportItem;
+import org.eclipse.persistence.internal.queries.ResultRow;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
@@ -39,6 +41,7 @@ import org.eclipse.persistence.internal.sessions.remote.Transporter;
 
 import java.io.Serial;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -761,6 +764,65 @@ public class ReportQuery extends ReadAllQuery {
         } else {
             return reportQueryResult;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Load the load group of this query into the given selected object, if the group is for objects of its type.
+     * Other selected values are left alone.
+     */
+    public void loadSelectedObject(Object object, AbstractSession session) {
+        Class<?> type = getLoadGroupType();
+        if (type != null && type.isInstance(object)) {
+            session.load(object, getLoadGroup(), session.getClassDescriptor(object.getClass()), false);
+            FetchedLockContext.addSelectedObject(object);
+        }
+    }
+
+    /** Apply the load group of this query to results that another execution may have cached without it. */
+    @Override
+    void loadCachedResults(Object results, AbstractSession session) {
+        if (getLoadGroup() != null) {
+            loadCachedValue(results, session);
+        }
+    }
+
+    private void loadCachedValue(Object value, AbstractSession session) {
+        if (value instanceof Collection<?> values) {
+            values.forEach(element -> loadCachedValue(element, session));
+        } else if (value instanceof Object[] row) {
+            for (Object element : row) {
+                loadCachedValue(element, session);
+            }
+        } else if (value instanceof ReportQueryResult row) {
+            loadCachedValue(row.getResults(), session);
+        } else if (value instanceof ResultRow row) {
+            loadCachedValue(row.toArray(), session);
+        } else if (value instanceof Map.Entry<?, ?> entry) {
+            loadSelectedObject(entry.getKey(), session);
+            loadSelectedObject(entry.getValue(), session);
+        } else {
+            loadSelectedObject(value, session);
+        }
+    }
+
+    /**
+     * The selected objects cannot be found in the cached result of a constructor, so a load group needs a new result.
+     * This includes JPQL queries for tuples, they have a constructor item too.
+     */
+    @Override
+    protected Object getQueryResults(AbstractSession session, AbstractRecord row, boolean checkExpiry) {
+        if (getLoadGroup() != null && getItems().stream().anyMatch(ConstructorReportItem.class::isInstance)) {
+            return null;
+        }
+        return super.getQueryResults(session, row, checkExpiry);
+    }
+
+    /** A group without a type is for the reference class of this query. */
+    @Override
+    Class<?> getLoadGroupType() {
+        Class<?> type = super.getLoadGroupType();
+        return type == null ? getReferenceClass() : type;
     }
 
     private Object convertSingleQueryResult(Object queryResult) {
