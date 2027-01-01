@@ -1,0 +1,90 @@
+#
+# Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
+#
+# This program and the accompanying materials are made available under the
+# terms of the Eclipse Public License v. 2.0 which is available at
+# http://www.eclipse.org/legal/epl-2.0,
+# or the Eclipse Distribution License v. 1.0 which is available at
+# http://www.eclipse.org/org/documents/edl-v10.php.
+#
+# SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+#
+
+# Builds and tests the ClassFile library (foundation/org.eclipse.persistence.classfile), which is not part of the
+# main build, and runs the EclipseLink tests on JDK 25 with this library and without ASM.
+# Don't make it a required check: GitHub never reports a result for pull requests that the paths below leave out.
+name: ClassFile library
+
+on:
+  pull_request:
+    branches: [ master ]
+    paths:
+      # The library, the ASM layer and its tests. The parent pom is left to the weekly run: it changes too often.
+      - 'foundation/org.eclipse.persistence.classfile/**'
+      - 'foundation/org.eclipse.persistence.core/src/*/java/org/eclipse/persistence/asm/**'
+      # Code that reads or writes classes with the layer
+      - 'foundation/org.eclipse.persistence.core/src/main/java/org/eclipse/persistence/dynamic/**'
+      - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/metadata/MetadataDynamicClassWriter.java'
+      - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/metadata/accessors/objects/**'
+      - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/weaving/**'
+      - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/tools/weaving/**'
+      - 'jpa/org.eclipse.persistence.jpars.server/src/main/java/org/eclipse/persistence/internal/jpa/rs/weaving/**'
+      - 'moxy/org.eclipse.persistence.moxy/src/main/java/org/eclipse/persistence/jaxb/compiler/**'
+      - 'dbws/org.eclipse.persistence.dbws/src/main/java/org/eclipse/persistence/internal/dbws/SOAPResponseClassLoader.java'
+      - 'dbws/org.eclipse.persistence.dbws/src/main/java/org/eclipse/persistence/internal/xr/XRClassWriter.java'
+      - '.github/workflows/classfile.yml'
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: classfile-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MAVEN_ARGS: -B -V -ntp -Dwarn.limit=15 -Dcomp.xlint=-Xlint:none -Dcyclonedx.skip=true -Dskip.jee.server.installation=true -Daether.transport.http.retryHandler.count=8 -Daether.transport.http.retryHandler.interval=10000
+  LIBRARY: foundation/org.eclipse.persistence.classfile
+
+jobs:
+  test:
+    name: Tests without ASM (JDK 25)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: 'zulu'
+          java-version: 25
+      # Read-only use of the cache maven.yml saves, as in pr-split.yml
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /home/runner/.m2/repository
+          key: setup-java-Linux-x64-maven-${{ hashFiles('**/pom.xml') }}
+          restore-keys: setup-java-Linux-x64-maven-
+      - name: Build and install EclipseLink (no tests)
+        run: |
+          rm -rf ~/.m2/repository/org/eclipse/persistence
+          mvn $MAVEN_ARGS -Pstaged,derby-inmemory clean install -DskipTests
+      - name: Build and test the library
+        run: mvn $MAVEN_ARGS -nsu -Pstaged -f $LIBRARY/pom.xml clean install
+      # Left out, because they need ASM itself: the tests of the selection of ASM, Kryo and GlassFish CORBA.
+      # The file adds to the excludes in the poms, the property surefire.excludes would replace them.
+      - name: Test EclipseLink with the library and without ASM
+        run: |
+          jar=$(ls $PWD/$LIBRARY/target/*-SNAPSHOT.jar)
+          printf '%s\n' '**/ASMFactoryTest.java' '**/KryoSerializerTest.java' > $RUNNER_TEMP/needs-asm.txt
+          mvn $MAVEN_ARGS -nsu -fae -Pstaged,derby-inmemory,test-lrg verify \
+            "-Dmaven.test.dependency.excludes=org.ow2.asm:*" "-Dmaven.test.additionalClasspath=$jar" \
+            -Dsurefire.excludesFile=$RUNNER_TEMP/needs-asm.txt -Dtest-skip-corba=true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: classfile-reports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+          retention-days: 7

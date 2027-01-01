@@ -13,7 +13,7 @@
 /**
  * Lets EclipseLink read and write class files with the {@code java.lang.classfile} API instead of ASM. The {@code CF}
  * classes are modelled after the ASM library, and the {@code Impl} classes connect them to
- * {@link org.eclipse.persistence.asm}.
+ * {@code org.eclipse.persistence.asm}.
  * <p>
  * <b>INTERNAL:</b> Only EclipseLink uses this package. It is not an API for applications and can change at any time.
  */
