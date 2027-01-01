@@ -806,6 +806,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         ((DirectCollectionChangeRecord)changeRecord).setChangedIndexes(changedIndexes);
         ((DirectCollectionChangeRecord)changeRecord).setOldSize(nOldSize);
         ((DirectCollectionChangeRecord)changeRecord).setNewSize(nNewSize);
+        // The changes are calculated now. If not reset, the merge of change sets after a flush would drop them.
+        ((DirectCollectionChangeRecord)changeRecord).setIsDeferred(false);
     }
 
     /**

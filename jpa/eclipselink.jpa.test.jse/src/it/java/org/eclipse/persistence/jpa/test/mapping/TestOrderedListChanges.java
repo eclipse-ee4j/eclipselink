@@ -222,6 +222,34 @@ public class TestOrderedListChanges {
         checkMerged(owner -> owner.plainTags.add("d"), "[c, b, a]", "[a, b, c, d]");
     }
 
+    /** The first merge without a change must not hide the changes that follow in the same transaction. */
+    @Test
+    public void testChangesAfterSecondMerge() {
+        checkMergedTwice(tags -> tags.add("d"), "[c, b, a, d]");
+        checkMergedTwice(tags -> tags.remove(0), "[b, a]");
+        checkMergedTwice(tags -> tags.set(0, "d"), "[d, b, a]");
+        checkMergedTwice(List::clear, "[]");
+    }
+
+    private void checkMergedTwice(Consumer<List<String>> change, String expected) {
+        create("cba");
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            Owner owner = em.find(Owner.class, 1);
+            for (int i = 0; i < 2; i++) {
+                owner.tags.size();
+                em.flush();
+                em.detach(owner);
+                owner = em.merge(owner);
+            }
+            change.accept(owner.tags);
+            em.getTransaction().commit();
+        }
+        assertEquals("shared cache", expected, read(o -> o.tags).toString());
+        emf.getCache().evictAll();
+        assertEquals("database", expected, read(o -> o.tags).toString());
+    }
+
     private void checkMerged(Consumer<Owner> change, String tags, String plainTags) {
         create("cba");
         try (EntityManager em = emf.createEntityManager()) {
