@@ -562,7 +562,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                         if (isCandidateForPrivateOwnedRemoval()){
                             uow.removePrivateOwnedObject(this, nextObject);
                         }
-                        if (cascade || !uow.isObjectDeleted(nextObject) || !isAssociationOfRemoved(nextObject, uow)) {
+                        if (!uow.isObjectDeleted(nextObject) || !isAssociationOfRemoved(object, nextObject, uow)) {
                             uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
                         }
                     }
@@ -586,7 +586,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             // collection during the current unit of work. A removed instance
             // that was already in the collection is not in the add list.
             if (!isReaddedRemovedTarget(object, nextObject, cascade, uow)
-                    && (cascade || !uow.isObjectDeleted(nextObject) || !isAssociationOfRemoved(nextObject, uow))) {
+                    && (!uow.isObjectDeleted(nextObject) || !isAssociationOfRemoved(object, nextObject, uow))) {
                 uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
             }
             containerPolicy.cascadeDiscoverAndPersistUnregisteredNewObjects(wrappedObject, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);

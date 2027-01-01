@@ -220,11 +220,11 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
      * deleting. That is the association itself, not a one-way reference the
      * application left behind.
      */
-    public boolean isAssociationOfRemoved(Object target, UnitOfWorkImpl uow) {
-        if (isReadOnly() || isPrivateOwned()) {
+    public boolean isAssociationOfRemoved(Object source, Object target, UnitOfWorkImpl uow) {
+        if (isReadOnly() || isPrivateOwned() || (mappedBy != null && !mappedBy.isEmpty())) {
             return true;
         }
-        if (target == null) {
+        if (source == null || target == null) {
             return false;
         }
         ClassDescriptor targetDescriptor = uow.getDescriptor(target);
@@ -233,7 +233,28 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
         }
         String attribute = getAttributeName();
         for (DatabaseMapping other : targetDescriptor.getMappings()) {
-            if (other.isForeignReferenceMapping() && attribute.equals(((ForeignReferenceMapping) other).getMappedBy())) {
+            if (!other.isForeignReferenceMapping()) {
+                continue;
+            }
+            ForeignReferenceMapping reference = (ForeignReferenceMapping) other;
+            if (attribute.equals(reference.getMappedBy())) {
+                return true;
+            }
+            Object value = reference.getAttributeValueFromObject(target);
+            if (value == null || !reference.getIndirectionPolicy().objectIsInstantiated(value)) {
+                continue;
+            }
+            if (reference.isCollectionMapping()) {
+                CollectionMapping collection = (CollectionMapping) reference;
+                Object real = collection.getRealCollectionAttributeValueFromObject(target, uow);
+                org.eclipse.persistence.internal.queries.ContainerPolicy policy = collection.getContainerPolicy();
+                Object iterator = policy.iteratorFor(real);
+                while (policy.hasNext(iterator)) {
+                    if (policy.next(iterator, uow) == source) {
+                        return true;
+                    }
+                }
+            } else if (reference.getIndirectionPolicy().getRealAttributeValueFromObject(target, value) == source) {
                 return true;
             }
         }
