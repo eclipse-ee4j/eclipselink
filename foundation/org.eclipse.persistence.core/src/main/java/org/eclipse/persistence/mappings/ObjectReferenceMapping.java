@@ -967,7 +967,10 @@ public abstract class ObjectReferenceMapping extends ForeignReferenceMapping {
             if (isCandidateForPrivateOwnedRemoval()) {
                 uow.removePrivateOwnedObject(this, attributeValue);
             }
-            uow.discoverAndPersistUnregisteredNewObjects(attributeValue, isCascadePersist(), newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            boolean cascade = isCascadePersist();
+            if (cascade || !uow.isObjectDeleted(attributeValue) || !isAssociationOfRemoved(attributeValue, uow)) {
+                uow.discoverAndPersistUnregisteredNewObjects(attributeValue, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            }
         }
     }
 

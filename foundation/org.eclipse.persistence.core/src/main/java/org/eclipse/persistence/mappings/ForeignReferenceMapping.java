@@ -215,6 +215,32 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
     }
 
     /**
+     * The other side of a bidirectional association, a read-only inverse, or a
+     * private-owned relationship may still point at an object this commit is
+     * deleting. That is the association itself, not a one-way reference the
+     * application left behind.
+     */
+    public boolean isAssociationOfRemoved(Object target, UnitOfWorkImpl uow) {
+        if (isReadOnly() || isPrivateOwned()) {
+            return true;
+        }
+        if (target == null) {
+            return false;
+        }
+        ClassDescriptor targetDescriptor = uow.getDescriptor(target);
+        if (targetDescriptor == null) {
+            return false;
+        }
+        String attribute = getAttributeName();
+        for (DatabaseMapping other : targetDescriptor.getMappings()) {
+            if (other.isForeignReferenceMapping() && attribute.equals(((ForeignReferenceMapping) other).getMappedBy())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * PUBLIC:
      * Return the mapping's partitioning policy.
      */

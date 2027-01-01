@@ -1126,7 +1126,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 if (value instanceof IndirectCollection indirect && indirect.hasDeferredChanges()) {
                     boolean cascadePersist = reference.isCascadePersist();
                     for (Object added : indirect.getAddedElements()) {
-                        if (added != null && uow.isObjectDeleted(added)) {
+                        if (added != null && uow.isObjectDeleted(added)
+                                && (cascadePersist || !reference.isAssociationOfRemoved(added, uow))) {
                             uow.discoverAndPersistUnregisteredNewObjects(added, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
                         }
                     }
@@ -1141,13 +1142,15 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                 Object iterator = policy.iteratorFor(real);
                 while (policy.hasNext(iterator)) {
                     Object element = policy.next(iterator, uow);
-                    if (element != null && uow.isObjectDeleted(element)) {
+                    if (element != null && uow.isObjectDeleted(element)
+                            && (cascadePersist || !reference.isAssociationOfRemoved(element, uow))) {
                         uow.discoverAndPersistUnregisteredNewObjects(element, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
                     }
                 }
             } else {
                 Object target = reference.getIndirectionPolicy().getRealAttributeValueFromObject(aggregate, value);
-                if (target != null && uow.isObjectDeleted(target)) {
+                if (target != null && uow.isObjectDeleted(target)
+                        && (cascadePersist || !reference.isAssociationOfRemoved(target, uow))) {
                     uow.discoverAndPersistUnregisteredNewObjects(target, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
                 }
             }
