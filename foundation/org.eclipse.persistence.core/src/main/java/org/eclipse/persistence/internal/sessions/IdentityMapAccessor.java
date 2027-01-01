@@ -594,7 +594,7 @@ public class IdentityMapAccessor implements org.eclipse.persistence.sessions.Ide
         Object primaryKey = getSession().getId(object);
         ClassDescriptor descriptor = getSession().getDescriptor(object);
         CacheKey key = getCacheKeyForObjectForLock(primaryKey, object.getClass(), descriptor);
-        if (key == null) {
+        if (!CacheKey.caches(key)) {
             throw QueryException.objectDoesNotExistInCache(object);
         }
         return descriptor.getCacheInvalidationPolicy().getRemainingValidTime(key);
@@ -911,7 +911,7 @@ public class IdentityMapAccessor implements org.eclipse.persistence.sessions.Ide
         ClassDescriptor descriptor = getSession().getDescriptor(theClass);
         //forward the call to getCacheKeyForObject locally in case subclasses overload
         CacheKey key = getCacheKeyForObjectForLock(primaryKey, theClass, descriptor);
-        if (key == null) {
+        if (!CacheKey.caches(key)) {
             throw QueryException.classPkDoesNotExistInCache(theClass, primaryKey);
         }
         return !descriptor.getCacheInvalidationPolicy().isInvalidated(key);

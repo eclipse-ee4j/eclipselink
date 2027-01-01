@@ -65,11 +65,61 @@ public class NoIdentityMap extends AbstractIdentityMap {
     }
 
     /**
-     * Return null as no objects are cached.
+     * Return the shared miss key. Nothing is stored.
      */
     @Override
     public CacheKey getCacheKey(Object searchKey, boolean forMerge) {
-        return null;
+        return AbsentCacheKey.INSTANCE;
+    }
+
+    /**
+     * No id is stored, even after {@link #getCacheKey} is non-null.
+     */
+    @Override
+    public boolean containsKey(Object primaryKey) {
+        return false;
+    }
+
+    @Override
+    public CacheKey acquireDeferredLock(Object primaryKey, boolean isCacheCheckComplete) {
+        CacheKey temporary = createCacheKey(primaryKey, null, null, 0);
+        temporary.acquireDeferredLock();
+        return temporary;
+    }
+
+    @Override
+    public CacheKey acquireLock(Object primaryKey, boolean forMerge, boolean isCacheCheckComplete) {
+        CacheKey temporary = createCacheKey(primaryKey, null, null, 0);
+        temporary.acquire(forMerge);
+        return temporary;
+    }
+
+    @Override
+    public CacheKey acquireLockNoWait(Object primaryKey, boolean forMerge) {
+        CacheKey temporary = createCacheKey(primaryKey, null, null, 0);
+        temporary.acquire(forMerge);
+        return temporary;
+    }
+
+    @Override
+    public CacheKey acquireLockWithWait(Object primaryKey, boolean forMerge, int wait) {
+        CacheKey temporary = createCacheKey(primaryKey, null, null, 0);
+        temporary.acquire(forMerge);
+        return temporary;
+    }
+
+    @Override
+    public CacheKey acquireReadLockOnCacheKey(Object primaryKey) {
+        CacheKey temporary = createCacheKey(primaryKey, null, null, 0);
+        temporary.acquireReadLock();
+        return temporary;
+    }
+
+    @Override
+    public CacheKey acquireReadLockOnCacheKeyNoWait(Object primaryKey) {
+        CacheKey temporary = createCacheKey(primaryKey, null, null, 0);
+        temporary.acquireReadLock();
+        return temporary;
     }
 
     /**
@@ -142,7 +192,7 @@ public class NoIdentityMap extends AbstractIdentityMap {
      */
     @Override
     public CacheKey put(Object primaryKey, Object object, Object writeLockValue, long readTime) {
-        return null;
+        return AbsentCacheKey.INSTANCE;
     }
 
     /**

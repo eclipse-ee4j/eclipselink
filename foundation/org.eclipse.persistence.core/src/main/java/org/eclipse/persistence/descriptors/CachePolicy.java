@@ -948,16 +948,19 @@ public class CachePolicy implements Cloneable, Serializable {
                 Object id = null;
                 if (changeSet != null) {
                     cacheKey = changeSet.getActiveCacheKey();
-                    if (cacheKey == null) {
+                    if (!CacheKey.caches(cacheKey)) {
                         id = changeSet.getId();
+                        cacheKey = null;
                     }
                 } else {
                     id = descriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, session);
                 }
-                if (cacheKey == null) {
+                if (!CacheKey.caches(cacheKey)) {
                     cacheKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(id, descriptor.getJavaClass(), descriptor, true);
                 }
-                session.getIdentityMapAccessorInstance().putCacheKeyByIndex(index, indexValues, cacheKey, descriptor);
+                if (CacheKey.caches(cacheKey)) {
+                    session.getIdentityMapAccessorInstance().putCacheKeyByIndex(index, indexValues, cacheKey, descriptor);
+                }
             }
         }
     }
