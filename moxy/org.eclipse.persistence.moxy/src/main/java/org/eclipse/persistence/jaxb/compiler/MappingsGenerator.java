@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -42,6 +42,7 @@ import jakarta.xml.bind.annotation.XmlTransient;
 import jakarta.xml.bind.annotation.XmlValue;
 import jakarta.xml.bind.annotation.adapters.CollapsedStringAdapter;
 import jakarta.xml.bind.annotation.adapters.NormalizedStringAdapter;
+import jakarta.xml.bind.annotation.adapters.XmlAdapter;
 
 import org.eclipse.persistence.Version;
 import org.eclipse.persistence.asm.ClassWriter;
@@ -69,9 +70,10 @@ import org.eclipse.persistence.internal.jaxb.AccessorFactoryWrapper;
 import org.eclipse.persistence.internal.jaxb.CustomAccessorAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.DefaultElementConverter;
 import org.eclipse.persistence.internal.jaxb.DomHandlerConverter;
+import org.eclipse.persistence.internal.jaxb.GenericsClassHelper;
+import org.eclipse.persistence.internal.jaxb.InheritedSetMethodAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.JAXBElementConverter;
 import org.eclipse.persistence.internal.jaxb.JAXBElementRootConverter;
-import org.eclipse.persistence.internal.jaxb.InheritedSetMethodAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.JAXBSetMethodAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.JaxbClassLoader;
 import org.eclipse.persistence.internal.jaxb.MultiArgInstantiationPolicy;
@@ -120,6 +122,7 @@ import org.eclipse.persistence.jaxb.javamodel.Helper;
 import org.eclipse.persistence.jaxb.javamodel.JavaClass;
 import org.eclipse.persistence.jaxb.javamodel.JavaField;
 import org.eclipse.persistence.jaxb.javamodel.JavaMethod;
+import org.eclipse.persistence.jaxb.javamodel.reflection.JavaClassImpl;
 import org.eclipse.persistence.jaxb.xmlmodel.XmlAbstractNullPolicy;
 import org.eclipse.persistence.jaxb.xmlmodel.XmlElementWrapper;
 import org.eclipse.persistence.jaxb.xmlmodel.XmlIsSetNullPolicy;
@@ -625,6 +628,25 @@ public class MappingsGenerator {
         info.setDescriptor(xmlDescriptor);
     }
 
+    /**
+     * Return true if the adapter of an array property converts the items, false if it converts the array.
+     */
+    private boolean isItemAdapter(JavaClass adapterClass) {
+        if (adapterClass instanceof JavaClassImpl adapterClassImpl) {
+            java.lang.reflect.Type[] arguments = GenericsClassHelper.getParameterizedTypeArguments(adapterClassImpl.getJavaClass(), XmlAdapter.class);
+            if (arguments != null && arguments[1] != null) {
+                return !(arguments[1] instanceof java.lang.reflect.GenericArrayType || arguments[1] instanceof Class<?> boundType && boundType.isArray());
+            }
+        }
+        for (Object next : adapterClass.getMethods()) {
+            JavaMethod method = (JavaMethod) next;
+            if (!method.isBridge() && method.getName().equals("marshal") && method.getParameterTypes().length == 1) {
+                return !method.getParameterTypes()[0].isArray();
+            }
+        }
+        return false;
+    }
+
     private void setSchemaContext(Descriptor desc, TypeInfo info) {
         XMLSchemaClassPathReference schemaRef = new XMLSchemaClassPathReference();
         if (info.getClassNamespace() == null || info.getClassNamespace().isEmpty()) {
@@ -693,7 +715,7 @@ public class MappingsGenerator {
                 TypeInfo reference = typeInfo.get(valueType.getQualifiedName());
                 // the adapter of a map entry always converts the items of an array, the adapter of a
                 // property can convert the array itself
-                if (isArray && areEquals(descriptorJavaClass, MapEntry.class) || helper.isCollectionType(property.getType())) {
+                if (isArray && (areEquals(descriptorJavaClass, MapEntry.class) || isItemAdapter(adapterClass)) || helper.isCollectionType(property.getType())) {
                     if (reference.isEnumerationType()) {
                         mapping = generateEnumCollectionMapping(property, descriptor, namespaceInfo, (EnumTypeInfo) reference);
                         XMLJavaTypeConverter converter = new XMLJavaTypeConverter(adapterClass.getQualifiedName());
@@ -1123,7 +1145,7 @@ public class MappingsGenerator {
             Property next = choiceProperties.next();
             JavaClass type = next.getType();
             JavaClass originalType = next.getOriginalType();
-            Converter converter = null;
+            XMLJavaTypeConverter converter = null;
             TypeInfo info = typeInfo.get(type.getName());
             XmlJavaTypeAdapter adapter = next.getXmlJavaTypeAdapter();
             if(adapter == null && info != null){
@@ -1174,6 +1196,10 @@ public class MappingsGenerator {
                     mapping.getClassNameToFieldMappings().put(originalType.getQualifiedName(), xpath);
                 }
                 if(converter != null) {
+                    TypeInfo adaptedInfo = typeInfo.get(type.getQualifiedName());
+                    if (adaptedInfo != null && adaptedInfo.isEnumerationType()) {
+                        converter.setNestedConverter(buildJAXBEnumTypeConverter(mapping, (EnumTypeInfo) adaptedInfo));
+                    }
                     mapping.addConverter(xpath, converter);
                 }
                 XMLMapping nestedMapping = mapping.getChoiceElementMappings().get(xpath);
@@ -1229,7 +1255,7 @@ public class MappingsGenerator {
             Property next = choiceProperties.next();
             JavaClass type = next.getType();
             JavaClass originalType = next.getOriginalType();
-            Converter converter = null;
+            XMLJavaTypeConverter converter = null;
             Field xmlField = null;
             TypeInfo info = typeInfo.get(type.getName());
             XmlJavaTypeAdapter adapter = next.getXmlJavaTypeAdapter();
@@ -1283,6 +1309,10 @@ public class MappingsGenerator {
                     mapping.getClassNameToFieldMappings().put(originalType.getQualifiedName(), xpath);
                 }
                 if(converter != null) {
+                    TypeInfo adaptedInfo = typeInfo.get(type.getQualifiedName());
+                    if (adaptedInfo != null && adaptedInfo.isEnumerationType()) {
+                        converter.setNestedConverter(buildJAXBEnumTypeConverter(mapping, (EnumTypeInfo) adaptedInfo));
+                    }
                     mapping.addConverter(xpath, converter);
                 }
 

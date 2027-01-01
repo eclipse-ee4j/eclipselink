@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -548,7 +548,7 @@ public class CompilerHelper {
      * overrides with an adapter of its own, or null if there is none.
      */
     static Property getOverriddenProperty(Property property, JavaClass cls, Map<String, TypeInfo> typeInfo, Helper helper) {
-        if (property == null || !property.hasMethodLevelAdapter() || property.isTransient() || property.isSuperClassProperty()) {
+        if (property == null || !property.hasMethodLevelAdapter() || property.isTransient()) {
             return null;
         }
         JavaClass superClass = getNextMappedSuperClass(cls, typeInfo, helper);

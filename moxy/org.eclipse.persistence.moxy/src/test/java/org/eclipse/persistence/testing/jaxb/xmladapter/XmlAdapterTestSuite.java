@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2020 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -47,6 +47,7 @@ import org.eclipse.persistence.testing.jaxb.xmladapter.hexbinary.XmlAdapterHexBi
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.AdapterWithInheritanceTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.generics.GenericAdapterTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.override.AdapterOnOverriddenGetterTestCases;
+import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.override.AdapterVariantsRoundTripTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.inheritance.override.OverriddenGetterRoundTripTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.list.XmlAdapterListMultipleBarTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.list.XmlAdapterListSingleBarTestCases;
@@ -55,6 +56,7 @@ import org.eclipse.persistence.testing.jaxb.xmladapter.map.JAXBMapWithAdapterTes
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.AdapterKindsInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.classlevel.ClassLevelAdapterInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.container.AdapterToMapOfContainersTestCases;
+import org.eclipse.persistence.testing.jaxb.xmladapter.map.container.AdapterToUnsupportedTypeInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.container.ContainerAdapterInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.packagelevel.PackageLevelAdapterInMapTestCases;
 import org.eclipse.persistence.testing.jaxb.xmladapter.map.packagelevel.PackageLevelAdapterInMapXmlTestCases;
@@ -88,6 +90,7 @@ public class XmlAdapterTestSuite extends TestCase {
         suite.addTestSuite(AdapterKindsInMapTestCases.class);
         suite.addTestSuite(ContainerAdapterInMapTestCases.class);
         suite.addTestSuite(AdapterToMapOfContainersTestCases.class);
+        suite.addTestSuite(AdapterToUnsupportedTypeInMapTestCases.class);
         suite.addTestSuite(PackageLevelAdapterInMapTestCases.class);
         suite.addTestSuite(PackageLevelAdapterInMapXmlTestCases.class);
         suite.addTestSuite(ObjectListTestCases.class);
@@ -102,6 +105,7 @@ public class XmlAdapterTestSuite extends TestCase {
         suite.addTestSuite(AdapterToSameTypeTestCases.class);
         suite.addTestSuite(AdapterOnOverriddenGetterTestCases.class);
         suite.addTestSuite(OverriddenGetterRoundTripTestCases.class);
+        suite.addTestSuite(AdapterVariantsRoundTripTestCases.class);
         suite.addTestSuite(AdapterWithGenericsTestCases.class);
         suite.addTestSuite(XmlAdapterDirectCollectionArrayTestCases.class);
         suite.addTestSuite(ByteArrayTestCases.class);

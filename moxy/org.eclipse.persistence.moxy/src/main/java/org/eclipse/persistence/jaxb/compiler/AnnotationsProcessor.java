@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,6 +15,7 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.jaxb.compiler;
 
+import java.io.File;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -25,12 +26,25 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.NavigableMap;
+import java.util.NavigableSet;
+import java.util.Queue;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentMap;
 
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
@@ -69,6 +83,7 @@ import jakarta.xml.bind.annotation.XmlRootElement;
 import jakarta.xml.bind.annotation.XmlSchema;
 import jakarta.xml.bind.annotation.XmlSchemaType;
 import jakarta.xml.bind.annotation.XmlSchemaTypes;
+import jakarta.xml.bind.annotation.XmlSeeAlso;
 import jakarta.xml.bind.annotation.XmlTransient;
 import jakarta.xml.bind.annotation.XmlType;
 import jakarta.xml.bind.annotation.XmlType.DEFAULT;
@@ -251,6 +266,15 @@ public final class AnnotationsProcessor {
     private Map<String, Class<?>> adaptedTypesToGeneratedClasses;
     // true while a class for the result of an adapter is generated, its name must not collide with others
     private boolean generatesAdaptedType;
+    private Map<QName, TypeInfo> adaptedTypeQNames;
+
+    // containers supported as the result of an adapter of map keys or values
+    private static final Set<Class<?>> ADAPTED_COLLECTIONS = Set.of(Collection.class, List.class, Set.class, SortedSet.class,
+            NavigableSet.class, Queue.class, Deque.class, ArrayList.class, LinkedList.class, HashSet.class, LinkedHashSet.class, TreeSet.class);
+    private static final Set<Class<?>> ADAPTED_MAPS = Set.of(Map.class, SortedMap.class, NavigableMap.class,
+            ConcurrentMap.class, HashMap.class, LinkedHashMap.class, TreeMap.class);
+    // classes of the JDK without a default XML type which are converted from and to text
+    private static final Set<Class<?>> ADAPTED_VALUES = Set.of(Number.class, File.class);
     private Map<java.lang.reflect.Type, Class<?>> collectionClassesToGeneratedClasses;
     private Map<Class<?>, java.lang.reflect.Type> generatedClassesToCollectionClasses;
     private Map<JavaClass, List<TypeMappingInfo>> javaClassToTypeMappingInfos;
@@ -502,6 +526,7 @@ public final class AnnotationsProcessor {
         typeInfos = new HashMap<>();
         builtInTypeAdapters = new HashMap<>();
         typeQNames = new ArrayList<>();
+        adaptedTypeQNames = new HashMap<>();
         classesToProcessPropertyTypes = new ArrayList<>();
         objectFactoryClassNames = new ArrayList<>();
         userDefinedSchemaTypes = new HashMap<>();
@@ -1256,6 +1281,10 @@ public final class AnnotationsProcessor {
         if (adapter == null) {
             return null;
         }
+        if (!isSupportedAdapter(helper.getJavaClass(adapter.getValue()), boundType)) {
+            // the type is mapped without the adapter
+            return null;
+        }
         try {
             adapted.setXmlJavaTypeAdapter(adapter);
         } catch (JAXBException e) {
@@ -1287,6 +1316,91 @@ public final class AnnotationsProcessor {
         }
         processReferencedClass(adaptedType);
         return adapted;
+    }
+
+    /**
+     * Returns false if an adapter converts to a type which cannot be mapped in a map entry.
+     */
+    private boolean isSupportedAdapter(JavaClass adapterClass, JavaClass boundType) {
+        java.lang.reflect.Type valueType = null;
+        if (adapterClass instanceof JavaClassImpl adapterClassImpl) {
+            java.lang.reflect.Type[] arguments = GenericsClassHelper.getParameterizedTypeArguments(adapterClassImpl.getJavaClass(), XmlAdapter.class);
+            valueType = arguments == null ? null : arguments[0];
+        }
+        JavaClass containerType = getContainerType(adapterClass, boundType, adapterClass);
+        if (containerType == null) {
+            Class<?> valueClass = valueType == null ? null : getRawClass(valueType);
+            return valueClass == null || isSupportedItem(helper.getJavaClass(valueClass));
+        }
+        if (valueType != null && !isResolved(valueType)) {
+            return false;
+        }
+        if (helper.isMapType(containerType)) {
+            Object[] arguments = containerType.getActualTypeArguments().toArray();
+            return isOneOf(containerType, ADAPTED_MAPS) && arguments.length == 2 && isSupportedItem((JavaClass) arguments[0])
+                    && (isSupportedItem((JavaClass) arguments[1]) || isSupportedItems((JavaClass) arguments[1]));
+        }
+        return isSupportedItems(containerType);
+    }
+
+    /**
+     * Returns true if the type is an array or a collection of single values.
+     */
+    private boolean isSupportedItems(JavaClass type) {
+        if (type.isArray()) {
+            return isSupportedItem(type.getComponentType());
+        }
+        Object[] arguments = type.getActualTypeArguments().toArray();
+        return isOneOf(type, ADAPTED_COLLECTIONS) && arguments.length == 1 && isSupportedItem((JavaClass) arguments[0]);
+    }
+
+    /**
+     * Returns true if the type is a single value which can be read and written.
+     */
+    private boolean isSupportedItem(JavaClass type) {
+        if (isContainer(type)) {
+            return false;
+        }
+        if (type.isPrimitive() || type.isArray() || type.isEnum()) {
+            return true;
+        }
+        if (helper.isBuiltInJavaType(type)) {
+            String name = type.getRawName();
+            return helper.getXMLToJavaTypeMap().containsKey(name) || name.startsWith("java.time.") || name.startsWith("javax.xml.datatype.")
+                    || isOneOf(type, ADAPTED_VALUES);
+        }
+        if (type.isInterface()) {
+            return false;
+        }
+        if (type.isAbstract()) {
+            return helper.isAnnotationPresent(type, XmlSeeAlso.class);
+        }
+        if (type.getDeclaredConstructor(new JavaClass[0]) != null) {
+            return true;
+        }
+        XmlType xmlType = (XmlType) helper.getAnnotation(type, XmlType.class);
+        return xmlType != null && !xmlType.factoryMethod().isEmpty();
+    }
+
+    private boolean isOneOf(JavaClass type, Set<Class<?>> classes) {
+        return classes.stream().anyMatch(next -> areEquals(type, next));
+    }
+
+    private static Class<?> getRawClass(java.lang.reflect.Type type) {
+        if (type instanceof ParameterizedType parameterizedType) {
+            return (Class<?>) parameterizedType.getRawType();
+        }
+        return type instanceof Class<?> rawClass ? rawClass : null;
+    }
+
+    /**
+     * Returns false if the type contains type variables, wildcards or arrays of generic types.
+     */
+    private static boolean isResolved(java.lang.reflect.Type type) {
+        if (type instanceof ParameterizedType parameterizedType) {
+            return Arrays.stream(parameterizedType.getActualTypeArguments()).allMatch(AnnotationsProcessor::isResolved);
+        }
+        return type instanceof Class<?>;
     }
 
     /**
@@ -2034,6 +2148,17 @@ public final class AnnotationsProcessor {
         if (typeName != null && !(EMPTY_STRING.equals(typeName))) {
             QName typeQName = new QName(info.getClassNamespace(), typeName);
 
+            if (isNameOf(javaClass.getQualifiedName(), adaptedTypesToGeneratedClasses.values())) {
+                // a name generated for the result of an adapter must not collide with the one of a mapped class
+                typeQName = setAvailableTypeName(info);
+                adaptedTypeQNames.put(typeQName, info);
+            } else if (adaptedTypeQNames.containsKey(typeQName)) {
+                TypeInfo adaptedInfo = adaptedTypeQNames.remove(typeQName);
+                QName newQName = setAvailableTypeName(adaptedInfo);
+                typeQNames.add(newQName);
+                adaptedTypeQNames.put(newQName, adaptedInfo);
+                return;
+            }
             boolean containsQName = typeQNames.contains(typeQName);
             if (containsQName) {
                 throw JAXBException.nameCollision(typeQName.getNamespaceURI(), typeQName.getLocalPart());
@@ -2041,6 +2166,16 @@ public final class AnnotationsProcessor {
                 typeQNames.add(typeQName);
             }
         }
+    }
+
+    private QName setAvailableTypeName(TypeInfo info) {
+        String name = info.getSchemaTypeName();
+        QName typeQName = new QName(info.getClassNamespace(), name);
+        for (int i = 1; typeQNames.contains(typeQName); i++) {
+            typeQName = new QName(info.getClassNamespace(), name + i);
+        }
+        info.setSchemaTypeName(typeQName.getLocalPart());
+        return typeQName;
     }
 
     public boolean shouldGenerateTypeInfo(JavaClass javaClass) {
@@ -4599,13 +4734,13 @@ public final class AnnotationsProcessor {
                 packageName = ARRAY_PACKAGE_NAME;
                 qualifiedClassName = packageName + DOT_CHR + componentClass.getName() + ARRAY_CLASS_NAME_SUFFIX;
             } else {
-                packageName = ARRAY_PACKAGE_NAME + DOT_CHR + componentClass.getPackageName();
+                packageName = getWrapperPackageName(ARRAY_PACKAGE_NAME, componentClass);
                 if (componentClass.isMemberClass()) {
                     qualifiedClassName = componentClass.getName();
                     qualifiedClassName = qualifiedClassName.substring(qualifiedClassName.indexOf(DOLLAR_SIGN_CHR) + 1);
-                    qualifiedClassName = ARRAY_PACKAGE_NAME + DOT_CHR + componentClass.getPackageName() + DOT_CHR + qualifiedClassName + ARRAY_CLASS_NAME_SUFFIX;
+                    qualifiedClassName = packageName + DOT_CHR + qualifiedClassName + ARRAY_CLASS_NAME_SUFFIX;
                 } else {
-                    qualifiedClassName = ARRAY_PACKAGE_NAME + DOT_CHR + componentClass.getQualifiedName() + ARRAY_CLASS_NAME_SUFFIX;
+                    qualifiedClassName = packageName + DOT_CHR + getSimpleName(componentClass.getQualifiedName()) + ARRAY_CLASS_NAME_SUFFIX;
                 }
             }
 
@@ -4714,8 +4849,7 @@ public final class AnnotationsProcessor {
         }
 
         PackageInfo componentNamespaceInfo = getPackageInfoForPackage(componentClass);
-        String packageName = componentClass.getPackageName();
-        packageName = "jaxb.dev.java.net." + packageName;
+        String packageName = getWrapperPackageName(JAXB_DEV, componentClass);
         if (packageInfo == null) {
             packageInfo = getPackageToPackageInfoMappings().get(packageName);
         } else {
@@ -5009,6 +5143,14 @@ public final class AnnotationsProcessor {
         }
     }
 
+    /**
+     * Returns the package of a generated class which contains items of the given type.
+     */
+    private static String getWrapperPackageName(String prefix, JavaClass componentClass) {
+        String packageName = componentClass.getPackageName();
+        return prefix + DOT_CHR + ("".equals(packageName) ? "unnamed" : packageName);
+    }
+
     private String getNextAvailableClassName(String suggestedName) {
         int counter = 1;
         return getNextAvailableClassName(suggestedName, suggestedName, counter);
@@ -5116,6 +5258,8 @@ public final class AnnotationsProcessor {
             this.typeInfoClasses = new ArrayList<>();
             this.typeInfos = new HashMap<>();
             this.typeQNames = new ArrayList<>();
+            this.adaptedTypeQNames = new HashMap<>();
+            this.adaptedTypesToGeneratedClasses = new HashMap<>();
             this.userDefinedSchemaTypes = new HashMap<>();
             this.packageToPackageInfoMappings = new HashMap<>();
         }

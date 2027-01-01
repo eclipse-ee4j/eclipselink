@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -436,6 +436,10 @@ public class SchemaGenerator {
                 } else {
                     type.setSequence((Sequence) compositor);
                 }
+            } else if (superClass != null && extension == null) {
+                // the inherited elements are included, they can occur more than once
+                compositor = new Sequence();
+                type.setSequence((Sequence) compositor);
             } else if (extension != null) {
                 compositor = new All();
                 extension.setAll((All) compositor);
@@ -943,7 +947,11 @@ public class SchemaGenerator {
                                     typeName = type.getSimpleType().getName();
                                 }
                                 // may need an anonymous complex type
-                                if (typeName == null) {
+                                if (typeName == null && type.isComplexType() && getInheritedXmlValueField(javaClass, type) != null) {
+                                    // the type with the inherited text and all attributes
+                                    targetSchema = getSchemaForNamespace(next.getNamespaceURI());
+                                    element.setComplexType(type.getComplexType());
+                                } else if (typeName == null) {
                                     Schema schema = getSchemaForNamespace(next.getNamespaceURI());
                                     ComplexType cType = createComplexTypeForClass(javaClass, type);
                                     TypeDefParticle particle = null;
