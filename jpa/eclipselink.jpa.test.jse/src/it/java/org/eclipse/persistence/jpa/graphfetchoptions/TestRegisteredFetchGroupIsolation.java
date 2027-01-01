@@ -148,4 +148,15 @@ public class TestRegisteredFetchGroupIsolation {
             };
         }
     }
+
+    @Test
+    public void multipleCompletesPartialHit() {
+        try (var manager = emf.createEntityManager()) {
+            var row = manager.createQuery(JPQL, FetchGroupRecord.class)
+                    .setHint(QueryHints.FETCH_GROUP_NAME, "FetchGroupRecord.title").getSingleResult();
+            assertEquals(false, emf.getPersistenceUnitUtil().isLoaded(row, "author"));
+            var again = manager.getMultiple(FetchGroupRecord.class, List.of(1)).getFirst();
+            assertEquals(true, emf.getPersistenceUnitUtil().isLoaded(again, "author"));
+        }
+    }
 }

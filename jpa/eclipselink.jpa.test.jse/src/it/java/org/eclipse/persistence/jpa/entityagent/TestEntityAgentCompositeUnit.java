@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -29,6 +30,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -69,6 +71,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.PersistenceProvider;
@@ -785,6 +788,79 @@ public class TestEntityAgentCompositeUnit {
     }
 
     @Test
+    public void compositeMemberBindLimit() {
+        SessionBroker server = (SessionBroker) emf.unwrap(AbstractSession.class);
+        AbstractSession serverMember = server.getSessionForClass(Order.class);
+        DatabasePlatform original = serverMember.getPlatform();
+        MemberPlatform limited = new MemberPlatform();
+        usePlatform(serverMember, limited);
+        List<Integer> markers = new ArrayList<>();
+        AtomicInteger calls = new AtomicInteger();
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            SessionBroker broker = agent.unwrap(SessionBroker.class);
+            AbstractSession member = broker.getSessionForClass(Order.class);
+            usePlatform(member, limited);
+            assertTrue(member.getPlatform() instanceof MemberPlatform);
+            SessionEventAdapter listener = new SessionEventAdapter() {
+                @Override
+                public void preExecuteCall(SessionEvent event) {
+                    if (!(event.getCall() instanceof DatabaseCall call)) {
+                        return;
+                    }
+                    calls.incrementAndGet();
+                    markers.add(questionCount(call.getSQLString()));
+                }
+            };
+            member.getEventManager().addListener(listener);
+            serverMember.getEventManager().addListener(listener);
+            broker.getEventManager().addListener(listener);
+            try {
+                List<Integer> ids = IntStream.rangeClosed(1, 2101).boxed().toList();
+                assertEquals(2101, agent.findMultiple(Order.class, ids).size());
+                assertTrue("calls=" + calls.get() + " markers=" + markers, calls.get() > 1 && calls.get() < ids.size());
+                int max = 0;
+                for (int count : markers) {
+                    max = Math.max(max, count);
+                    assertTrue("markers=" + markers, count <= 2100);
+                }
+                assertTrue(max > 1);
+            } finally {
+                member.getEventManager().removeListener(listener);
+                serverMember.getEventManager().removeListener(listener);
+                broker.getEventManager().removeListener(listener);
+            }
+        } finally {
+            usePlatform(serverMember, original);
+        }
+    }
+
+    private static int questionCount(String sql) {
+        int questions = 0;
+        if (sql != null) {
+            for (int index = 0; index < sql.length(); index++) {
+                if (sql.charAt(index) == '?') {
+                    questions++;
+                }
+            }
+        }
+        return questions;
+    }
+
+    /** Sessions keep the platform they first read. The login change alone is not enough. */
+    private static void usePlatform(AbstractSession session, DatabasePlatform platform) {
+        try {
+            if (session.getDatasourceLogin() != null) {
+                session.getDatasourceLogin().setPlatform(platform);
+            }
+            Field field = AbstractSession.class.getDeclaredField("platform");
+            field.setAccessible(true);
+            field.set(session, platform);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    @Test
     public void runsInFactoryTransaction() throws Exception {
         emf.runInTransaction(EntityAgent.class, agent -> {
             agent.insert(new Customer("customer"));
@@ -792,6 +868,14 @@ public class TestEntityAgentCompositeUnit {
         });
         assertEquals(1, count(customerDatabase, "EA_CU_CUSTOMER"));
         assertEquals(1, count(orderDatabase, "EA_CU_ORDER"));
+    }
+
+    /** Orders member cap. The broker platform is not the one that executes the call. */
+    public static class MemberPlatform extends H2Platform {
+        @Override
+        public int getMaxParameterCount() {
+            return 2100;
+        }
     }
 
     /** A failed statement aborts the transaction, as in PostgreSQL. */

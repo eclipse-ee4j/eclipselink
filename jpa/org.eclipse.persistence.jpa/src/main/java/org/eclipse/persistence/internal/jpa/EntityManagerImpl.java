@@ -67,6 +67,7 @@ import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PessimisticLockException;
 import jakarta.persistence.Query;
+import jakarta.persistence.QueryTimeoutException;
 import jakarta.persistence.RefreshOption;
 import jakarta.persistence.Statement;
 import jakarta.persistence.StatementOrTypedQuery;
@@ -3653,38 +3654,33 @@ public class EntityManagerImpl implements JpaEntityManager {
 
     @Override
     public <T> List<T> getMultiple(Class<T> entityClass, List<?> ids, FindOption... options) {
-        verifyOpen();
-        if (entityClass == null || getAbstractSession().getDescriptor(entityClass) == null) {
-            throw new IllegalArgumentException("Not an entity class");
-        }
-        if (ids == null) {
-            throw new IllegalArgumentException("Identifiers must not be null");
-        }
-        List<T> results = new ArrayList<>(ids.size());
-        for (Object id : ids) {
-            results.add(get(entityClass, id, options));
-        }
-        return results;
+        return loadMultiple(entityClass, null, ids, options, true);
     }
 
     @Override
     public <T> List<T> getMultiple(EntityGraph<T> graph, List<?> ids, FindOption... options) {
-        verifyOpen();
-        if (!(graph instanceof EntityGraphImpl<?>)) {
-            throw new IllegalArgumentException("Entity graph was not created by this provider");
-        }
-        if (ids == null) {
-            throw new IllegalArgumentException("Identifiers must not be null");
-        }
-        List<T> results = new ArrayList<>(ids.size());
-        for (Object id : ids) {
-            results.add(get(graph, id, options));
-        }
-        return results;
+        return loadMultiple(graphType(graph), graph, ids, options, true);
     }
 
     @Override
     public <T> List<T> findMultiple(Class<T> entityClass, List<?> ids, FindOption... options) {
+        return loadMultiple(entityClass, null, ids, options, false);
+    }
+
+    @Override
+    public <T> List<T> findMultiple(EntityGraph<T> graph, List<?> ids, FindOption... options) {
+        return loadMultiple(graphType(graph), graph, ids, options, false);
+    }
+
+    private <T> Class<T> graphType(EntityGraph<T> graph) {
+        verifyOpen();
+        if (!(graph instanceof EntityGraphImpl<T> implementation)) {
+            throw new IllegalArgumentException("Entity graph was not created by this provider");
+        }
+        return implementation.getClassType();
+    }
+
+    private <T> List<T> loadMultiple(Class<T> entityClass, EntityGraph<T> graph, List<?> ids, FindOption[] options, boolean requirePresent) {
         verifyOpen();
         if (entityClass == null || getAbstractSession().getDescriptor(entityClass) == null) {
             throw new IllegalArgumentException("Not an entity class");
@@ -3692,25 +3688,88 @@ public class EntityManagerImpl implements JpaEntityManager {
         if (ids == null) {
             throw new IllegalArgumentException("Identifiers must not be null");
         }
-        List<T> results = new ArrayList<>(ids.size());
-        for (Object id : ids) {
-            results.add(find(entityClass, id, options));
+        FindOptionUtils.Options parsed = FindOptionUtils.parse(getQueryHints(entityClass, OperationType.FIND), options);
+        AbstractSession session = this.databaseSession;
+        ClassDescriptor descriptor = session.getDescriptor(entityClass);
+        if (descriptor == null || descriptor.isDescriptorTypeAggregate()) {
+            throw new IllegalArgumentException(ExceptionLocalization.buildMessage("unknown_bean_class", new Object[] {entityClass}));
         }
-        return results;
-    }
-
-    @Override
-    public <T> List<T> findMultiple(EntityGraph<T> graph, List<?> ids, FindOption... options) {
-        verifyOpen();
-        if (!(graph instanceof EntityGraphImpl<?>)) {
-            throw new IllegalArgumentException("Entity graph was not created by this provider");
+        if (!descriptor.shouldBeReadOnly() || !descriptor.isSharedIsolation()) {
+            session = (AbstractSession) getActiveSession();
+        } else {
+            session = (AbstractSession) getReadOnlySession();
         }
-        if (ids == null) {
-            throw new IllegalArgumentException("Identifiers must not be null");
+        if (descriptor.hasTablePerMultitenantPolicy()) {
+            descriptor = session.getDescriptor(entityClass);
         }
-        List<T> results = new ArrayList<>(ids.size());
-        for (Object id : ids) {
-            results.add(find(graph, id, options));
+        Map<String, Object> properties = new HashMap<>();
+        if (parsed.properties() != null) {
+            properties.putAll(parsed.properties());
+        }
+        EntityManagerFactoryProvider.translateOldProperties(properties, this.databaseSession);
+        if (graph != null) {
+            properties.put(QueryHints.JPA_LOAD_GRAPH, graph);
+        }
+        MultipleIdFind.validateIdentifiers(descriptor, session, ids);
+        EntityNotFoundException missing = null;
+        List<T> results;
+        try {
+            if (checkForTransaction(false) != null
+                    || MultipleIdFind.useExistingRead(parsed.lockModeType(), descriptor, properties, session)) {
+                if (parsed.lockModeType() != null && parsed.lockModeType() != LockModeType.NONE) {
+                    checkForTransaction(true);
+                }
+                results = new ArrayList<>(ids.size());
+                for (Object id : ids) {
+                    T value = graph == null ? find(entityClass, id, options) : find(graph, id, options);
+                    if (requirePresent && value == null) {
+                        missing = new EntityNotFoundException("No entity exists for the requested identifier");
+                        break;
+                    }
+                    results.add(value);
+                }
+            } else {
+                results = new ArrayList<>(ids.size());
+                for (int index = 0; index < ids.size(); index++) {
+                    results.add(null);
+                }
+                List<Object> misses = new ArrayList<>();
+                List<Integer> missAt = new ArrayList<>();
+                for (int index = 0; index < ids.size(); index++) {
+                    Object id = ids.get(index);
+                    if (MultipleIdFind.isFullCacheHit(session, descriptor, entityClass, id, parsed.lockModeType(), properties)) {
+                        results.set(index, graph == null ? find(entityClass, id, options) : find(graph, id, options));
+                    } else {
+                        misses.add(id);
+                        missAt.add(index);
+                    }
+                }
+                if (!misses.isEmpty()) {
+                    AbstractSession entitySession = session;
+                    List<T> loaded = MultipleIdFind.load(entitySession, entityClass, descriptor, misses, parsed.lockModeType(),
+                            properties, false, false, true, query -> entitySession.executeQuery(query));
+                    for (int index = 0; index < loaded.size(); index++) {
+                        results.set(missAt.get(index), loaded.get(index));
+                    }
+                }
+            }
+        } catch (LockTimeoutException exception) {
+            throw exception;
+        } catch (QueryTimeoutException exception) {
+            throw exception;
+        } catch (RuntimeException exception) {
+            setRollbackOnly();
+            throw exception;
+        }
+        if (missing != null) {
+            throw missing;
+        }
+        if (requirePresent) {
+            for (T value : results) {
+                if (value == null) {
+                    throw new EntityNotFoundException("No entity exists for the requested identifier");
+                }
+            }
         }
         return results;
     }
