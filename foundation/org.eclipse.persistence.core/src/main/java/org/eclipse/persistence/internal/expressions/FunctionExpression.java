@@ -302,7 +302,7 @@ public class FunctionExpression extends BaseExpression {
             // If the right had an anyof not supported will be thrown from the operator.
             if (leftValue instanceof List<?> leftVector) {
                 for (Object tempLeft : leftVector) {
-                    if (relationConforms(tempLeft, rightValue, session)) {
+                    if (this.operator.doesRelationConform(tempLeft, rightValue)) {
                         return true;
                     }
                 }
@@ -310,7 +310,7 @@ public class FunctionExpression extends BaseExpression {
                 // Only return false if none of the values match.
                 return false;
             } else {
-                return relationConforms(leftValue, rightValue, session);
+                return this.operator.doesRelationConform(leftValue, rightValue);
             }
         } else if ((selector == ExpressionOperator.IsNull) || (selector == ExpressionOperator.NotNull)) {
             // Extract the value from the left side.
@@ -334,57 +334,6 @@ public class FunctionExpression extends BaseExpression {
         // No other relation functions are supported.
         // Non-relation functions are supported through valueFromObject().
         throw QueryException.cannotConformExpression();
-    }
-
-    private boolean relationConforms(Object left, List<Object> right, AbstractSession session) {
-        boolean matches = this.operator.doesRelationConform(left, right);
-        int selector = this.operator.getSelector();
-        if (selector == ExpressionOperator.In) {
-            return matches || inListMatchesById(left, right, session);
-        }
-        if (selector == ExpressionOperator.NotIn) {
-            return matches && !inListMatchesById(left, right, session);
-        }
-        return matches;
-    }
-
-    /**
-     * An IN list of entities is compared by identity. A protected-cache
-     * relationship value is a different instance, or only a foreign-key field.
-     */
-    private static boolean inListMatchesById(Object left, List<Object> right, AbstractSession session) {
-        if (left == null || right == null || session == null) {
-            return false;
-        }
-        Object leftId = idOf(left, session);
-        for (Object each : right) {
-            if (each == null) {
-                continue;
-            }
-            Object eachId = idOf(each, session);
-            if (leftId != null && leftId.equals(eachId)) {
-                return true;
-            }
-            if (leftId != null && leftId.equals(each)) {
-                return true;
-            }
-            if (eachId != null && eachId.equals(left)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static Object idOf(Object value, AbstractSession session) {
-        ClassDescriptor descriptor = session.getDescriptor(value.getClass());
-        if (descriptor == null) {
-            return null;
-        }
-        try {
-            return session.getId(value);
-        } catch (RuntimeException unavailable) {
-            return null;
-        }
     }
 
     public List<Expression> getChildren() {

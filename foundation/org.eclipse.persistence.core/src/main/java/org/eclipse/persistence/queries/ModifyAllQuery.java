@@ -34,12 +34,10 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
-import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.mappings.querykeys.DirectQueryKey;
 
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -232,9 +230,10 @@ public abstract class ModifyAllQuery extends ModifyQuery {
     }
 
     /**
-     * Read the owner ids before the statement runs. A later delete no longer has those rows,
-     * and the caller can replace a parameter list as soon as execute returns.
-     * Leaves the ids unset when they cannot be established. Invalidation then keeps the old path.
+     * Read the owner ids after an update whose predicate still describes those rows.
+     * A select before the write can name different owners than the write when another
+     * transaction commits in between. Deletes keep the original invalidation.
+     * Leaves the ids unset when they cannot be established.
      */
     void readAffectedOwnerIds() {
         if (affectedOwnersRead) {
@@ -265,6 +264,10 @@ public abstract class ModifyAllQuery extends ModifyQuery {
         DatabaseField primaryKey = descriptor.getPrimaryKeyFields().get(0);
         DatabaseMapping id = descriptor.getObjectBuilder().getMappingForField(primaryKey);
         if (id == null || !id.isAbstractDirectMapping()) {
+            return;
+        }
+        Class<?> idClass = id.getAttributeClassification();
+        if (idClass != null && idClass.isArray()) {
             return;
         }
         try {
@@ -416,10 +419,7 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                         QueryKeyExpression key = (QueryKeyExpression) each;
                         DatabaseMapping mapping = mappingFor(key, descriptor);
                         if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
-                            // Only a top-level IN on that foreign key can be answered from the cache key.
-                            if (!isDirectInOf(selectionCriteria, key) || !answersFromProtectedForeignKey(key, mapping)) {
-                                navigates[0] = true;
-                            }
+                            navigates[0] = true;
                         }
                     } else if (each.isFieldExpression() && foreignKeys != null) {
                         DatabaseField field = ((FieldExpression) each).getField();
@@ -457,41 +457,6 @@ public abstract class ModifyAllQuery extends ModifyQuery {
             }
         }
         return mapping;
-    }
-
-    /**
-     * True when the whole predicate is {@code key IN ...}. Equality, a range, and
-     * {@code key.id} still go through class invalidation.
-     */
-    private static boolean isDirectInOf(Expression selectionCriteria, QueryKeyExpression key) {
-        if (!(selectionCriteria instanceof RelationExpression relation) || relation.getFirstChild() != key) {
-            return false;
-        }
-        ExpressionOperator operator = relation.getOperator();
-        return operator != null && operator.getSelector() == ExpressionOperator.In;
-    }
-
-    /**
-     * True only when the cache key holds the target's id for this root reference.
-     */
-    private static boolean answersFromProtectedForeignKey(QueryKeyExpression key, DatabaseMapping mapping) {
-        Expression base = key.getBaseExpression();
-        if (base == null || !base.isExpressionBuilder()) {
-            return false;
-        }
-        if (!(mapping instanceof OneToOneMapping oneToOne) || !oneToOne.isForeignKeyRelationship()) {
-            return false;
-        }
-        Map<DatabaseField, DatabaseField> sourceToTarget = oneToOne.getSourceToTargetKeyFields();
-        if (sourceToTarget.size() != 1) {
-            return false;
-        }
-        DatabaseField targetField = sourceToTarget.values().iterator().next();
-        if (targetField == null || oneToOne.getReferenceDescriptor() == null) {
-            return false;
-        }
-        List<DatabaseField> primaryKeys = oneToOne.getReferenceDescriptor().getPrimaryKeyFields();
-        return primaryKeys != null && primaryKeys.size() == 1 && targetField.equals(primaryKeys.get(0));
     }
 
     /**
