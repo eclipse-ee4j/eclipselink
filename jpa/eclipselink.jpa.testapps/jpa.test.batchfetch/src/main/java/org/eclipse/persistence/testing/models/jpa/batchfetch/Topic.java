@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -19,6 +19,7 @@ import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 
 import java.io.Serializable;
@@ -38,15 +39,17 @@ public class Topic implements Serializable {
     private String name;
     private List<Long> visitList = new ArrayList<>();
     private Set<Long> visitSet = new HashSet<>();
+    private Set<Ticket> tickets = new HashSet<>();
 
     public Topic() {
     }
 
-    public Topic(long id, String name) {
+    public Topic(long id, String name, Ticket ticket) {
         this.id = id;
         this.name = name;
         this.visitList.add(id);
         this.visitSet.add(id);
+        this.tickets.add(ticket);
     }
 
     @Id
@@ -88,5 +91,15 @@ public class Topic implements Serializable {
 
     public void setVisitSet(Set<Long> visitSet) {
         this.visitSet = visitSet;
+    }
+
+    @OneToMany
+    @JoinColumn(name = "TOPIC_ID")
+    public Set<Ticket> getTickets() {
+        return tickets;
+    }
+
+    public void setTickets(Set<Ticket> tickets) {
+        this.tickets = tickets;
     }
 }

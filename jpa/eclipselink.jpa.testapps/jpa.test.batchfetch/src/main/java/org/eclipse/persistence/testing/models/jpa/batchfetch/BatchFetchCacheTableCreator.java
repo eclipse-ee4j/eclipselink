@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -94,6 +94,7 @@ public class BatchFetchCacheTableCreator extends TableCreator {
         table.setName("BATCH_IN_CACHE_TICKET");
         table.addPrimaryKeyField("PARENT_ID", Long.class);
         table.addField("CODE", String.class, 10);
+        table.addField("TOPIC_ID", Long.class);
         return table;
     }
 

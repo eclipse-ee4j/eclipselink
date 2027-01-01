@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -45,5 +45,16 @@ public class Ticket {
 
     public String getCode() {
         return code;
+    }
+
+    // Both need the parent, which has the id.
+    @Override
+    public boolean equals(Object other) {
+        return this == other || other instanceof Ticket ticket && getParent().getId() == ticket.getParent().getId();
+    }
+
+    @Override
+    public int hashCode() {
+        return Long.hashCode(getParent().getId());
     }
 }

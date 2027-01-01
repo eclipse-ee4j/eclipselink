@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -83,17 +83,23 @@ public final class DetachedArguments {
             return value;
         }
         if (value instanceof Collection<?> elements) {
-            // A lazy collection of an entity references the unit of work, whatever its elements are.
-            boolean changed = value instanceof IndirectContainer<?>;
-            // A converter can expect a set.
-            Collection<Object> result = changed && value instanceof Set<?>
-                    ? new LinkedHashSet<>() : new ArrayList<>(elements.size());
+            // Always a list, because hashCode() and equals() of an entity can need more than the copy has.
+            List<Object> result = new ArrayList<>(elements.size());
+            boolean changed = false;
             for (Object element : elements) {
                 Object detached = detachArgument(element, session);
                 changed |= detached != element;
                 result.add(detached);
             }
-            return changed ? result : value;
+            if (changed) {
+                return result;
+            }
+            if (value instanceof IndirectContainer<?>) {
+                // A lazy collection of an entity references the unit of work, whatever its elements are.
+                // A converter can expect a set.
+                return value instanceof Set<?> ? new LinkedHashSet<>(result) : result;
+            }
+            return value;
         }
         // A class of the platform is never mapped, and a lookup of it is not cached.
         if (value == null || value.getClass().getClassLoader() == null) {

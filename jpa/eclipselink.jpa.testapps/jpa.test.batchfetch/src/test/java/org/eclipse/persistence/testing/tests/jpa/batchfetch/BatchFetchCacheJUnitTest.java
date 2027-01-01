@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -98,7 +98,7 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
                 em.persist(place);
                 Ticket ticket = new Ticket(parent, "T" + parent.getId());
                 em.persist(ticket);
-                Topic topic = new Topic(parent.getId(), "N" + parent.getId());
+                Topic topic = new Topic(parent.getId(), "N" + parent.getId(), ticket);
                 em.persist(topic);
                 Token token = new Token(parent.getId(), "K" + parent.getId());
                 em.persist(token);
@@ -179,6 +179,8 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
         checkParameter("v.topic = :parameter", em -> em.find(Topic.class, Entities.id(em)), 1);
         checkParameter("v.id IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getVisitList(), 1);
         checkParameter("v.id IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getVisitSet(), 1);
+        // The hash code of a ticket needs its parent, which the copy of a ticket does not have.
+        checkParameter("v.ticket IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getTickets(), 1);
     }
 
     /**
