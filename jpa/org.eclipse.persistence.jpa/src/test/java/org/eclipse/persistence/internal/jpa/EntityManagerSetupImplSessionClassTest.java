@@ -11,18 +11,29 @@
  */
 package org.eclipse.persistence.internal.jpa;
 
+import java.io.InputStream;
+import java.net.URL;
+import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappingsReader;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.oxm.XMLContext;
+import org.eclipse.persistence.sessions.ClientSessionFactory;
 import org.eclipse.persistence.sessions.Project;
 import org.eclipse.persistence.sessions.ServerSessionFactory;
 import org.eclipse.persistence.sessions.SessionBrokerFactory;
@@ -396,6 +407,159 @@ class EntityManagerSetupImplSessionClassTest {
     }
 
     @Test
+    void sharedNameUsesTheIncomingDescriptor() {
+        String sessionName = "incoming-" + UUID.randomUUID();
+        String puName = "registry-" + sessionName;
+        EntityManagerFactoryImpl first = open(unit(puName, RecordingClientSession.class.getName()), sessionName);
+        try {
+            RuntimeException other = assertThrows(RuntimeException.class,
+                    () -> open(unit(puName, AlternateClientSession.class.getName()), sessionName));
+            assertEquals(ValidationException.INCOMPATIBLE_SESSION_COMPONENT_SHARING, errorCode(other));
+            RuntimeException invalid = assertThrows(RuntimeException.class,
+                    () -> open(unit(puName, "java.lang.String"), sessionName));
+            assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, errorCode(invalid));
+            assertEquals(RecordingClientSession.class, clientType(first));
+        } finally {
+            first.close();
+        }
+    }
+
+    @Test
+    void generatedNameKeepsTheRequestedClient() {
+        String puName = "registry-generated-" + UUID.randomUUID();
+        EntityManagerFactoryImpl first = open(unit(puName, RecordingClientSession.class.getName()), null);
+        EntityManagerFactoryImpl second = null;
+        try {
+            second = open(unit(puName, AlternateClientSession.class.getName()), null);
+            assertEquals(RecordingClientSession.class, clientType(first));
+            assertEquals(AlternateClientSession.class, clientType(second));
+        } finally {
+            if (second != null) {
+                second.close();
+            }
+            first.close();
+        }
+    }
+
+    @Test
+    void refreshOfAGeneratedNameLeavesTheOriginalClientFree() {
+        String puName = "registry-refresh-" + UUID.randomUUID();
+        EntityManagerFactoryImpl first = open(unit(puName, RecordingClientSession.class.getName()), null);
+        EntityManagerFactoryImpl again = null;
+        try {
+            String original = first.unwrap().getSetupImpl().getSessionName();
+            first.refreshMetadata(Map.of(PersistenceUnitProperties.SESSION_CLIENT_CLASS, AlternateClientSession.class.getName()));
+            assertEquals(AlternateClientSession.class, clientType(first));
+            assertNotEquals(original, first.unwrap().getSetupImpl().getSessionName());
+            again = open(unit(puName, RecordingClientSession.class.getName()), null);
+            assertEquals(RecordingClientSession.class, clientType(again));
+        } finally {
+            if (again != null) {
+                again.close();
+            }
+            first.close();
+        }
+    }
+
+    @Test
+    void failedApplicationLookupStillMatchesTheProviderClass() throws Exception {
+        EntityManagerSetupImpl setup = deployedSetup("fallback-session");
+        ClassLoader hiding = hidingLoader(RecordingClientSession.class.getName());
+        ((SEPersistenceUnitInfo) setup.getPersistenceUnitInfo()).setClassLoader(hiding);
+        Map<String, Object> client = new HashMap<>();
+        client.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, RecordingClientSession.class.getName());
+        setup.installSessionComponentIdentity(client);
+        int matched = setup.getFactoryCount();
+        assertNull(setup.predeploy(setup.getPersistenceUnitInfo(), new HashMap<>(client)));
+        assertEquals(matched + 1, setup.getFactoryCount());
+
+        byte[] bytes = classBytes(RecordingClientSession.class);
+        try (CopyingLoader copying = new CopyingLoader(RecordingClientSession.class.getName(), bytes)) {
+            SEPersistenceUnitInfo incoming = new SEPersistenceUnitInfo();
+            incoming.setPersistenceUnitName("fallback-session");
+            incoming.setClassLoader(copying);
+            incoming.setProperties(new Properties());
+            int before = setup.getFactoryCount();
+            ValidationException failure = assertThrows(ValidationException.class,
+                    () -> setup.predeploy(incoming, new HashMap<>(client)));
+            assertEquals(ValidationException.INCOMPATIBLE_SESSION_COMPONENT_SHARING, failure.getErrorCode());
+            assertEquals(before, setup.getFactoryCount());
+        }
+
+        EntityManagerSetupImpl localFirst = deployedSetup("fallback-reverse");
+        try (CopyingLoader local = new CopyingLoader(RecordingClientSession.class.getName(), bytes)) {
+            ((SEPersistenceUnitInfo) localFirst.getPersistenceUnitInfo()).setClassLoader(local);
+            localFirst.installSessionComponentIdentity(new HashMap<>(client));
+            SEPersistenceUnitInfo providerIncoming = new SEPersistenceUnitInfo();
+            providerIncoming.setPersistenceUnitName("fallback-reverse");
+            providerIncoming.setClassLoader(hiding);
+            providerIncoming.setProperties(new Properties());
+            int beforeReverse = localFirst.getFactoryCount();
+            ValidationException reverse = assertThrows(ValidationException.class,
+                    () -> localFirst.predeploy(providerIncoming, new HashMap<>(client)));
+            assertEquals(ValidationException.INCOMPATIBLE_SESSION_COMPONENT_SHARING, reverse.getErrorCode());
+            assertEquals(beforeReverse, localFirst.getFactoryCount());
+        }
+    }
+
+    @Test
+    void unloadableNameIsRejectedBeforeReuse() {
+        EntityManagerSetupImpl setup = deployedSetup("missing-share");
+        Map<String, Object> missing = new HashMap<>();
+        missing.put(PersistenceUnitProperties.SESSION_CLIENT_CLASS, "no.such.Client");
+        setup.installSessionComponentIdentity(missing);
+        int before = setup.getFactoryCount();
+        ValidationException failure = assertThrows(ValidationException.class,
+                () -> setup.predeploy((SEPersistenceUnitInfo) setup.getPersistenceUnitInfo(), new HashMap<>(missing)));
+        assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, failure.getErrorCode());
+        assertEquals(before, setup.getFactoryCount());
+        assertEquals(ServerSession.class, setup.getSession().getClass());
+    }
+
+    @Test
+    void memberDescriptorSeparatesLoadersAndRejectsADifferentClass() throws Exception {
+        Path jar = memberJar(RecordingClientSession.class.getName());
+        Path missingJar = memberJar("no.such.Client");
+        try (URLClassLoader firstLoader = new URLClassLoader(new URL[0], getClass().getClassLoader());
+                URLClassLoader secondLoader = new URLClassLoader(new URL[0], getClass().getClassLoader())) {
+            SEPersistenceUnitInfo first = compositeJar(jar, getClass().getClassLoader());
+            String firstName = EntityManagerSetupImpl.getOrBuildSessionName(new HashMap<>(), first, "composite-pu");
+            SEPersistenceUnitInfo otherLoader = compositeJar(jar, firstLoader);
+            String otherName = EntityManagerSetupImpl.getOrBuildSessionName(new HashMap<>(), otherLoader, "composite-pu");
+            assertTrue(firstName.contains(RecordingClientSession.class.getName()), firstName);
+            assertTrue(firstName.contains("_loader="), firstName);
+            assertNotEquals(firstName, otherName);
+            assertEquals(firstName, EntityManagerSetupImpl.getOrBuildSessionName(new HashMap<>(), compositeJar(jar, getClass().getClassLoader()), "composite-pu"));
+
+            Map<String, Object> explicit = new HashMap<>();
+            explicit.put(PersistenceUnitProperties.SESSION_NAME, "explicit-member");
+            assertEquals("explicit-member", EntityManagerSetupImpl.getOrBuildSessionName(explicit, otherLoader, "composite-pu"));
+
+            EntityManagerSetupImpl setup = deployedSetup("explicit-member");
+            setup.persistenceUnitInfo = first;
+            int before = setup.getFactoryCount();
+            assertNull(setup.predeploy(compositeJar(jar, getClass().getClassLoader()), new HashMap<>()));
+            assertEquals(before + 1, setup.getFactoryCount());
+            CopyingLoader copying = new CopyingLoader(RecordingClientSession.class.getName(), classBytes(RecordingClientSession.class));
+            try {
+                ValidationException different = assertThrows(ValidationException.class,
+                        () -> setup.predeploy(compositeJar(jar, copying), new HashMap<>()));
+                assertEquals(ValidationException.INCOMPATIBLE_SESSION_COMPONENT_SHARING, different.getErrorCode());
+                assertEquals(before + 1, setup.getFactoryCount());
+            } finally {
+                copying.close();
+            }
+            ValidationException missing = assertThrows(ValidationException.class,
+                    () -> setup.predeploy(compositeJar(missingJar, secondLoader), new HashMap<>()));
+            assertEquals(ValidationException.INVALID_SESSION_COMPONENT_CLASS, missing.getErrorCode());
+            assertEquals(before + 1, setup.getFactoryCount());
+        } finally {
+            Files.deleteIfExists(jar);
+            Files.deleteIfExists(missingJar);
+        }
+    }
+
+    @Test
     void compositeMemberPersistenceUnitClassDoesNotBlockSecondFactory() {
         SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
         info.setPersistenceUnitName("composite-share");
@@ -432,6 +596,102 @@ class EntityManagerSetupImplSessionClassTest {
             SessionComponentRegistry.exit();
             XMLEntityMappingsReader.clear();
         }
+    }
+
+    private static EntityManagerFactoryImpl open(SEPersistenceUnitInfo info, String sessionName) {
+        Map<String, Object> properties = new HashMap<>();
+        properties.put(PersistenceUnitProperties.WEAVING, "false");
+        properties.put(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
+        if (sessionName != null) {
+            properties.put(PersistenceUnitProperties.SESSION_NAME, sessionName);
+        }
+        return new DirectProvider().open(info, properties);
+    }
+
+    private static SEPersistenceUnitInfo unit(String name, String client) {
+        SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
+        info.setPersistenceUnitName(name);
+        info.setClassLoader(EntityManagerSetupImplSessionClassTest.class.getClassLoader());
+        info.setNewTempClassLoader(info.getClassLoader());
+        info.setExcludeUnlistedClasses(true);
+        info.setPersistenceUnitRootUrl(EntityManagerSetupImplSessionClassTest.class.getProtectionDomain().getCodeSource().getLocation());
+        Properties properties = new Properties();
+        properties.setProperty(PersistenceUnitProperties.WEAVING, "false");
+        properties.setProperty(PersistenceUnitProperties.LOGGING_LEVEL, "OFF");
+        if (client != null) {
+            properties.setProperty(PersistenceUnitProperties.SESSION_CLIENT_CLASS, client);
+        }
+        info.setProperties(properties);
+        return info;
+    }
+
+    private static Class<?> clientType(EntityManagerFactoryImpl factory) {
+        ServerSession server = (ServerSession) factory.unwrap().getSetupImpl().getSession();
+        ClientSession client = SessionComponentRegistry.forSession(server).get(ClientSessionFactory.class)
+                .create(server, server.getDefaultConnectionPolicy(), new HashMap<>());
+        return client.getClass();
+    }
+
+    private static int errorCode(Throwable failure) {
+        for (Throwable current = failure; current != null; current = current.getCause()) {
+            if (current instanceof ValidationException validation) {
+                return validation.getErrorCode();
+            }
+        }
+        throw new AssertionError(failure);
+    }
+
+    private static SEPersistenceUnitInfo compositeJar(Path jar, ClassLoader loader) throws Exception {
+        SEPersistenceUnitInfo info = new SEPersistenceUnitInfo();
+        info.setPersistenceUnitName("composite-pu");
+        info.setClassLoader(loader);
+        info.setNewTempClassLoader(loader);
+        info.setJarFileUrls(java.util.List.of(jar.toUri().toURL()));
+        Properties properties = new Properties();
+        properties.setProperty(PersistenceUnitProperties.COMPOSITE_UNIT, "true");
+        properties.setProperty(PersistenceUnitProperties.WEAVING, "false");
+        info.setProperties(properties);
+        return info;
+    }
+
+    private static Path memberJar(String client) throws Exception {
+        Path jar = Files.createTempFile("member-client-", ".jar");
+        String xml = "<persistence xmlns=\"https://jakarta.ee/xml/ns/persistence\""
+                + " xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\""
+                + " xsi:schemaLocation=\"https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_4_0.xsd\""
+                + " version=\"4.0\">"
+                + "<persistence-unit name=\"member\" transaction-type=\"RESOURCE_LOCAL\">"
+                + "<provider>org.eclipse.persistence.jpa.PersistenceProvider</provider>"
+                + "<exclude-unlisted-classes>true</exclude-unlisted-classes>"
+                + "<properties>"
+                + "<property name=\"eclipselink.composite-unit.member\" value=\"true\"/>"
+                + "<property name=\"eclipselink.session.client\" value=\"" + client + "\"/>"
+                + "</properties></persistence-unit></persistence>";
+        try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new JarEntry("META-INF/persistence.xml"));
+            out.write(xml.getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+        return jar;
+    }
+
+    private static byte[] classBytes(Class<?> type) throws Exception {
+        String resource = type.getName().replace('.', '/') + ".class";
+        try (InputStream in = type.getClassLoader().getResourceAsStream(resource)) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static ClassLoader hidingLoader(String binaryName) {
+        return new ClassLoader(EntityManagerSetupImplSessionClassTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+                if (binaryName.equals(name)) {
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        };
     }
 
     private static EntityManagerSetupImpl deployedSetup(String name) {
@@ -518,6 +778,44 @@ class EntityManagerSetupImplSessionClassTest {
     public static class NoCtorServerSession extends ServerSession {
         public NoCtorServerSession() {
             super();
+        }
+    }
+
+    private static final class DirectProvider extends PersistenceProvider {
+        private EntityManagerFactoryImpl open(SEPersistenceUnitInfo info, Map<String, Object> properties) {
+            return createEntityManagerFactoryImpl(info, properties, false);
+        }
+    }
+
+    private static final class CopyingLoader extends ClassLoader implements AutoCloseable {
+        private final String binaryName;
+        private final byte[] bytes;
+
+        private CopyingLoader(String binaryName, byte[] bytes) {
+            super(EntityManagerSetupImplSessionClassTest.class.getClassLoader());
+            this.binaryName = binaryName;
+            this.bytes = bytes;
+        }
+
+        @Override
+        public void close() {
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!binaryName.equals(name)) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (this) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) {
+                    loaded = defineClass(name, bytes, 0, bytes.length);
+                }
+                if (resolve) {
+                    resolveClass(loaded);
+                }
+                return loaded;
+            }
         }
     }
 }

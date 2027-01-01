@@ -152,8 +152,8 @@ public class PersistenceProvider implements jakarta.persistence.spi.PersistenceP
                     if (emSetupImpl.isUndeployed()) {
                         undeployed = true;
                     } else {
-                        // emSetupImpl has been already predeployed, predeploy will just increment factoryCount.
-                        emSetupImpl.predeploy(emSetupImpl.getPersistenceUnitInfo(), properties);
+                        // The incoming descriptor is the one this factory asked for.
+                        emSetupImpl.predeploy(persistenceUnitInfo, properties);
                     }
                 }
 

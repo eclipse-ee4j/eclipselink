@@ -639,7 +639,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             applicationId = (String) properties.get("eclipselink.application-id");
         }
 
-        String componentSuffix = sessionComponentSuffix(mergeMaps(properties, puInfo.getProperties()));
+        String componentSuffix = sessionComponentSuffix(namedComponentSettings(properties, puInfo));
         if (!componentSuffix.isEmpty() && puInfo.getClassLoader() != null) {
             // The same class name from another loader is a different component.
             componentSuffix = componentSuffix + "_loader=" + System.identityHashCode(puInfo.getClassLoader());
@@ -701,6 +701,47 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
     private static String sessionComponentSuffix(Map<?, ?> properties) {
         return sessionComponentSuffix(componentSettings(properties));
+    }
+
+    /**
+     * Caller overrides stay ahead of a member persistence.xml. A generated name has to include that
+     * member class, or two application loaders share one composite session.
+     */
+    private static List<ComponentSetting> namedComponentSettings(Map properties, PersistenceUnitInfo puInfo) {
+        List<ComponentSetting> settings = new ArrayList<>(componentSettings(mergeMaps(properties, puInfo.getProperties())));
+        if (puInfo == null || !isComposite(puInfo)) {
+            return settings;
+        }
+        List<ComponentSetting> described = memberDescriptorSettings(puInfo, properties);
+        if (described.isEmpty()) {
+            return settings;
+        }
+        Set<String> present = new HashSet<>();
+        for (ComponentSetting setting : settings) {
+            present.add(setting.key);
+        }
+        for (ComponentSetting setting : described) {
+            if (present.add(setting.key)) {
+                settings.add(setting);
+            }
+        }
+        settings.sort((left, right) -> compareComponentKeys(left.key, right.key));
+        return settings;
+    }
+
+    private static List<ComponentSetting> memberDescriptorSettings(PersistenceUnitInfo puInfo, Map properties) {
+        if (puInfo == null || puInfo.getJarFileUrls() == null || puInfo.getJarFileUrls().isEmpty()) {
+            return List.of();
+        }
+        Map lookup = properties == null ? new HashMap<>() : properties;
+        Map<String, SEPersistenceUnitInfo> members = getCompositeMemberPuInfoMap(puInfo, lookup);
+        List<String> names = new ArrayList<>(members.keySet());
+        names.sort(String::compareTo);
+        List<ComponentSetting> settings = new ArrayList<>();
+        for (String name : names) {
+            appendClassSettings(settings, members.get(name).getProperties(), "member." + name + ".");
+        }
+        return settings;
     }
 
     private static String sessionComponentSuffix(List<ComponentSetting> settings) {
@@ -853,12 +894,11 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             return List.of();
         }
         List<Class<?>> types = new ArrayList<>(settings.size());
-        ClassLoader classLoader = loader != null ? loader : EntityManagerSetupImpl.class.getClassLoader();
         for (ComponentSetting setting : settings) {
             try {
-                types.add(Class.forName(setting.value, false, classLoader));
+                types.add(SessionComponentRegistry.loadComponentClass(setting.value, loader));
             } catch (ClassNotFoundException exception) {
-                // A name that is not loaded yet is compared as text. Two loaded classes still must be the same Class.
+                // Neither loader has this name. A later request still has to name a real class.
                 types.add(null);
             }
         }
@@ -872,7 +912,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         for (int index = 0; index < deployed.size(); index++) {
             Class<?> existing = deployed.get(index);
             Class<?> incoming = requested.get(index);
-            if (existing != null && incoming != null && existing != incoming) {
+            if (existing == null || incoming == null || existing != incoming) {
                 return false;
             }
         }
@@ -3710,6 +3750,73 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             String deployedName = session.getName() != null ? session.getName() : this.sessionName;
             throw incompatibleSessionComponents(deployedName, this.sessionComponentSettings, requestedSettings);
         }
+        rejectDifferentMemberDescriptors(source, merged, loader);
+    }
+
+    /**
+     * Member persistence.xml is not a caller override. Two loaders that resolve the same name to
+     * different classes still cannot share, and a name nobody can load fails before reuse.
+     */
+    private void rejectDifferentMemberDescriptors(PersistenceUnitInfo incoming, Map merged, ClassLoader incomingLoader) {
+        if (persistenceUnitInfo == null || incoming == null) {
+            return;
+        }
+        if (!isComposite(persistenceUnitInfo) && !isComposite(incoming)) {
+            return;
+        }
+        List<ComponentSetting> deployedMembers = effectiveMemberSettings(persistenceUnitInfo, this.sessionComponentSettings, null);
+        List<ComponentSetting> requestedMembers = effectiveMemberSettings(incoming, componentSettings(merged), merged);
+        String deployedName = session.getName() != null ? session.getName() : this.sessionName;
+        ClassLoader deployedLoader = persistenceUnitInfo.getClassLoader() != null
+                ? persistenceUnitInfo.getClassLoader() : incomingLoader;
+        if (deployedMembers.size() != requestedMembers.size()) {
+            for (ComponentSetting requested : requestedMembers) {
+                validatedMemberClass(requested, incomingLoader);
+            }
+            throw incompatibleSessionComponents(deployedName, deployedMembers, requestedMembers);
+        }
+        for (int index = 0; index < deployedMembers.size(); index++) {
+            ComponentSetting existing = deployedMembers.get(index);
+            ComponentSetting requested = requestedMembers.get(index);
+            Class<?> deployedType = validatedMemberClass(existing, deployedLoader);
+            Class<?> requestedType = validatedMemberClass(requested, incomingLoader);
+            if (!existing.key.equals(requested.key) || !existing.value.equals(requested.value) || deployedType != requestedType) {
+                throw ValidationException.incompatibleSessionComponentSharing(deployedName, existing.key,
+                        existing.value, requested.value);
+            }
+        }
+    }
+
+    private static List<ComponentSetting> effectiveMemberSettings(PersistenceUnitInfo info, List<ComponentSetting> callerSettings, Map properties) {
+        Map<String, String> values = new HashMap<>();
+        for (ComponentSetting described : memberDescriptorSettings(info, properties)) {
+            values.put(described.key, described.value);
+        }
+        if (callerSettings != null) {
+            for (ComponentSetting caller : callerSettings) {
+                if (caller.key.startsWith("member.")) {
+                    values.put(caller.key, caller.value);
+                }
+            }
+        }
+        List<ComponentSetting> settings = new ArrayList<>(values.size());
+        for (Map.Entry<String, String> entry : values.entrySet()) {
+            settings.add(new ComponentSetting(entry.getKey(), entry.getValue()));
+        }
+        settings.sort((left, right) -> compareComponentKeys(left.key, right.key));
+        return settings;
+    }
+
+    private static Class<?> validatedMemberClass(ComponentSetting setting, ClassLoader loader) {
+        String property = memberPropertyKey(setting.key);
+        Map<String, Object> one = new HashMap<>();
+        one.put(property, setting.value);
+        SessionComponentRegistry.checkClassNames(one, loader);
+        try {
+            return SessionComponentRegistry.loadComponentClass(setting.value, loader);
+        } catch (ClassNotFoundException exception) {
+            throw ValidationException.invalidSessionComponentClass(property, property, setting.value, exception);
+        }
     }
 
     /**
@@ -5346,14 +5453,16 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     public EntityManagerSetupImpl refreshMetadata(Map<String, ?> properties){
         String sessionName = getSessionName();
         String uniqueName = getPersistenceUnitUniqueName();
-        EntityManagerSetupImpl newSetupImpl = new EntityManagerSetupImpl(uniqueName, sessionName);
-        newSetupImpl.setIsInContainerMode(isInContainerMode);
-        newSetupImpl.enableWeaving = enableWeaving;
         Map<Object, Object> refreshProperties = EntityManagerFactoryProvider.copyWithDefaults(getSession().getProperties());
         retainRequestedComponentProperties(refreshProperties, this.sessionComponentSettings);
         if (properties != null){
             refreshProperties.putAll(properties);
         }
+        // An explicit session name stays. A generated name follows the classes after the refresh.
+        String refreshedName = getOrBuildSessionName(refreshProperties, getPersistenceUnitInfo(), uniqueName);
+        EntityManagerSetupImpl newSetupImpl = new EntityManagerSetupImpl(uniqueName, refreshedName);
+        newSetupImpl.setIsInContainerMode(isInContainerMode);
+        newSetupImpl.enableWeaving = enableWeaving;
         newSetupImpl.predeploy(getPersistenceUnitInfo(), refreshProperties);
         // newSetupImpl has been already predeployed, predeploy will just increment factoryCount.
         if (!isInContainerMode) {
@@ -5371,7 +5480,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             //stop this EntityManagerSetupImpl's session from processing refresh commands. The new session should listen instead.
             getSession().setRefreshMetadataListener(null);
 
-            EntityManagerFactoryProvider.addEntityManagerSetupImpl(sessionName, newSetupImpl);
+            EntityManagerFactoryProvider.addEntityManagerSetupImpl(newSetupImpl.getSessionName(), newSetupImpl);
         }
         return newSetupImpl;
     }

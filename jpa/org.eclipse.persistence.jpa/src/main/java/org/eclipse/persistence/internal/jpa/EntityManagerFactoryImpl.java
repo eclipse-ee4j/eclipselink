@@ -506,6 +506,9 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
             }
             synchronized(EntityManagerFactoryProvider.emSetupImpls){
                 // bring back the old emSetupImpl and session
+                if (!sessionName.equals(newSetupImpl.getSessionName())) {
+                    EntityManagerFactoryProvider.emSetupImpls.remove(newSetupImpl.getSessionName());
+                }
                 EntityManagerFactoryProvider.emSetupImpls.put(sessionName, setupImpl);
                 SessionManager.getManager().getSessions().put(sessionName, setupImpl.getSession());
                 setupImpl.setIsMetadataExpired(false);

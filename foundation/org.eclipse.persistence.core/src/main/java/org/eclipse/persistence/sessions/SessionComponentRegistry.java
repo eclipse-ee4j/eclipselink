@@ -483,7 +483,11 @@ public final class SessionComponentRegistry {
         throw ValidationException.invalidSessionComponentClass(role.getSimpleName(), propertyKey, loaded.getName(), null);
     }
 
-    private static Class<?> loadComponentClass(String className, ClassLoader loader) throws ClassNotFoundException {
+    /**
+     * The application loader is first. This class's loader is used only after that loader misses.
+     * A miss is not a loaded class.
+     */
+    public static Class<?> loadComponentClass(String className, ClassLoader loader) throws ClassNotFoundException {
         ClassLoader eclipselinkLoader = SessionComponentRegistry.class.getClassLoader();
         ClassNotFoundException last = null;
         if (loader != null) {
