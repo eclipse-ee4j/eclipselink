@@ -726,7 +726,11 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public Collection<E> getRemovedElements() {
-        return getOrCreateDeferredChanges().removed;
+        DeferredChanges<E> changes = getOrCreateDeferredChanges();
+        if (changes.removed == null) {
+            changes.removed = new HashSet<>();
+        }
+        return changes.removed;
     }
 
     /**
@@ -735,7 +739,11 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      */
     @Override
     public Collection<E> getAddedElements() {
-        return getOrCreateDeferredChanges().added;
+        DeferredChanges<E> changes = getOrCreateDeferredChanges();
+        if (changes.added == null) {
+            changes.added = new HashSet<>();
+        }
+        return changes.added;
     }
 
     /**
@@ -743,7 +751,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      * Return if any elements that have been added before instantiation.
      */
     public boolean hasAddedElements() {
-        return (this.deferredChanges != null) && (!this.deferredChanges.added.isEmpty());
+        return deferredChanges != null && deferredChanges.added != null && !deferredChanges.added.isEmpty();
     }
 
     /**
@@ -751,7 +759,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
      * Return if any elements that have been removed before instantiation.
      */
     public boolean hasRemovedElements() {
-        return (this.deferredChanges != null) && (!this.deferredChanges.removed.isEmpty());
+        return deferredChanges != null && deferredChanges.removed != null && !deferredChanges.removed.isEmpty();
     }
 
     /**
@@ -781,7 +789,7 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
 
     /** Elements added or removed before instantiation. */
     private static final class DeferredChanges<E> {
-        private final Set<E> added = new HashSet<>();
-        private final Set<E> removed = new HashSet<>();
+        private Set<E> added;
+        private Set<E> removed;
     }
 }

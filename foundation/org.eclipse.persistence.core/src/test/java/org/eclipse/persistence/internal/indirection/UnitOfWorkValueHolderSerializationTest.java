@@ -58,6 +58,8 @@ public class UnitOfWorkValueHolderSerializationTest {
         UnitOfWorkValueHolder<Object> copy = copy(holder);
 
         assertEquals("backup", copy.getBackupValueHolder().getValue());
+        assertEquals("children", copy.getSourceAttributeName());
+        assertEquals("children", copy(copy).getSourceAttributeName());
         assertNull(copy.getRemoteUnitOfWork());
         assertNull(copy.getSourceObject());
         assertNull(copy.getWrappedValueHolderRemoteID());
@@ -77,9 +79,7 @@ public class UnitOfWorkValueHolderSerializationTest {
     }
 
     private static UnitOfWorkValueHolder<Object> holder() {
-        UnitOfWorkValueHolder<Object> holder = new UnitOfWorkQueryValueHolder<>();
-        holder.setMapping(mapping());
-        return holder;
+        return new UnitOfWorkQueryValueHolder<>(new ValueHolder<>(), "source", mapping(), new UnitOfWorkImpl());
     }
 
     private static OneToManyMapping mapping() {

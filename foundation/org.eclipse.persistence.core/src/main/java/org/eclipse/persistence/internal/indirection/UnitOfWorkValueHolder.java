@@ -63,7 +63,7 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
     protected ValueHolderInterface<T> backupValueHolder;
 
     /**
-     * What only a remote unit of work needs, null for all other sessions.
+     * Source information for remote units of work and deserialized holders without a mapping.
      * PERF: there is a value holder for every lazy relationship of every managed object, so these are not fields of its own.
      */
     private transient RemoteSource remoteSource;
@@ -400,12 +400,13 @@ public abstract class UnitOfWorkValueHolder<T> extends DatabaseValueHolder<T> im
         ObjectInputStream.GetField fields = in.readFields();
         this.backupValueHolder = (ValueHolderInterface<T>) fields.get("backupValueHolder", null);
         UnitOfWorkImpl unitOfWork = (UnitOfWorkImpl) fields.get("remoteUnitOfWork", null);
-        // The attribute name is always written, but only a remote unit of work reads it.
-        if (unitOfWork != null) {
+        // The mapping is transient, so even a local holder must retain its serialized attribute name.
+        String attributeName = (String) fields.get("sourceAttributeName", null);
+        if (unitOfWork != null || attributeName != null) {
             RemoteSource source = getOrCreateRemoteSource();
             source.unitOfWork = unitOfWork;
             source.object = fields.get("sourceObject", null);
-            source.attributeName = (String) fields.get("sourceAttributeName", null);
+            source.attributeName = attributeName;
             source.wrappedValueHolderID = (ObjID) fields.get("wrappedValueHolderRemoteID", null);
         }
     }
