@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 DruID. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -658,7 +659,7 @@ public class CacheKeyConcurrencyTest {
             getInstanceLock().lock();
             try {
                 setObject(published);
-                depth.set(0);
+                depth = 0;
                 setActiveThread(null);
             } finally {
                 getInstanceLock().unlock();
