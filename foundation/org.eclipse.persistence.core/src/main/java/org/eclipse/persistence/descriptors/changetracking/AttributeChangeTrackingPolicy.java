@@ -187,13 +187,8 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
     public void setAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor, String mappingAttribute){
         AttributeChangeListener parentListener = (AttributeChangeListener)((ChangeTracker)parent)._persistence_getPropertyChangeListener();
         // A parent without a listener compares. It does not clear the changes of a listener, for example on refresh.
-        AggregateAttributeChangeListener listener = parentListener == null ? null
-                : new AggregateAttributeChangeListener(descriptor, uow, parentListener, mappingAttribute, aggregate);
-        if (listener != null && ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener() instanceof AggregateAttributeChangeListener previous) {
-            // A flush creates new listeners, the database still has these collections.
-            listener.takeStoredCollections(previous);
-        }
-        ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(listener);
+        ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(parentListener == null ? null
+                : new AggregateAttributeChangeListener(descriptor, uow, parentListener, mappingAttribute, aggregate));
 
         // Any other aggregate has no change records of its own, every reported change writes all values.
         if (descriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {

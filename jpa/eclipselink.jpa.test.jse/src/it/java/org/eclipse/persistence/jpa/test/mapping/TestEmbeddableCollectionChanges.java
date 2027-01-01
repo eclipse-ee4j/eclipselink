@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -18,6 +18,8 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -28,6 +30,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import jakarta.persistence.Access;
@@ -43,12 +46,16 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.JoinTable;
 import jakarta.persistence.ManyToMany;
 import jakarta.persistence.MapKeyColumn;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderColumn;
 import jakarta.persistence.RollbackException;
+import jakarta.persistence.Table;
+import jakarta.persistence.Temporal;
+import jakarta.persistence.TemporalType;
 
 import org.eclipse.persistence.annotations.ChangeTracking;
 import org.eclipse.persistence.annotations.ChangeTrackingType;
@@ -66,6 +73,7 @@ import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.jpa.test.framework.Property;
+import org.eclipse.persistence.mappings.foundation.AbstractDirectMapping;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.eclipse.persistence.sessions.SessionEvent;
@@ -656,12 +664,41 @@ public class TestEmbeddableCollectionChanges {
     @Access(AccessType.FIELD)
     public static class NamedShape extends Shape {
         private String name = "name";
+        @Embedded
+        private Details details = new Details();
+    }
+
+    /** Only a subclass of the shape has it. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Details {
+        private String label = "label";
+
+        void setLabel(String value) {
+            label = value;
+        }
     }
 
     @Embeddable
     @Access(AccessType.FIELD)
     public static class ColoredShape extends Shape {
         private String color = "red";
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class ShapeBox {
+        @Embedded
+        private Shape shape = new NamedShape();
+    }
+
+    @Entity(name = "EmbColBox")
+    @Access(AccessType.FIELD)
+    public static class BoxOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private ShapeBox box = new ShapeBox();
     }
 
     @Entity(name = "EmbColShape")
@@ -707,7 +744,170 @@ public class TestEmbeddableCollectionChanges {
             for (Class<?> type : List.of(Shape.class, NamedShape.class, ColoredShape.class)) {
                 new ObjectTrackingCustomizer().customize(session.getDescriptor(type));
             }
+            new ObjectTrackingCustomizer().customize(session.getDescriptor(ShapeBox.class));
+            new ObjectTrackingCustomizer().customize(session.getDescriptor(Details.class));
         }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Tagged {
+        private String label = "label";
+        @ElementCollection
+        private List<String> tags = new ArrayList<>();
+
+        static Tagged of(Tagged tagged, String... values) {
+            tagged.tags.addAll(List.of(values));
+            return tagged;
+        }
+
+        void addTag(String value) {
+            tags.add(value);
+        }
+    }
+
+    /** It has a collection that the superclass does not have. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class MarkedTagged extends Tagged {
+        @ManyToMany
+        @JoinTable(name = "EMBCOL_MARK", joinColumns = @JoinColumn(name = "OWNER_ID", referencedColumnName = "ID"),
+                inverseJoinColumns = @JoinColumn(name = "ITEM_ID", referencedColumnName = "ID"))
+        private List<Item> marks = new ArrayList<>();
+    }
+
+    /** It is not woven, but its superclass is. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class UntrackedTagged extends Tagged {
+        private String untracked = "untracked";
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class TaggedBox {
+        @Embedded
+        private Tagged tagged = new Tagged();
+
+        static TaggedBox of(Tagged tagged) {
+            TaggedBox box = new TaggedBox();
+            box.tagged = tagged;
+            return box;
+        }
+
+        void setTagged(Tagged value) {
+            tagged = value;
+        }
+    }
+
+    @Entity(name = "EmbColTagged")
+    @Access(AccessType.FIELD)
+    public static class TaggedOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private TaggedBox box;
+
+        static TaggedOwner of(Tagged tagged) {
+            TaggedOwner owner = new TaggedOwner();
+            owner.box = TaggedBox.of(tagged);
+            return owner;
+        }
+
+        void setBox(TaggedBox value) {
+            box = value;
+        }
+    }
+
+    /** Creates the join table, that is not done for a subclass of an embeddable. */
+    @Entity(name = "EmbColMark")
+    @Table(name = "EMBCOL_MARK")
+    @Access(AccessType.FIELD)
+    public static class Mark {
+        @Id
+        @Column(name = "OWNER_ID")
+        private long ownerId;
+        @Column(name = "ITEM_ID")
+        private String itemId;
+    }
+
+    /** The join columns need an entity that has the subclass itself. */
+    @Entity(name = "EmbColMarked")
+    @Access(AccessType.FIELD)
+    public static class MarkedOwner {
+        @Id
+        private long id;
+        @Embedded
+        private MarkedTagged tagged;
+    }
+
+    public static class TaggedCustomizer implements SessionCustomizer {
+        @Override
+        public void customize(Session session) {
+            ClassDescriptor parent = session.getDescriptor(Tagged.class);
+            parent.descriptorIsAggregate();
+            parent.getInheritancePolicy().setClassIndicatorFieldName("KIND");
+            for (Class<?> type : List.of(Tagged.class, MarkedTagged.class, UntrackedTagged.class)) {
+                parent.getInheritancePolicy().addClassIndicator(type, type.getSimpleName());
+                if (type != Tagged.class) {
+                    ClassDescriptor child = session.getDescriptor(type);
+                    child.getInheritancePolicy().setParentClass(Tagged.class);
+                    child.removeMappingForAttributeName("label");
+                    child.removeMappingForAttributeName("tags");
+                }
+            }
+            session.getDescriptor(MarkedOwner.class).removeMappingForAttributeName("tagged");
+        }
+    }
+
+    public static class DeferredTaggedCustomizer extends TaggedCustomizer {
+        @Override
+        public void customize(Session session) {
+            super.customize(session);
+            for (Class<?> type : List.of(Tagged.class, TaggedBox.class)) {
+                session.getDescriptor(type).setObjectChangePolicy(new DeferredChangeDetectionPolicy());
+            }
+        }
+    }
+
+    /** With the customizer, the date can change without an event, so this embeddable cannot track its changes. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Dated {
+        private String label = "label";
+        @Temporal(TemporalType.TIMESTAMP)
+        private Date date = new Date(0);
+
+        void setLabel(String value) {
+            label = value;
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.ATTRIBUTE)
+    public static class DatedBox {
+        @Embedded
+        private Dated dated = new Dated();
+    }
+
+    /** The classes are woven before this is known. */
+    public static class DatedCustomizer implements SessionCustomizer {
+        @Override
+        public void customize(Session session) {
+            ((AbstractDirectMapping) session.getDescriptor(Dated.class).getMappingForAttributeName("date")).setIsMutable(true);
+        }
+    }
+
+    @Entity(name = "EmbColDated")
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.ATTRIBUTE)
+    public static class DatedOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private DatedBox box = new DatedBox();
     }
 
     /** The key of the map is not an attribute of the item. */
@@ -776,6 +976,10 @@ public class TestEmbeddableCollectionChanges {
         @ElementCollection
         private List<String> storedValues = new ArrayList<>(List.of("saved"));
         private String deferredText = "old";
+
+        void setStoredValues(List<String> values) {
+            storedValues = values;
+        }
     }
 
     @Embeddable
@@ -802,8 +1006,20 @@ public class TestEmbeddableCollectionChanges {
         }
     }
 
+    @Entity(name = "EmbColDeferred")
+    @Access(AccessType.FIELD)
+    public static class DeferredOwner {
+        @Id
+        private long id = 1;
+        @Embedded
+        private DeferredText content = new DeferredText();
+    }
+
     @Emf(name = "wrappedEmf", createTables = DDLGen.DROP_CREATE, classes = {Wrapped.class, Wrapper.class, DeferredText.class})
     private EntityManagerFactory wrappedEmf;
+
+    @Emf(name = "deferredEmf", createTables = DDLGen.DROP_CREATE, classes = {DeferredOwner.class, DeferredText.class})
+    private EntityManagerFactory deferredEmf;
 
     @Emf(name = "directEmf", createTables = DDLGen.DROP_CREATE, classes = {Direct.class, Inner.class, Item.class})
     private EntityManagerFactory directEmf;
@@ -823,13 +1039,30 @@ public class TestEmbeddableCollectionChanges {
     @Emf(name = "objectEmf", createTables = DDLGen.DROP_CREATE, classes = {ObjectOwner.class, Outer.class, Inner.class, Item.class})
     private EntityManagerFactory objectEmf;
 
-    @Emf(name = "shapeEmf", createTables = DDLGen.DROP_CREATE, classes = {ShapeOwner.class, Shape.class, NamedShape.class, ColoredShape.class, Item.class},
+    @Emf(name = "shapeEmf", createTables = DDLGen.DROP_CREATE, classes = {ShapeOwner.class, BoxOwner.class, ShapeBox.class, Shape.class, NamedShape.class, ColoredShape.class, Details.class, Item.class},
             properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER, value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$ShapeCustomizer"))
     private EntityManagerFactory shapeEmf;
 
-    @Emf(name = "trackedShapeEmf", createTables = DDLGen.DROP_CREATE, classes = {ShapeOwner.class, Shape.class, NamedShape.class, ColoredShape.class, Item.class},
+    @Emf(name = "trackedShapeEmf", createTables = DDLGen.DROP_CREATE, classes = {ShapeOwner.class, BoxOwner.class, ShapeBox.class, Shape.class, NamedShape.class, ColoredShape.class, Details.class, Item.class},
             properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER, value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$ObjectTrackedShapeCustomizer"))
     private EntityManagerFactory trackedShapeEmf;
+
+    @Emf(name = "taggedEmf", createTables = DDLGen.DROP_CREATE,
+            classes = {TaggedOwner.class, TaggedBox.class, Tagged.class, MarkedTagged.class, UntrackedTagged.class, MarkedOwner.class, Mark.class, Item.class},
+            properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER,
+                    value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$TaggedCustomizer"))
+    private EntityManagerFactory taggedEmf;
+
+    @Emf(name = "deferredTaggedEmf", createTables = DDLGen.DROP_CREATE,
+            classes = {TaggedOwner.class, TaggedBox.class, Tagged.class, MarkedTagged.class, UntrackedTagged.class, MarkedOwner.class, Mark.class, Item.class},
+            properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER,
+                    value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$DeferredTaggedCustomizer"))
+    private EntityManagerFactory deferredTaggedEmf;
+
+    @Emf(name = "datedEmf", createTables = DDLGen.DROP_CREATE, classes = {DatedOwner.class, DatedBox.class, Dated.class},
+            properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER,
+                    value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$DatedCustomizer"))
+    private EntityManagerFactory datedEmf;
 
     @Emf(name = "keyedEmf", createTables = DDLGen.DROP_CREATE, classes = {KeyedOwner.class, Keyed.class, Item.class})
     private EntityManagerFactory keyedEmf;
@@ -1687,6 +1920,14 @@ public class TestEmbeddableCollectionChanges {
             first.setHolder(CodesHolder.of("c"));
             first.getHolder().codes.more().moreValues().add("d");
         }, "c[c]c[c, d]", "a[a, b]a[a, b]");
+        // The same record again, in another holder.
+        verifyCoded((first, second) -> {
+            CodesHolder previous = CodesHolder.of("c", "d");
+            first.setHolder(previous);
+            CodesHolder holder = new CodesHolder();
+            holder.codes = previous.codes;
+            first.setHolder(holder);
+        }, "c[c, d]c[c, d]", "a[a, b]a[a, b]");
     }
 
     @Test
@@ -1748,6 +1989,269 @@ public class TestEmbeddableCollectionChanges {
                         em.find(Wrapped.class, 1L).wrapper.content.storedValues.stream().sorted().toList()));
             }
         }
+    }
+
+    /** The new list does not know what is in the database. */
+    @Test
+    public void testReplaceCollectionOfDeferredEmbeddableAndWrapIt() {
+        for (boolean isValueChanged : List.of(false, true)) {
+            for (boolean isReplacedTwice : List.of(false, true)) {
+                create(wrappedEmf, new Wrapped());
+                inTransaction(wrappedEmf, em -> {
+                    Wrapped wrapped = em.find(Wrapped.class, 1L);
+                    DeferredText content = wrapped.wrapper.content;
+                    if (isReplacedTwice) {
+                        content.setStoredValues(new ArrayList<>(List.of("other")));
+                    }
+                    content.setStoredValues(new ArrayList<>(List.of("added")));
+                    if (isValueChanged) {
+                        content.deferredText = "new";
+                    }
+                    wrapped.wrap(content);
+                });
+                wrappedEmf.getCache().evictAll();
+                String message = "value " + isValueChanged + ", twice " + isReplacedTwice;
+                inTransaction(wrappedEmf, em -> assertEquals(message, List.of("added"),
+                        new ArrayList<>(em.find(Wrapped.class, 1L).wrapper.content.storedValues)));
+            }
+        }
+    }
+
+    @Test
+    public void testRemoveCollectionOfDeferredEmbeddableAndWrapIt() {
+        for (List<String> replacement : Arrays.asList(null, new ArrayList<String>())) {
+            create(wrappedEmf, new Wrapped());
+            inTransaction(wrappedEmf, em -> {
+                Wrapped wrapped = em.find(Wrapped.class, 1L);
+                DeferredText content = wrapped.wrapper.content;
+                content.setStoredValues(replacement);
+                wrapped.wrap(content);
+            });
+            wrappedEmf.getCache().evictAll();
+            inTransaction(wrappedEmf, em -> assertEquals(List.of(), new ArrayList<>(em.find(Wrapped.class, 1L).wrapper.content.storedValues)));
+        }
+    }
+
+    /** The entity is not compared, so the embeddable has to report what has changed. */
+    @Test
+    public void testChangeDeferredEmbeddableInPlace() {
+        verifyDeferred(content -> content.deferredText = "new", "new", "saved");
+        verifyDeferred(content -> content.setStoredValues(new ArrayList<>(List.of("added"))), "old", "added");
+        verifyDeferred(content -> content.setStoredValues(null), "old");
+        verifyDeferred(content -> content.storedValues.add("added"), "old", "added", "saved");
+        verifyDeferred(content -> content.storedValues.clear(), "old");
+        verifyDeferred(content -> {
+            content.storedValues.add("added");
+            content.deferredText = "new";
+        }, "new", "added", "saved");
+        verifyDeferred(content -> {
+            content.deferredText = "new";
+            content.setStoredValues(new ArrayList<>(List.of("other")));
+            content.storedValues.add("added");
+        }, "new", "added", "other");
+    }
+
+    private void verifyDeferred(Consumer<DeferredText> change, String text, String... values) {
+        verifyDeferred(wrappedEmf, new Wrapped(), owner -> owner.wrapper.content, change, text, values);
+        verifyDeferred(deferredEmf, new DeferredOwner(), owner -> owner.content, change, text, values);
+    }
+
+    private <T> void verifyDeferred(EntityManagerFactory emf, T created, Function<T, DeferredText> getter, Consumer<DeferredText> change,
+            String text, String... values) {
+        @SuppressWarnings("unchecked")
+        Class<T> type = (Class<T>) created.getClass();
+        for (boolean isCached : List.of(true, false)) {
+            for (boolean isFlushed : List.of(true, false)) {
+                deleteAll();
+                inTransaction(emf, em -> em.merge(created));
+                if (!isCached) {
+                    emf.getCache().evictAll();
+                }
+                inTransaction(emf, em -> {
+                    DeferredText content = getter.apply(em.find(type, 1L));
+                    if (isFlushed) {
+                        content.deferredText = "flushed";
+                        em.flush();
+                        content.deferredText = "old";
+                    }
+                    change.accept(content);
+                });
+                // The first time from the cache.
+                for (String source : List.of("cache", "database")) {
+                    inTransaction(emf, em -> {
+                        DeferredText content = getter.apply(em.find(type, 1L));
+                        assertEquals(source, text, content.deferredText);
+                        assertEquals(source, List.of(values), content.storedValues.stream().sorted().toList());
+                    });
+                    emf.getCache().evictAll();
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testChangeCollectionOfDeferredEmbeddableAfterFlushAndWrapIt() {
+        create(wrappedEmf, new Wrapped());
+        inTransaction(wrappedEmf, em -> {
+            Wrapped wrapped = em.find(Wrapped.class, 1L);
+            wrapped.wrapper.content.storedValues.add("first");
+            em.flush();
+            wrapped.wrapper.content.storedValues.add("second");
+            wrapped.wrap(wrapped.wrapper.content);
+        });
+        wrappedEmf.getCache().evictAll();
+        inTransaction(wrappedEmf, em -> assertEquals(List.of("first", "saved", "second"),
+                em.find(Wrapped.class, 1L).wrapper.content.storedValues.stream().sorted().toList()));
+    }
+
+    /** What was replaced before a commit or a flush says nothing about the database afterwards. */
+    @Test
+    public void testReplaceCollectionAgainAndWrapDeferredEmbeddable() {
+        for (boolean isWrappedFirst : List.of(true, false)) {
+            verifyReplacedAgain(isWrappedFirst);
+        }
+    }
+
+    private void verifyReplacedAgain(boolean isWrappedFirst) {
+        for (boolean isCommitted : List.of(true, false)) {
+            for (List<String> second : List.of(List.of("saved"), List.of("added"), List.of("third"))) {
+                create(wrappedEmf, new Wrapped());
+                try (EntityManager em = wrappedEmf.createEntityManager()) {
+                    em.getTransaction().begin();
+                    Wrapped wrapped = em.find(Wrapped.class, 1L);
+                    wrapped.wrapper.content.setStoredValues(new ArrayList<>(List.of("added")));
+                    if (isWrappedFirst) {
+                        wrapped.wrap(wrapped.wrapper.content);
+                    }
+                    if (isCommitted) {
+                        em.getTransaction().commit();
+                        em.getTransaction().begin();
+                    } else {
+                        em.flush();
+                    }
+                    wrapped.wrapper.content.setStoredValues(new ArrayList<>(second));
+                    wrapped.wrap(wrapped.wrapper.content);
+                    em.getTransaction().commit();
+                }
+                wrappedEmf.getCache().evictAll();
+                inTransaction(wrappedEmf, em -> assertEquals("committed " + isCommitted,
+                        second, new ArrayList<>(em.find(Wrapped.class, 1L).wrapper.content.storedValues)));
+            }
+        }
+    }
+
+    /**
+     * The mapping declares the parent class of the value. The box reports only that something has changed, so the shape
+     * and its embeddable have to report to it.
+     */
+    @Test
+    public void testChangeEmbeddableOfEmbeddableSubclass() {
+        assumeTrue(new BoxOwner() instanceof PersistenceWeaved);
+        deleteAll();
+        inTransaction(trackedShapeEmf, em -> em.persist(new BoxOwner()));
+        for (String label : List.of("cached", "read")) {
+            if (label.equals("read")) {
+                trackedShapeEmf.getCache().evictAll();
+            }
+            inTransaction(trackedShapeEmf, em -> ((NamedShape) em.find(BoxOwner.class, 1L).box.shape).details.setLabel(label));
+            trackedShapeEmf.getCache().evictAll();
+            inTransaction(trackedShapeEmf, em -> assertEquals(label, ((NamedShape) em.find(BoxOwner.class, 1L).box.shape).details.label));
+        }
+    }
+
+    @Test
+    public void testMergeEmbeddableAndChangeCollection() {
+        for (EntityManagerFactory emf : List.of(taggedEmf, deferredTaggedEmf)) {
+            for (Supplier<Tagged> type : List.<Supplier<Tagged>>of(Tagged::new, UntrackedTagged::new)) {
+                create(emf, TaggedOwner.of(Tagged.of(type.get(), "saved")));
+                inTransaction(emf, em -> em.merge(TaggedOwner.of(Tagged.of(type.get(), "merged", "saved"))));
+                verifyTags(emf, "merged", "saved");
+                inTransaction(emf, em -> em.merge(TaggedOwner.of(Tagged.of(type.get(), "merged"))).box.tagged.addTag("added"));
+                verifyTags(emf, "added", "merged");
+            }
+        }
+    }
+
+    private static void verifyTags(EntityManagerFactory emf, String... tags) {
+        emf.getCache().evictAll();
+        inTransaction(emf, em -> assertEquals(List.of(tags), em.find(TaggedOwner.class, 1L).box.tagged.tags.stream().sorted().toList()));
+    }
+
+    /** In between there is an embeddable without the collection. */
+    @Test
+    public void testSetEmbeddableSubclassAgain() {
+        deleteAll();
+        inTransaction(taggedEmf, em -> {
+            Item item = new Item("a");
+            em.persist(item);
+            MarkedTagged marked = new MarkedTagged();
+            marked.marks.add(item);
+            em.persist(TaggedOwner.of(marked));
+        });
+        inTransaction(taggedEmf, em -> assertEquals(1, em.createQuery("SELECT m FROM EmbColMark m", Mark.class).getResultList().size()));
+        inTransaction(taggedEmf, em -> {
+            TaggedOwner owner = em.find(TaggedOwner.class, 1L);
+            owner.setBox(TaggedBox.of(new Tagged()));
+            owner.box.setTagged(new MarkedTagged());
+        });
+        inTransaction(taggedEmf, em -> assertEquals(List.of(), em.createQuery("SELECT m FROM EmbColMark m", Mark.class).getResultList()));
+    }
+
+    @Test
+    public void testChangeMutableValueOfUntrackedEmbeddable() {
+        create(datedEmf, new DatedOwner());
+        inTransaction(datedEmf, em -> {
+            Dated dated = em.find(DatedOwner.class, 1L).box.dated;
+            dated.date.setTime(1000);
+            dated.setLabel("new");
+        });
+        datedEmf.getCache().evictAll();
+        inTransaction(datedEmf, em -> assertEquals(1000, em.find(DatedOwner.class, 1L).box.dated.date.getTime()));
+    }
+
+    /** The lists of the records move to the other entity, also if nothing has loaded them. */
+    @Test
+    public void testSwapHoldersWithDifferentRecords() {
+        for (boolean isLoaded : List.of(true, false)) {
+            create(codedEmf, new Coded());
+            inTransaction(codedEmf, em -> em.persist(new Coded(2)));
+            inTransaction(codedEmf, em -> em.find(Coded.class, 1L).getHolder().setCodes(Codes.of("c", "d")));
+            codedEmf.getCache().evictAll();
+            inTransaction(codedEmf, em -> {
+                Coded first = em.find(Coded.class, 1L);
+                Coded second = em.find(Coded.class, 2L);
+                if (isLoaded) {
+                    assertEquals("c[c, d]c[c, d]", first.getHolder().toString());
+                    assertEquals("a[a, b]a[a, b]", second.getHolder().toString());
+                }
+                CodesHolder previous = first.getHolder();
+                first.setHolder(second.getHolder());
+                second.setHolder(previous);
+            });
+            codedEmf.getCache().evictAll();
+            inTransaction(codedEmf, em -> {
+                assertEquals("loaded " + isLoaded, "a[a, b]a[a, b]", em.find(Coded.class, 1L).getHolder().toString());
+                assertEquals("loaded " + isLoaded, "c[c, d]c[c, d]", em.find(Coded.class, 2L).getHolder().toString());
+            });
+        }
+    }
+
+    /** The original outer embeddable has the changed nested one, too. */
+    @Test
+    public void testReplaceOuterEmbeddableTwiceAndChangeNestedOne() {
+        create(nestedEmf, new Nested());
+        nestedEmf.getCache().evictAll();
+        inTransaction(nestedEmf, em -> {
+            Nested nested = em.find(Nested.class, 1L);
+            Inner inner = nested.getInner();
+            nested.setInner(inner);
+            inner.setText("changed");
+            Inner copy = Inner.sharing(inner);
+            copy.setText("changed");
+            nested.setInner(copy);
+        });
+        nestedEmf.getCache().evictAll();
+        inTransaction(nestedEmf, em -> assertEquals("changed", em.find(Nested.class, 1L).getInner().text));
     }
 
     private static Inner innerWithList(List<String> list) {
@@ -2054,6 +2558,11 @@ public class TestEmbeddableCollectionChanges {
         delete(trackedShapeEmf, "EmbColShape");
         delete(keyedEmf, "EmbColKeyed");
         delete(wrappedEmf, "EmbColWrapped");
+        delete(deferredEmf, "EmbColDeferred");
+        delete(taggedEmf, "EmbColTagged");
+        delete(taggedEmf, "EmbColMark");
+        delete(datedEmf, "EmbColDated");
+        delete(shapeEmf, "EmbColBox");
         // A failed test can leave items without an owner.
         delete(directEmf, "EmbColItem");
     }

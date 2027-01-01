@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -24,6 +24,7 @@ import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChan
 import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.beans.PropertyChangeEvent;
@@ -134,7 +135,10 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
                     && (descriptor.getFetchGroupManager() == null || descriptor.getFetchGroupManager().isAttributeFetched(aggregate, mapping.getAttributeName()))) {
                 Object nestedAggregate = mapping.getAttributeValueFromObject(aggregate);
                 if (nestedAggregate instanceof ChangeTracker) {
-                    descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, mapping.getReferenceDescriptor(), mapping.getAttributeName());
+                    // A subclass can have more collections and aggregates.
+                    ClassDescriptor reference = mapping instanceof AggregateObjectMapping aggregateMapping
+                            ? aggregateMapping.getReferenceDescriptor(nestedAggregate.getClass(), uow) : mapping.getReferenceDescriptor();
+                    descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, reference, mapping.getAttributeName());
                 } else if (nestedAggregate instanceof Record) {
                     // The collections of the record report their changes.
                     mapping.setChangeListener(aggregate, ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener(), uow);

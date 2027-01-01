@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -39,6 +39,7 @@ import org.eclipse.persistence.descriptors.changetracking.AttributeChangeTrackin
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
+import org.eclipse.persistence.descriptors.changetracking.ObjectChangePolicy;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
 import org.eclipse.persistence.descriptors.copying.CopyPolicy;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
@@ -67,6 +68,7 @@ import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.internal.weaving.PersistenceWeavedChangeTracking;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.converters.Converter;
 import org.eclipse.persistence.mappings.foundation.AbstractTransformationMapping;
@@ -2083,16 +2085,10 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             } else if (getDescriptor().getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)
                     && getReferenceDescriptor().getObjectChangePolicy().getClass().equals(AttributeChangeTrackingPolicy.class)) {
                 getReferenceDescriptor().setObjectChangePolicy(new ObjectChangeTrackingPolicy());
-            } else if (getDescriptor().getObjectChangePolicy().isAttributeChangeTrackingPolicy()
-                    && getReferenceDescriptor().getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)) {
-                // The owner is not compared, so it needs the changed attributes. Knowing that something has changed is not enough.
-                getReferenceDescriptor().setObjectChangePolicy(new AttributeChangeTrackingPolicy());
+            } else if (getDescriptor().getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {
+                trackAttributes(getReferenceDescriptor(), session);
                 if (getReferenceDescriptor().hasInheritance()) {
-                    for (ClassDescriptor child : getReferenceDescriptor().getInheritancePolicy().getAllChildDescriptors()) {
-                        if (child.getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)) {
-                            child.setObjectChangePolicy(new AttributeChangeTrackingPolicy());
-                        }
-                    }
+                    getReferenceDescriptor().getInheritancePolicy().getAllChildDescriptors().forEach(child -> trackAttributes(child, session));
                 }
             }
 
@@ -2103,6 +2099,19 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
 
             getReferenceDescriptor().postInitialize(session);
+        }
+    }
+
+    /**
+     * The owner tracks its attributes and is not compared, so it needs the changed attributes of the aggregate, too.
+     * Knowing that something has changed is not enough, and nothing would start a comparison of the aggregate.
+     */
+    private static void trackAttributes(ClassDescriptor aggregate, AbstractSession session) {
+        ObjectChangePolicy policy = aggregate.getObjectChangePolicy();
+        if (policy.getClass().equals(ObjectChangeTrackingPolicy.class) || policy.getClass().equals(DeferredChangeDetectionPolicy.class)
+                && List.of(aggregate.getJavaClass().getInterfaces()).contains(PersistenceWeavedChangeTracking.class)
+                && aggregate.supportsChangeTracking(session.getProject())) {
+            aggregate.setObjectChangePolicy(new AttributeChangeTrackingPolicy());
         }
     }
 
