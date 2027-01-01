@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 1998, 2020 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -14,6 +15,9 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.queries;
 
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
+import org.eclipse.persistence.internal.sessions.AbstractRecord;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.eclipse.persistence.mappings.converters.Converter;
 
 /**
@@ -88,5 +92,22 @@ public class DirectReadQuery extends DataReadQuery {
     @Override
     public boolean isDirectReadQuery() {
         return true;
+    }
+
+    /**
+     * INTERNAL:
+     * Build the result value for the row.
+     * Copy a Date or Calendar only when this query's source mapping is a
+     * direct collection, so the container does not keep the row instance.
+     * Every other direct read returns the row value. A map row is returned
+     * as that row; its fields are not copied.
+     */
+    @Override
+    public Object buildObject(AbstractRecord row) {
+        Object value = super.buildObject(row);
+        if (getSourceMapping() instanceof DirectCollectionMapping) {
+            return TemporalValueCopy.copy(value);
+        }
+        return value;
     }
 }

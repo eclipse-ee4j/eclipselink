@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -21,6 +21,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.oxm.mappings.Field;
 import org.eclipse.persistence.internal.queries.CollectionContainerPolicy;
@@ -126,11 +127,21 @@ public abstract class AbstractCompositeDirectCollectionMapping extends DatabaseM
     /**
      * INTERNAL:
      * Clone the attribute from the clone and assign it to the backup.
-     * For these mappings, this is the same as building the first clone.
+     * A mutable converter still deep-copies. Otherwise the backup container is
+     * new and its elements stay the working instances, so an in-place edit is
+     * not a change.
      */
     @Override
     public void buildBackupClone(Object clone, Object backup, UnitOfWorkImpl unitOfWork) {
-        this.buildClone(clone, null, backup, null, unitOfWork);
+        if ((getValueConverter() != null) && getValueConverter().isMutable()) {
+            this.buildClone(clone, null, backup, null, unitOfWork);
+            return;
+        }
+        Object attributeValue = this.getAttributeValueFromObject(clone);
+        Object backupValue = attributeValue == null
+                ? this.getContainerPolicy().containerInstance()
+                : this.getContainerPolicy().cloneFor(attributeValue);
+        this.setAttributeValueInObject(backup, backupValue);
     }
 
     /**
@@ -173,23 +184,21 @@ public abstract class AbstractCompositeDirectCollectionMapping extends DatabaseM
     protected Object buildClonePart(Object attributeValue, CacheKey parentCacheKey, AbstractSession cloningSession) {
         if (attributeValue == null) {
             return this.getContainerPolicy().containerInstance();
-        } else {
-            if ((getValueConverter() == null) || (!getValueConverter().isMutable())) {
-                return this.getContainerPolicy().cloneFor(attributeValue);
-            }
-
-            // Clone the values of the collection as well.
-            Object cloneContainer = this.getContainerPolicy().containerInstance();
-            Object iterator = this.getContainerPolicy().iteratorFor(attributeValue);
-            while (this.getContainerPolicy().hasNext(iterator)) {
-                Object originalValue = this.getContainerPolicy().next(iterator, cloningSession);
-
-                // Bug 4182377 - there was a typo in the conversion logic
-                Object cloneValue = getValueConverter().convertDataValueToObjectValue(getValueConverter().convertObjectValueToDataValue(originalValue, cloningSession), cloningSession);
-                this.getContainerPolicy().addInto(cloneValue, cloneContainer, cloningSession);
-            }
-            return cloneContainer;
         }
+        Object cloneContainer = this.getContainerPolicy().containerInstance();
+        Object iterator = this.getContainerPolicy().iteratorFor(attributeValue);
+        while (this.getContainerPolicy().hasNext(iterator)) {
+            Object originalValue = this.getContainerPolicy().next(iterator, cloningSession);
+            Object cloneValue;
+            if ((getValueConverter() != null) && getValueConverter().isMutable()) {
+                // Bug 4182377 - there was a typo in the conversion logic
+                cloneValue = getValueConverter().convertDataValueToObjectValue(getValueConverter().convertObjectValueToDataValue(originalValue, cloningSession), cloningSession);
+            } else {
+                cloneValue = TemporalValueCopy.copy(originalValue);
+            }
+            this.getContainerPolicy().addInto(cloneValue, cloneContainer, cloningSession);
+        }
+        return cloneContainer;
     }
 
     /**
@@ -219,11 +228,15 @@ public abstract class AbstractCompositeDirectCollectionMapping extends DatabaseM
     /**
      * INTERNAL:
      * Build and return a new element based on the specified element.
-     * Direct collections simply return the element itself, since it is immutable.
+     * A Date or Calendar is copied when the converter is not mutable so the
+     * target does not keep the source instance.
      */
     @Override
     public Object buildElementFromElement(Object object, MergeManager mergeManager, AbstractSession targetSession) {
-        return object;
+        if ((getValueConverter() != null) && getValueConverter().isMutable()) {
+            return object;
+        }
+        return TemporalValueCopy.copy(object);
     }
 
     /**

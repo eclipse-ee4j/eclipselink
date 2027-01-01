@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -39,6 +39,7 @@ import org.eclipse.persistence.internal.expressions.SQLSelectStatement;
 import org.eclipse.persistence.internal.helper.ClassConstants;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.indirection.TransparentIndirectionPolicy;
 import org.eclipse.persistence.internal.queries.ContainerPolicy;
@@ -378,7 +379,7 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
         if (getValueConverter() != null){
             key = getValueConverter().convertDataValueToObjectValue(key, session);
         }
-        return key;
+        return TemporalValueCopy.copy(key);
     }
 
     /**
@@ -547,7 +548,7 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
             for (Object iterator = containerPolicy.iteratorFor(valueOfSource);
                      containerPolicy.hasNext(iterator);) {
                 Map.Entry entry = (Map.Entry)containerPolicy.nextEntry(iterator, session);
-                containerPolicy.addInto(entry.getKey(), entry.getValue(), valueOfTarget, session);
+                containerPolicy.addInto(TemporalValueCopy.copy(entry.getKey()), TemporalValueCopy.copy(entry.getValue()), valueOfTarget, session);
             }
         } else {
             Object synchronizationTarget = valueOfTarget;
@@ -567,7 +568,7 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
                     Object keyToAdd = i.next();
                     Object nextItem = addObjects.get(keyToAdd);
                     // Also into a distributed cache: another key can have the same value.
-                    containerPolicy.addInto(keyToAdd, nextItem, valueOfTarget, session);
+                    containerPolicy.addInto(TemporalValueCopy.copy(keyToAdd), TemporalValueCopy.copy(nextItem), valueOfTarget, session);
                 }
             }
         }
@@ -642,7 +643,7 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
                 //Collections may not be indirect list or may have been replaced with user collection.
                 ((ObjectChangeListener)((ChangeTracker)target)._persistence_getPropertyChangeListener()).internalPropertyChange(new MapChangeEvent(target, getAttributeName(), valueOfTarget, entry.getKey(), entry.getValue(), CollectionChangeEvent.ADD, false));// make the add change event fire.
             }
-            containerPolicy.addInto(entry.getKey(), entry.getValue(), valueOfTarget, mergeManager.getSession());
+            containerPolicy.addInto(TemporalValueCopy.copy(entry.getKey()), TemporalValueCopy.copy(entry.getValue()), valueOfTarget, mergeManager.getSession());
         }
         if (fireChangeEvents && (getDescriptor().getObjectChangePolicy().isAttributeChangeTrackingPolicy())) {
             // check that there were changes, if not then remove the record.
@@ -1103,7 +1104,7 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
                 referenceValue = this.valueConverter.convertDataValueToObjectValue(referenceValue, query.getSession());
             }
 
-            this.containerPolicy.addInto(referenceKey, referenceValue, container, query.getSession());
+            this.containerPolicy.addInto(TemporalValueCopy.copy(referenceKey), TemporalValueCopy.copy(referenceValue), container, query.getSession());
         }
     }
 
@@ -1154,7 +1155,7 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
                 if (valueConverter != null) {
                     directValue = valueConverter.convertDataValueToObjectValue(directValue, executionSession);
                 }
-                policy.addInto(directKey, directValue, value, executionSession);
+                policy.addInto(TemporalValueCopy.copy(directKey), TemporalValueCopy.copy(directValue), value, executionSession);
             }
         }
         return getIndirectionPolicy().valueFromRow(value);
