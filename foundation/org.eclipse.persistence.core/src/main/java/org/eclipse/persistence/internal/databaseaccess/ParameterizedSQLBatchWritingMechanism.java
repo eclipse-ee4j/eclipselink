@@ -42,6 +42,12 @@ import java.util.List;
 public class ParameterizedSQLBatchWritingMechanism extends BatchWritingMechanism {
 
     /**
+     * Logins serialized before the row-count helpers reference this class.
+     */
+    @java.io.Serial
+    private static final long serialVersionUID = 2918544106112608286L;
+
+    /**
      * This member variable is used to keep track of the last SQL string that was executed
      * by this mechanism.  If the current string and previous string match then simply
      * bind in the arguments, otherwise end previous batch and start a new batch

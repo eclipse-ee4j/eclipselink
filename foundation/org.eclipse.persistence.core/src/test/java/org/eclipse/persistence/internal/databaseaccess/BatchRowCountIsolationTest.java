@@ -14,6 +14,7 @@ package org.eclipse.persistence.internal.databaseaccess;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
+import java.io.ObjectStreamClass;
 import java.lang.reflect.Proxy;
 import java.sql.Statement;
 import java.util.List;
@@ -118,6 +119,25 @@ class BatchRowCountIsolationTest {
         assertEquals(fresh.getMessage(), restored.getMessage());
         assertTrue(restored.getMessage().endsWith(SENTENCE));
         assertEquals(List.of(), restored.getFailedBatchStatements());
+    }
+
+    @Test
+    void batchWriterIdentifiersStayAtTheMasterValues() {
+        assertEquals(2918544106112608286L,
+                ObjectStreamClass.lookup(ParameterizedSQLBatchWritingMechanism.class).getSerialVersionUID());
+        assertEquals(-998960539060960289L,
+                ObjectStreamClass.lookup(DynamicSQLBatchWritingMechanism.class).getSerialVersionUID());
+    }
+
+    @Test
+    void successNoInfoIsNotNamedWhenAnotherCountFails() throws Exception {
+        int[] mixed = {Statement.SUCCESS_NO_INFO, 0};
+        assertEquals(List.of("sql-1"), DynamicSQLBatchWritingMechanism.failedSqlStrings(
+                mixed, List.of("sql-0", "sql-1")));
+        DatabasePlatform platform = new DatabasePlatform();
+        DatabasePlatform.BatchResult result = platform.executeBatch(countingStatement(mixed, null), true);
+        assertEquals(-1, result.returnedCount());
+        assertArrayEquals(mixed, result.rowCounts());
     }
 
     @Test

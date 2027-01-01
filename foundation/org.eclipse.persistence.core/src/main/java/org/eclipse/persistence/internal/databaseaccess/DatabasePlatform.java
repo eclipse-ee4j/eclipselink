@@ -1836,6 +1836,10 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
      * Needs to be implemented so that it returns the number of rows successfully modified
      * by this statement for optimistic locking purposes.
      * The per-statement counts belong to the returned object and are not retained on the platform.
+     * <p>
+     * The return type changed from {@code int} to {@link BatchResult}. A custom platform that
+     * still overrides {@code int executeBatch(Statement, boolean)} is not called. Override this
+     * method, return {@link BatchResult}, and recompile that platform.
      *
      * @param isStatementPrepared - flag is set to true if this statement is prepared
      * @return the aggregate row count and this call's per-statement counts

@@ -38,6 +38,12 @@ import java.util.List;
 public class DynamicSQLBatchWritingMechanism extends BatchWritingMechanism {
 
     /**
+     * Logins serialized before the row-count helpers reference this class.
+     */
+    @java.io.Serial
+    private static final long serialVersionUID = -998960539060960289L;
+
+    /**
      * This variable is used to store the SQLStrings that are being batched
      */
     protected List<String> sqlStrings;
@@ -305,7 +311,8 @@ public class DynamicSQLBatchWritingMechanism extends BatchWritingMechanism {
     static List<String> failedSqlStrings(int[] rowCounts, List<String> sqlStrings) {
         List<String> failed = new ArrayList<>();
         for (int i = 0; i < rowCounts.length; i++) {
-            if (rowCounts[i] != 1) {
+            // SUCCESS_NO_INFO is not a confirmed mismatch. A zero or other count still is.
+            if (rowCounts[i] != 1 && rowCounts[i] != Statement.SUCCESS_NO_INFO) {
                 failed.add(sqlStrings.get(i));
             }
         }
