@@ -524,7 +524,7 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
             return null;
         }
         CacheKey cacheKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, true);
-        if (cacheKey != null) {
+        if (CacheKey.caches(cacheKey)) {
             if (cacheKey.acquireReadLockNoWait()) {
                 Throwable failure = null;
                 try {
@@ -592,8 +592,8 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
             // a nested UOW merge, and no locking occurs.
         }
 
-        // Set activeCacheKey.
-        this.activeCacheKey = cacheKey;
+        // A NoIdentityMap miss key is not an entry. Leave the field null, as a null lookup did.
+        this.activeCacheKey = CacheKey.caches(cacheKey) ? cacheKey : null;
         return domainObject;
     }
 

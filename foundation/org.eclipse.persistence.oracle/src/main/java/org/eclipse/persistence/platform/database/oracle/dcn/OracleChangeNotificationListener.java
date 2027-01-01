@@ -212,8 +212,11 @@ public class OracleChangeNotificationListener implements DatabaseEventListener {
                 if ((event.getChangeSet() != null) && event.getChangeSet().hasChanges()) {
                     Object id = event.getChangeSet().getId();
                     CacheKey cacheKey = event.getChangeSet().getActiveCacheKey();
-                    if (cacheKey == null) {
+                    if (!CacheKey.caches(cacheKey)) {
                         cacheKey = event.getSession().getParent().getIdentityMapAccessorInstance().getIdentityMapManager().getCacheKeyForObject(id, descriptor.getJavaClass(), descriptor, false);
+                    }
+                    if (!CacheKey.caches(cacheKey)) {
+                        return;
                     }
                     cacheKey.setTransactionId(event.getSession().getProperty(ORA_TRANSACTION_ID));
                     if (event.getChangeSet().isNew()) {

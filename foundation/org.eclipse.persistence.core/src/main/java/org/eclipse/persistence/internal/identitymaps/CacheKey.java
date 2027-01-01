@@ -689,7 +689,23 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
         }
     }
 
-    @Override
+    /**
+     * True only for the {@link NoIdentityMap} miss key.
+     * Temporary lock keys return false.
+     */
+    public boolean isUncached() {
+        CacheKey wrapped = getWrappedCacheKey();
+        return wrapped != this && !caches(wrapped);
+    }
+
+    /**
+     * False for null and for {@link #isUncached()}.
+     * True for a normal key and for a NoIdentityMap temporary lock key.
+     */
+    public static boolean caches(CacheKey candidate) {
+        return candidate != null && !candidate.isUncached();
+    }
+
     public boolean isCacheKey() {
         return true;
     }

@@ -173,11 +173,11 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
             cacheKey = ((PersistenceEntity)objectToClone)._persistence_getCacheKey();
         }
 
-        if (cacheKey == null || cacheKey.getOwningMap() == null){
+        if (!CacheKey.caches(cacheKey) || cacheKey.getOwningMap() == null){
             org.eclipse.persistence.internal.sessions.IdentityMapAccessor parentIdentityMapAccessor = unitOfWork.getParentIdentityMapSession(descriptor, false, false).getIdentityMapAccessorInstance();
             cacheKey = parentIdentityMapAccessor.getCacheKeyForObject(primaryKey, theClass, descriptor, false);
         }
-        if ((cacheKey == null) && unitOfWork.getParentIdentityMapSession(descriptor, false, false).isUnitOfWork()) {
+        if (!CacheKey.caches(cacheKey) && unitOfWork.getParentIdentityMapSession(descriptor, false, false).isUnitOfWork()) {
             //for nested unit of work
             //make parent clone and register object
             org.eclipse.persistence.internal.sessions.IdentityMapAccessor parentIdentityMapAccessor = unitOfWork.getParentIdentityMapSession(descriptor, false, false).getIdentityMapAccessorInstance();
@@ -190,7 +190,7 @@ public class UnitOfWorkIdentityMapAccessor extends IdentityMapAccessor {
         // this check could be simplified to one line but would create a window
         // in which GC could remove the object and we would end up with a null pointer
         // as well we must inspect the cacheKey without locking on it.
-        if ((cacheKey != null) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
+        if (CacheKey.caches(cacheKey) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
             objectFromCache = getCompleteObjectFromParent(cacheKey, objectToClone, shouldReturnInvalidatedObjects, descriptor, unitOfWork);
 
             // check for inheritance.

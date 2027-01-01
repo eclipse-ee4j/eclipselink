@@ -160,7 +160,7 @@ public class RemoteSessionController {
         CacheKey cacheKey = getExecutionSession().getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(key, object.getClass(), descriptor);
 
         // Check for null because when there is NoIdentityMap, CacheKey will be null
-        if (cacheKey != null) {
+        if (CacheKey.caches(cacheKey)) {
             objectDescriptor.setReadTime(cacheKey.getReadTime());
         }
         return objectDescriptor;
