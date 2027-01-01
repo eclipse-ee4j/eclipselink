@@ -490,10 +490,10 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         if (properties == null || !properties.containsKey(PersistenceUnitProperties.SESSION_NAME)) {
             Object currentName = existingProperties.get(PersistenceUnitProperties.SESSION_NAME);
             if (currentName instanceof String explicitName && !explicitName.isEmpty()) {
-                setupProperties = new HashMap<>();
-                if (properties != null) {
-                    setupProperties.putAll(properties);
-                }
+                // copyWithDefaults keeps the old-name log recorded on a Properties default.
+                setupProperties = properties == null
+                        ? new HashMap<>()
+                        : EntityManagerFactoryProvider.copyWithDefaults(properties);
                 setupProperties.put(PersistenceUnitProperties.SESSION_NAME, explicitName);
             }
         }
