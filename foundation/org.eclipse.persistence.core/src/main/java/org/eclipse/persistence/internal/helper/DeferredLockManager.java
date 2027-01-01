@@ -150,14 +150,15 @@ public class DeferredLockManager {
                 ConcurrencyManager key = lockFor(manager);
                 int depth = key.getDepth();
                 if (depth > 0) {
+                    Thread owner = key.getActiveThread();
                     try {
                         manager.release();
-                    } catch (Error error) {
-                        // An interceptor may fail after releasing its wrapped key.
-                        if (key.getDepth() < depth) {
+                    } catch (RuntimeException | Error failure) {
+                        // Another writer can acquire the key at the same depth before an interceptor fails.
+                        if (key.getDepth() < depth || key.getActiveThread() != owner) {
                             completed++;
                         }
-                        throw error;
+                        throw failure;
                     }
                 }
                 completed++;
