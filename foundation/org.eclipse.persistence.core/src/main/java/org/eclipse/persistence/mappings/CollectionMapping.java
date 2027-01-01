@@ -520,7 +520,15 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
      * True when this commit's change set added the target to this collection.
      */
     private boolean wasAddedThisFlush(Object owner, Object target, UnitOfWorkImpl uow) {
-        if (owner == null || target == null || !(uow.getUnitOfWorkChangeSet() instanceof UnitOfWorkChangeSet changes)) {
+        if (owner == null || target == null) {
+            return false;
+        }
+        // A new owner's collection members are part of this commit even when the
+        // collection is a plain set and did not record an add event.
+        if (uow.isCloneNewObject(owner)) {
+            return true;
+        }
+        if (!(uow.getUnitOfWorkChangeSet() instanceof UnitOfWorkChangeSet changes)) {
             return false;
         }
         ObjectChangeSet ownerChanges = (ObjectChangeSet) changes.getObjectChangeSetForClone(owner);
