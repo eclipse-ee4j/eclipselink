@@ -330,11 +330,16 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         if (mapping.isCollectionMapping()) {
             CollectionMapping collectionMapping = (CollectionMapping) mapping;
             // Do not load a lazy collection just to drop a reference it does not hold in memory.
+            // A unit-of-work value holder is not the collection, even when instantiation is reported.
             if (!collectionMapping.getIndirectionPolicy().objectIsInstantiated(value)) {
                 return false;
             }
+            Object real = collectionMapping.getIndirectionPolicy().getRealAttributeValueFromObject(owner, value);
             ContainerPolicy policy = collectionMapping.getContainerPolicy();
-            Object iterator = policy.iteratorFor(value);
+            if (real == null || !policy.isValidContainer(real)) {
+                return false;
+            }
+            Object iterator = policy.iteratorFor(real);
             List<Object> stale = new ArrayList<>();
             while (policy.hasNext(iterator)) {
                 Object element = policy.next(iterator, this);
@@ -343,7 +348,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
                 }
             }
             for (Object element : stale) {
-                policy.removeFrom(element, value, this);
+                policy.removeFrom(element, real, this);
             }
             return !stale.isEmpty();
         }
