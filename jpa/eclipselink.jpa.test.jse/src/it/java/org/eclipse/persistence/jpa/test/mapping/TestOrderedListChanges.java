@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -13,6 +13,7 @@
 package org.eclipse.persistence.jpa.test.mapping;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -36,9 +37,14 @@ import jakarta.persistence.ManyToMany;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OrderColumn;
 
+import org.eclipse.persistence.annotations.Customizer;
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.DescriptorCustomizer;
+import org.eclipse.persistence.history.HistoryPolicy;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -109,7 +115,30 @@ public class TestOrderedListChanges {
         private List<Item> plain = new ArrayList<>();
     }
 
-    @Emf(name = "orderedListEMF", createTables = DDLGen.DROP_CREATE, classes = { Item.class, Owner.class })
+    @Entity(name = "OrderedHistory")
+    @Customizer(TagHistory.class)
+    public static class HistoryOwner {
+        @Id
+        private int id;
+
+        @ElementCollection
+        @OrderColumn(name = "POS")
+        @CollectionTable(name = "ORDERED_HISTORY_TAGS", joinColumns = @JoinColumn(name = "OWNER_ID"))
+        private List<String> tags = new ArrayList<>();
+    }
+
+    public static class TagHistory implements DescriptorCustomizer {
+        @Override
+        public void customize(ClassDescriptor descriptor) {
+            HistoryPolicy policy = new HistoryPolicy();
+            policy.addHistoryTableName("ORDERED_HISTORY_TAGS", "ORDERED_HISTORY_TAGS_HIST");
+            policy.addStartFieldName("ROW_START");
+            policy.addEndFieldName("ROW_END");
+            ((DirectCollectionMapping) descriptor.getMappingForAttributeName("tags")).setHistoryPolicy(policy);
+        }
+    }
+
+    @Emf(name = "orderedListEMF", createTables = DDLGen.DROP_CREATE, classes = { Item.class, Owner.class, HistoryOwner.class })
     private EntityManagerFactory emf;
 
     @Test
@@ -229,6 +258,59 @@ public class TestOrderedListChanges {
         checkMergedTwice(tags -> tags.remove(0), "[b, a]");
         checkMergedTwice(tags -> tags.set(0, "d"), "[d, b, a]");
         checkMergedTwice(List::clear, "[]");
+    }
+
+    /** The rows of a null value are found only with IS NULL. */
+    @Test
+    public void testNullValues() {
+        Comparator<String> nullsLast = Comparator.nullsLast(Comparator.naturalOrder());
+        checkValues(Arrays.asList("b", null, "a"), tags -> tags.sort(nullsLast));
+        checkValues(Arrays.asList(null, "b", null), tags -> tags.sort(nullsLast));
+        checkValues(Arrays.asList(null, "b", null), tags -> tags.set(2, "x"));
+        checkValues(Arrays.asList(null, "b", null), tags -> tags.remove(2));
+        checkValues(Arrays.asList(null, "b", null), tags -> tags.remove(0));
+        checkValues(Arrays.asList("a", null, "b"), tags -> tags.add(0, null));
+    }
+
+    /** Only the removed one of several equal values ends in the history. */
+    @Test
+    @SuppressWarnings("removal")
+    public void testHistoryOfEqualValues() {
+        emf.runInTransaction(em -> em.createNativeQuery("CREATE TABLE ORDERED_HISTORY_TAGS_HIST (OWNER_ID INTEGER, TAGS VARCHAR(255), "
+                + "POS INTEGER, ROW_START TIMESTAMP, ROW_END TIMESTAMP)").executeUpdate());
+        try {
+            emf.runInTransaction(em -> {
+                HistoryOwner owner = new HistoryOwner();
+                owner.id = 1;
+                owner.tags.addAll(Arrays.asList("b", "c", null, "c", null));
+                em.persist(owner);
+            });
+            emf.runInTransaction(em -> em.find(HistoryOwner.class, 1).tags.subList(3, 5).clear());
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals("[3, 4]", em.createNativeQuery(
+                        "SELECT POS FROM ORDERED_HISTORY_TAGS_HIST WHERE ROW_END IS NOT NULL ORDER BY POS").getResultList().toString());
+            }
+        } finally {
+            emf.runInTransaction(em -> em.createNativeQuery("DROP TABLE ORDERED_HISTORY_TAGS_HIST").executeUpdate());
+        }
+    }
+
+    @SuppressWarnings({"removal", "unchecked"})
+    private void checkValues(List<String> values, Consumer<List<String>> change) {
+        create("");
+        emf.runInTransaction(em -> em.find(Owner.class, 1).tags.addAll(values));
+        emf.getCache().evictAll();
+        List<String> expected = new ArrayList<>(values);
+        change.accept(expected);
+        emf.runInTransaction(em -> change.accept(em.find(Owner.class, 1).tags));
+        try (EntityManager em = emf.createEntityManager()) {
+            List<Object[]> rows = em.createNativeQuery("SELECT TAGS, POS FROM OrderedOwner_TAGS WHERE OWNER_ID = 1 ORDER BY POS").getResultList();
+            assertEquals("rows", IntStream.range(0, expected.size()).mapToObj(i -> expected.get(i) + "@" + i).toList().toString(),
+                    rows.stream().map(row -> row[0] + "@" + row[1]).toList().toString());
+        }
+        assertEquals("shared cache", expected, read(owner -> owner.tags));
+        emf.getCache().evictAll();
+        assertEquals("database", expected, read(owner -> owner.tags));
     }
 
     private void checkMergedTwice(Consumer<List<String>> change, String expected) {

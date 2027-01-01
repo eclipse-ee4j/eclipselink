@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,11 +15,14 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.indirection;
 
+import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
+import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.indirection.UnitOfWorkQueryValueHolder;
 import org.eclipse.persistence.internal.indirection.UnitOfWorkValueHolder;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectCollectionMapping;
@@ -290,6 +293,8 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
      * Return the freshly-built delegate.
      */
     protected Vector<E> buildDelegate() {
+        // The value holder releases its session when it is read.
+        AbstractSession session = hasAddedElements() && this.valueHolder instanceof UnitOfWorkValueHolder<?> holder ? holder.getSession() : null;
         Vector<E> newDelegate = (Vector<E>) getValueHolder().getValue();
         if (newDelegate == null) {
             newDelegate = new Vector<>(this.initialCapacity, this.capacityIncrement);
@@ -306,8 +311,8 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
         // First add/remove any cached changes.
         if (hasAddedElements()) {
             for (E element: getAddedElements()) {
-                // On a flush or resume the element may already be in the database.
-                if (!newDelegate.contains(element)) {
+                // On a flush or resume the element may already be in the database, also as another copy of the entity.
+                if (newDelegate.stream().noneMatch(existing -> isSameElement(existing, element, session))) {
                     newDelegate.add(element);
                 }
             }
@@ -320,6 +325,29 @@ public class IndirectList<E> extends Vector<E> implements CollectionChangeTracke
             this.removedElements = null;
         }
         return newDelegate;
+    }
+
+    /**
+     * Return whether both are the same entity. Entities with different primary keys can be equal too.
+     */
+    private boolean isSameElement(Object existing, Object element, AbstractSession session) {
+        if (existing == element) {
+            return true;
+        }
+        if (!Objects.equals(existing, element)) {
+            return false;
+        }
+        if (session == null || element == null || !(this.valueHolder instanceof UnitOfWorkValueHolder<?> holder) || holder.getMapping() == null) {
+            return true;
+        }
+        ClassDescriptor descriptor = holder.getMapping().getReferenceDescriptor();
+        if (descriptor == null || descriptor.isAggregateCollectionDescriptor()) {
+            return true;
+        }
+        ObjectBuilder builder = descriptor.getObjectBuilder();
+        Object primaryKey = builder.extractPrimaryKeyFromObject(builder.unwrapObject(element, session), session, true);
+        // A new entity without a primary key cannot be another copy.
+        return primaryKey != null && primaryKey.equals(builder.extractPrimaryKeyFromObject(builder.unwrapObject(existing, session), session, true));
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -33,6 +33,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -144,8 +145,71 @@ public class TestListRemoveAll {
         }
     }
 
+    /** The list is not read before the change, so the added items are applied when it is read. */
+    @Test
+    public void testEqualEntitiesAddedToUnreadList() {
+        checkAdded(20, items -> items.removeAll(List.of(new Item(0, "a"))), List.of(1));
+        checkAdded(30, items -> items.removeIf(item -> item.name.equals("a")), List.of(1));
+        checkAdded(40, List::clear, List.of());
+        checkAdded(50, List::size, List.of(0, 1, 2, 3));
+    }
+
+    /** Another copy of an item that is already in the database is not a second item. */
+    @Test
+    public void testCopyAddedToUnreadListOfDetachedOwner() {
+        persist(60, owner -> owner.items.add(new Item(60, "a")));
+        Item copy;
+        try (EntityManager em = emf.createEntityManager()) {
+            copy = em.find(Item.class, 60);
+        }
+        emf.getCache().evictAll();
+        Owner detached;
+        try (EntityManager em = emf.createEntityManager()) {
+            detached = em.find(Owner.class, 60);
+        }
+        assertFalse(emf.getPersistenceUnitUtil().isLoaded(detached, "items"));
+        detached.items.add(copy);
+        emf.runInTransaction(em -> assertEquals(List.of(60), itemIds(em.merge(detached))));
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(List.of(60), itemIds(em.find(Owner.class, 60)));
+        }
+    }
+
+    @SuppressWarnings("removal")
+    private void checkAdded(int id, Consumer<List<Item>> change, List<Integer> expected) {
+        List<Integer> ids = expected.stream().map(index -> id + index).toList();
+        persist(id, owner -> owner.items.addAll(List.of(new Item(id, "a"), new Item(id + 1, "b"))));
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            em.persist(new Item(id + 2, "a"));
+            em.persist(new Item(id + 3, "a"));
+            em.getTransaction().commit();
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            Owner owner = em.find(Owner.class, id);
+            List<Item> added = List.of(em.find(Item.class, id + 2), em.find(Item.class, id + 3));
+            assertFalse(emf.getPersistenceUnitUtil().isLoaded(owner, "items"));
+            owner.items.addAll(added);
+            change.accept(owner.items);
+            assertEquals(ids, itemIds(owner));
+            em.getTransaction().commit();
+        }
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("rows", ids.toString(), em.createNativeQuery(
+                    "SELECT items_ID FROM REMOVEALLOWNER_REMOVEALLITEM WHERE RemoveAllOwner_ID = " + id + " ORDER BY items_ID").getResultList().toString());
+        }
+        for (String source : List.of("shared cache", "database")) {
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals(source, ids, itemIds(em.find(Owner.class, id)));
+            }
+            emf.getCache().evictAll();
+        }
+    }
+
     private static List<Integer> itemIds(Owner owner) {
-        return owner.items.stream().map(item -> item.id).toList();
+        return owner.items.stream().map(item -> item.id).sorted().toList();
     }
 
     private void persist(int id, Consumer<Owner> values) {
