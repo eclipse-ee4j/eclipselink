@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -122,6 +122,7 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
         if (result == null || (this.valueHolderArguments == null ? null : this.valueHolderArguments.get()) != arguments) {
             result = new ReadAllQuery(query.getReferenceClass());
             result.setDescriptor(query.getDescriptor());
+            result.setQueryId(query.getQueryId());
             result.setTranslationRow(DetachedArguments.detach(arguments, query.getSelectionCriteria(), query.getSession()));
             result.setBatchFetchPolicy(this);
             this.valueHolderArguments = arguments == null ? null : new WeakReference<>(arguments);

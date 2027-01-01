@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -173,12 +173,14 @@ public class BatchFetchPolicyTest {
         BatchFetchPolicy policy = new BatchFetchPolicy(BatchFetchType.IN);
         query.setBatchFetchPolicy(policy);
         query.setTranslationRow(row("ARGUMENT", 1));
+        query.setQueryId(7);
         query.setSession(new DatabaseSessionImpl(new Project(new DatabaseLogin())));
 
         ObjectLevelReadQuery valueHolderQuery = policy.getValueHolderQuery(query);
         assertNull(valueHolderQuery.getSession());
         assertSame(policy, valueHolderQuery.getBatchFetchPolicy());
         assertSame(query.getTranslationRow(), valueHolderQuery.getTranslationRow());
+        assertEquals("The id tells which objects were read later", 7, valueHolderQuery.getQueryId());
         assertSame("One query for all value holders", valueHolderQuery, policy.getValueHolderQuery(query));
 
         ReadAllQuery nextExecution = (ReadAllQuery) query.clone();
