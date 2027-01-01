@@ -217,9 +217,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
 
     @Override
     public boolean shouldReportDanglingRemoved() {
-        // Spec still commits an owning non-cascade reference to a removed
-        // instance, as master does. Only Fail rejects that reference.
-        return this.failDanglingDelete;
+        return this.failDanglingDelete || !this.keepExplicitDelete;
     }
 
     @Override

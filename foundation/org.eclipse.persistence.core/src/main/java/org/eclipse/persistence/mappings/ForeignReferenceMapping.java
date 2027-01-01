@@ -233,18 +233,14 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
         if (targetDescriptor == null) {
             return false;
         }
-        boolean sourceDeleted = uow.isObjectDeleted(source);
         String attribute = getAttributeName();
         for (DatabaseMapping other : targetDescriptor.getMappings()) {
             if (!other.isForeignReferenceMapping()) {
                 continue;
             }
             ForeignReferenceMapping reference = (ForeignReferenceMapping) other;
-            if (attribute.equals(reference.getMappedBy()) && inverseReferencesSource(reference, source)) {
+            if (attribute.equals(reference.getMappedBy()) && inverseReferencesSource(reference, source, uow)) {
                 return true;
-            }
-            if (!sourceDeleted) {
-                continue;
             }
             Object value = reference.getAttributeValueFromObject(target);
             if (value == null || !reference.getIndirectionPolicy().objectIsInstantiated(value)) {
@@ -271,12 +267,27 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
      * The inverse mapping's target type is this source. An attribute of the
      * same name on another entity is a different association.
      */
-    private boolean inverseReferencesSource(ForeignReferenceMapping reference, Object source) {
-        ClassDescriptor referenced = reference.getReferenceDescriptor();
-        if (referenced == null || referenced.getJavaClass() == null || source == null) {
+    private boolean inverseReferencesSource(ForeignReferenceMapping reference, Object source, UnitOfWorkImpl uow) {
+        if (source == null) {
             return false;
         }
-        Class<?> referencedClass = referenced.getJavaClass();
+        Class<?> referencedClass = null;
+        ClassDescriptor referenced = reference.getReferenceDescriptor();
+        if (referenced != null) {
+            referencedClass = referenced.getJavaClass();
+        }
+        if (referencedClass == null && reference.getReferenceClass() != null) {
+            referencedClass = reference.getReferenceClass();
+            ClassDescriptor resolved = uow.getDescriptor(referencedClass);
+            if (resolved != null && resolved.getJavaClass() != null) {
+                referencedClass = resolved.getJavaClass();
+            }
+        }
+        // Incomplete mapping metadata cannot prove a different association.
+        // A same-named mappedBy on a known other type still does not match.
+        if (referencedClass == null) {
+            return true;
+        }
         Class<?> sourceClass = source.getClass();
         return referencedClass.isAssignableFrom(sourceClass) || sourceClass.isAssignableFrom(referencedClass);
     }
