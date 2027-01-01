@@ -38,6 +38,7 @@ import org.eclipse.persistence.jpa.test.framework.EmfRunner;
 import org.eclipse.persistence.queries.InMemoryQueryIndirectionPolicy;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
+import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -140,6 +141,11 @@ public class TestBulkOwnerSelection {
         @Embedded public Details details;
     }
 
+    private static final List<String> RESET_TYPES = List.of(
+            "ProtectedRelatedItem", "Review3561Composite", "Review3561Binary",
+            "Review3561Shared", "Review3561Bucket", "Review3561Cost", "Review3561Holder",
+            "Review3561Unit", "IsolatedDepartment");
+
     @Emf(name = "bulk-owner-selection", createTables = DDLGen.DROP_CREATE,
             classes = {ProtectedRelatedItem.class, IsolatedDepartment.class, Shared.class, Bucket.class,
                        Cost.class, Binary.class, Composite.class, Unit.class, UnitChild.class, Details.class, Holder.class})
@@ -148,10 +154,7 @@ public class TestBulkOwnerSelection {
     @Before
     public void seed() {
         factory.runInTransaction(em -> {
-            for (String type : List.of("ProtectedRelatedItem", "Review3561Composite", "Review3561Binary",
-                    "Review3561Shared", "Review3561Bucket", "Review3561Cost", "Review3561Holder", "Review3561Unit", "IsolatedDepartment")) {
-                em.createQuery("DELETE FROM " + type).executeUpdate();
-            }
+            deleteRows(em);
             for (long id = 1; id <= 2; id++) {
                 var d = new IsolatedDepartment();
                 d.setId(10 + id);
@@ -198,6 +201,20 @@ public class TestBulkOwnerSelection {
             }
         });
         factory.getCache().evictAll();
+    }
+
+    // The JSE job shares one database. A later class deletes IsolatedDepartment.
+    @After
+    public void releaseSharedRows() {
+        if (factory != null && factory.isOpen()) {
+            factory.runInTransaction(TestBulkOwnerSelection::deleteRows);
+        }
+    }
+
+    private static void deleteRows(EntityManager em) {
+        for (String type : RESET_TYPES) {
+            em.createQuery("DELETE FROM " + type).executeUpdate();
+        }
     }
 
     private String read(Class<?> type, long id) {
