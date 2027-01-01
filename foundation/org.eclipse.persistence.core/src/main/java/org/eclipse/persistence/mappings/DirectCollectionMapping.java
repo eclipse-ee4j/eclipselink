@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -66,6 +66,7 @@ import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
+import org.eclipse.persistence.internal.helper.TemporalValueCopy;
 import org.eclipse.persistence.internal.identitymaps.CacheId;
 import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.queries.FetchedLockContext;
@@ -461,6 +462,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     if (valueConverter != null) {
                         directValue = valueConverter.convertDataValueToObjectValue(directValue, executionSession);
                     }
+                    directValue = TemporalValueCopy.copy(directValue);
                     if (shouldAddAll) {
                         directValuesList.add(directValue);
                         targetRows.add(targetRow);
@@ -501,17 +503,19 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
     /**
      * INTERNAL:
      * Clone the element, if necessary.
-     * DirectCollections hold on to objects that do not have Descriptors
-     * (e.g. int, String). These objects do not need to be cloned, unless they use a converter - they
-     * are immutable.
+     * Date and Calendar are not safe to share with the cache, even when the
+     * converter is absent or not mutable.
      */
     @Override
     public Object buildElementClone(Object element, Object parent, CacheKey parentCacheKey, Integer refreshCascade, AbstractSession cloningSession, boolean isExisting, boolean isFromSharedCache) {
-        Object cloneValue = element;
         if ((getValueConverter() != null) && getValueConverter().isMutable()) {
-            cloneValue = getValueConverter().convertDataValueToObjectValue(getValueConverter().convertObjectValueToDataValue(cloneValue, cloningSession), cloningSession);
+            Object cloneValue = getValueConverter().convertDataValueToObjectValue(getValueConverter().convertObjectValueToDataValue(element, cloningSession), cloningSession);
+            if (cloneValue == element) {
+                return TemporalValueCopy.copy(cloneValue);
+            }
+            return cloneValue;
         }
-        return cloneValue;
+        return TemporalValueCopy.copy(element);
     }
 
     /**
@@ -1111,7 +1115,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                         referenceValue = this.valueConverter.convertDataValueToObjectValue(referenceValue, query.getSession());
                     }
                     List[] valuesAndRows = referenceDataAndRowsByKey.computeIfAbsent(eachReferenceKey, k -> new List[]{new ArrayList(), new ArrayList()});
-                    valuesAndRows[0].add(referenceValue);
+                    valuesAndRows[0].add(TemporalValueCopy.copy(referenceValue));
                     valuesAndRows[1].add(referenceRow);
                 }
 
@@ -1142,7 +1146,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                 if (this.valueConverter != null) {
                     referenceValue = this.valueConverter.convertDataValueToObjectValue(referenceValue, query.getSession());
                 }
-                this.containerPolicy.addInto(referenceValue, container, query.getSession());
+                this.containerPolicy.addInto(TemporalValueCopy.copy(referenceValue), container, query.getSession());
             }
         }
     }
@@ -2040,7 +2044,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             }
             for (Object iterator = containerPolicy.iteratorFor(getRealCollectionAttributeValueFromObject(source, session));
                      containerPolicy.hasNext(iterator);) {
-                containerPolicy.addInto(containerPolicy.next(iterator, session), valueOfTarget, session);
+                containerPolicy.addInto(TemporalValueCopy.copy(containerPolicy.next(iterator, session)), valueOfTarget, session);
             }
         } else {
             Object synchronizationTarget = valueOfTarget;
@@ -2082,10 +2086,10 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                 if (mergeManager.shouldMergeChangesIntoDistributedCache()) {
                     //bug#4458089 and 4544532- check if collection contains new item before adding during merge into distributed cache
                     if (!containerPolicy.contains(object, valueOfTarget, session)) {
-                        containerPolicy.addInto(object, valueOfTarget, session);
+                        containerPolicy.addInto(TemporalValueCopy.copy(object), valueOfTarget, session);
                     }
                 } else {
-                    containerPolicy.addInto(object, valueOfTarget, session);
+                    containerPolicy.addInto(TemporalValueCopy.copy(object), valueOfTarget, session);
                 }
             }
         }
@@ -2118,10 +2122,12 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     Iterator<Integer> itIndexesAfter = indexesAfter.iterator();
                     while(itIndexesAfter.hasNext()) {
                         int index = itIndexesAfter.next();
+                        // The target list stores the copy. The map key stays the working instance.
+                        Object element = TemporalValueCopy.copy(value);
                         if(index < oldSize) {
-                            ((List)delegateTarget).set(index, value);
+                            ((List)delegateTarget).set(index, element);
                         } else {
-                            newTail[index - oldSize] = value;
+                            newTail[index - oldSize] = element;
                         }
                     }
                 }
@@ -2217,7 +2223,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                 CollectionChangeEvent event = containerPolicy.createChangeEvent(target, getAttributeName(), valueOfTarget, sourceValue, CollectionChangeEvent.ADD, i, false);
                 listener.internalPropertyChange(event);
             }
-            containerPolicy.addInto(sourceValue, valueOfTarget, mergeManager.getSession());
+            containerPolicy.addInto(TemporalValueCopy.copy(sourceValue), valueOfTarget, mergeManager.getSession());
             i++;
         }
         if (fireCollectionChangeEvents && (this.descriptor.getObjectChangePolicy().isAttributeChangeTrackingPolicy())) {
@@ -3213,6 +3219,46 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
     }
 
     /**
+     * A new container, so the caller does not keep the source collection.
+     * Date and Calendar members are copied. When {@code cloneElements} is true,
+     * values use the working-copy element clone.
+     */
+    private Object isolatedContainerFrom(Object sourceObject, AbstractSession session, boolean cloneElements) {
+        Object attributeValue = getAttributeValueFromObject(sourceObject);
+        if (attributeValue == null) {
+            return null;
+        }
+        Object real = getIndirectionPolicy().getRealAttributeValueFromObject(sourceObject, attributeValue);
+        if (real == null) {
+            return getIndirectionPolicy().valueFromRow(null);
+        }
+        ContainerPolicy policy = getContainerPolicy();
+        Object copy = policy.containerInstance(policy.sizeFor(real));
+        for (Object iterator = policy.iteratorFor(real); policy.hasNext(iterator);) {
+            if (isDirectMapMapping()) {
+                Map.Entry entry = (Map.Entry) policy.nextEntry(iterator);
+                Object key = TemporalValueCopy.copy(entry.getKey());
+                Object value = entry.getValue();
+                if (cloneElements) {
+                    value = buildElementClone(value, null, null, null, session, true, true);
+                } else {
+                    value = TemporalValueCopy.copy(value);
+                }
+                policy.addInto(key, value, copy, session);
+            } else {
+                Object element = policy.next(iterator, session);
+                if (cloneElements) {
+                    element = buildElementClone(element, null, null, null, session, true, true);
+                } else {
+                    element = TemporalValueCopy.copy(element);
+                }
+                policy.addInto(element, copy, session);
+            }
+        }
+        return getIndirectionPolicy().valueFromRow(copy);
+    }
+
+    /**
      * INTERNAL:
      * Return the value of the reference attribute or a value holder.
      * Check whether the mapping's attribute should be optimized through batch and joining.
@@ -3230,7 +3276,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     if (wasCacheUsed != null){
                         wasCacheUsed[0] = Boolean.TRUE;
                     }
-                    return this.getAttributeValueFromObject(cached);
+                    return isolatedContainerFrom(cached, session, true);
                 }
                 return result;
             } else if (!this.isCacheable && !isTargetProtected && cacheKey != null) {
@@ -3238,7 +3284,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             }
         }
         if (row.hasSopObject()) {
-            return getAttributeValueFromObject(row.getSopObject());
+            return isolatedContainerFrom(row.getSopObject(), session, false);
         }
         if (!isLockingFetchedMapping(sourceQuery) && FetchedLockContext.current() == null && sourceQuery.isObjectLevelReadQuery()
                 && (((ObjectLevelReadQuery)sourceQuery).isAttributeBatchRead(this.descriptor, getAttributeName())

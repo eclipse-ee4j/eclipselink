@@ -577,7 +577,7 @@ public abstract class AbstractDirectMapping extends AbstractColumnMapping implem
     public Object createMapComponentFromRow(AbstractRecord dbRow, ObjectBuildingQuery query, CacheKey parentCacheKey, AbstractSession session, boolean isTargetProtected) {
         Object key = dbRow.get(getField());
         key = getObjectValue(key, session);
-        return key;
+        return TemporalValueCopy.copy(key);
     }
 
     /**
