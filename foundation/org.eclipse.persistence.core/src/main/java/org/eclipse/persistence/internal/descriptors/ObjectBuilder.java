@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -1536,7 +1536,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
         if (query.isObjectLevelReadQuery()) {
             LoadGroup group = query.getLoadGroup();
-            if (group != null) {
+            // A report query applies its group to the selected objects.
+            if (group != null && !query.isReportQuery()) {
                 session.load(domainObject, group, query.getDescriptor(), false);
             }
         }

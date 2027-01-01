@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -344,7 +344,8 @@ public class QueryImpl {
                 query.setProperty(ResultSetMappingTranslator.EXECUTION_CONTEXT_PROPERTY, executionContext);
             }
             Object result = executeReadQueryWithHandlerCacheModes(query, parameterValues, (AbstractSession) session);
-            if (query instanceof ObjectLevelReadQuery objectQuery && objectQuery.getLoadGroup() != null) {
+            // A report query has applied its graph to the selected objects already, its result also has other values.
+            if (query instanceof ObjectLevelReadQuery objectQuery && objectQuery.getLoadGroup() != null && !query.isReportQuery()) {
                 // A primary-key cache hit may return before the core query's load phase.
                 // Apply this query's graph to the managed result in the same session.
                 ((AbstractSession) session).load(result, objectQuery.getLoadGroup(), objectQuery.getDescriptor(), false);
