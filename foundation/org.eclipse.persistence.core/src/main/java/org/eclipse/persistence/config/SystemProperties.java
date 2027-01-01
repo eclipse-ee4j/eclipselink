@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 2024, 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2024, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -70,18 +70,16 @@ public final class SystemProperties {
 
     /**
      * This property selects the library which reads and generates bytecode, for example for weaving. It is only needed
-     * if both libraries are available and the default is not wanted.
+     * to go back to ASM if both libraries are available.
      * <p>
      * Allowed values are:
      * <ul>
-     *     <li>{@code ow2} (default) - the ASM library from OW2</li>
+     *     <li>{@code ow2} - the ASM library from OW2, the default without the other library</li>
      *     <li>{@code classfile} - the {@code java.lang.classfile} API of the running JVM, which needs Java SE 24 or
-     *     newer and the library {@code org.eclipse.persistence.classfile}</li>
+     *     newer and the library {@code org.eclipse.persistence.classfile}, the default with this library</li>
      * </ul>
      * If only one of them is available, EclipseLink uses it, and logs a warning if this property selects the other one.
      * Another value is ignored with a warning.
-     * Without this property, an ASM without {@code asm-commons} or older than version 9.0 does not count as available if
-     * the other library is.
      * The property is read once and is valid for the whole JVM. It has no effect in {@code persistence.xml}.
      */
     public static final String ASM_SERVICE = ASMFactory.ASM_SERVICE;

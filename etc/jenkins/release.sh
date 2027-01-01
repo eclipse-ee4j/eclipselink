@@ -1,6 +1,6 @@
 #!/bin/bash -e
 #
-# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+# Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
 # Copyright (c) 2020, 2025 Oracle and/or its affiliates. All rights reserved.
 #
 # This program and the accompanying materials are made available under the
@@ -38,6 +38,12 @@ read_version 'ECLIPSELINK' "${ECLIPSELINK_DIR}"
 
 if [ -z "${ECLIPSELINK_RELEASE_VERSION}" ]; then
   echo '-[ Missing required EclipseLink release version number! ]--------------------------------'
+  exit 1
+fi
+
+# An older JDK would leave out org.eclipse.persistence.classfile
+if ! mvn -v | grep -E '^Java version: (2[4-9]|[3-9][0-9])'; then
+  echo '-[ The release needs JDK 24 or newer! ]-----------------------------------------'
   exit 1
 fi
 

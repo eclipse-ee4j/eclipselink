@@ -1,5 +1,5 @@
 @REM
-@REM Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+@REM Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
 @REM Copyright (c) 2018, 2021 Oracle and/or its affiliates. All rights reserved.
 @REM
 @REM This program and the accompanying materials are made available under the
@@ -29,13 +29,16 @@ set THIS=%_FIXPATH:~1%
 set MODULEPATH=%THIS%..\jlib\moxy
 set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\eclipselink.jar
 set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\jpa\jakarta.persistence-api.jar
-set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\asm\asm.jar
-set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\asm\asm-commons.jar
-set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\asm\asm-tree.jar
+@REM ASM is the default. Without it, the ClassFile API of Java SE 24 or newer is used.
+set ASM_MODULES=
+set BYTECODE_LIB=classfile\org.eclipse.persistence.classfile.jar
+if exist "%THIS%..\jlib\asm\asm.jar" set ASM_MODULES=,org.objectweb.asm,org.objectweb.asm.commons
+if exist "%THIS%..\jlib\asm\asm.jar" set BYTECODE_LIB=asm
+set MODULEPATH=%MODULEPATH%;%THIS%..\jlib\%BYTECODE_LIB%
 set MAIN_CLASS=org.eclipse.persistence.jaxb.xjc.MOXyXJC
 set JAVA_ARGS=%*
 
-%JAVA_HOME%\bin\java.exe %JVM_ARGS% --add-modules jakarta.validation,org.objectweb.asm,org.objectweb.asm.commons -p %MODULEPATH% -m eclipselink/%MAIN_CLASS% %JAVA_ARGS%
+%JAVA_HOME%\bin\java.exe %JVM_ARGS% --add-modules jakarta.validation%ASM_MODULES% -p %MODULEPATH% -m eclipselink/%MAIN_CLASS% %JAVA_ARGS%
 
 @endlocal
 goto :EOF

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -12,13 +12,20 @@
 
 package org.eclipse.persistence.asm;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Member;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.CRC32;
@@ -52,6 +59,7 @@ class ASMFactoryTest {
         assertTrue(checked > 0);
     }
 
+    /** The other library is not on the class path here. */
     @Test
     void asmIsTheDefault() {
         assertEquals(ASMFactory.ASM_SERVICE_OW2, ASMFactory.getAsmService());
@@ -89,6 +97,95 @@ class ASMFactoryTest {
 
         assertTrue(rejected(ASMProvider.API_VERSION - 1).contains("use a newer library"));
         assertTrue(rejected(ASMProvider.API_VERSION + 1).contains("use an older library"));
+    }
+
+    /** A library which is there but does not fit, in its own class loader. */
+    @Test
+    void warnsAndUsesAsmIfTheLibraryDoesNotFit() throws Exception {
+        List<String> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord record) {
+                warnings.add(record.getLevel() + " " + record.getMessage());
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        Logger logger = Logger.getLogger("org.eclipse.persistence.asm");
+        logger.addHandler(handler);
+        try {
+            Class<?> factory = Class.forName(ASMFactory.class.getName(), true, new OldLibraryClassLoader());
+
+            assertEquals(ASMFactory.ASM_SERVICE_OW2, factory.getMethod("getAsmService").invoke(null));
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0).startsWith("WARNING The library org.eclipse.persistence.classfile does not fit"), warnings.get(0));
+        assertTrue(warnings.get(0).endsWith(" ASM is used instead."), warnings.get(0));
+    }
+
+    /** Has its own copy of the ASM layer, and a provider which only knows its version. */
+    private static final class OldLibraryClassLoader extends ClassLoader {
+
+        private static final String PROVIDER = "org.eclipse.persistence.classfile.ClassFileProvider";
+
+        OldLibraryClassLoader() {
+            super(ASMFactoryTest.class.getClassLoader());
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (!name.equals(PROVIDER) && !name.startsWith("org.eclipse.persistence.asm.")) {
+                return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+                Class<?> loaded = findLoadedClass(name);
+                if (loaded == null) {
+                    byte[] bytes = name.equals(PROVIDER) ? createProvider() : read(name);
+                    loaded = defineClass(name, bytes, 0, bytes.length);
+                }
+                return loaded;
+            }
+        }
+
+        private byte[] read(String name) throws ClassNotFoundException {
+            try (InputStream stream = getResourceAsStream(name.replace('.', '/') + ".class")) {
+                if (stream == null) {
+                    throw new ClassNotFoundException(name);
+                }
+                return stream.readAllBytes();
+            } catch (IOException e) {
+                throw new ClassNotFoundException(name, e);
+            }
+        }
+
+        private static byte[] createProvider() {
+            ClassWriter writer = ASMFactory.createClassWriter();
+            writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, PROVIDER.replace('.', '/'), null, "java/lang/Object",
+                    new String[] {Type.getInternalName(ASMProvider.class)});
+            MethodVisitor constructor = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+            constructor.visitCode();
+            constructor.visitVarInsn(Opcodes.ALOAD, 0);
+            constructor.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false);
+            constructor.visitInsn(Opcodes.RETURN);
+            constructor.visitMaxs(0, 0);
+            constructor.visitEnd();
+            MethodVisitor version = writer.visitMethod(Opcodes.ACC_PUBLIC, "getApiVersion", "()I", null, null);
+            version.visitCode();
+            version.visitInsn(Opcodes.ICONST_0);
+            version.visitInsn(Opcodes.IRETURN);
+            version.visitMaxs(0, 0);
+            version.visitEnd();
+            writer.visitEnd();
+            return writer.toByteArray();
+        }
     }
 
     private static String rejected(int version) {

@@ -28,6 +28,8 @@ only checks:
       SBOM of `eclipselink-<version>.zip`.
 - [ ] `org.eclipse.persistence:moxy-standalone` has `moxy-standalone-<version>-cyclonedx.json`, the
       SBOM of its zip.
+- [ ] Both zips contain `jlib/classfile/org.eclipse.persistence.classfile.jar`. It is missing without an error
+      if they are built on a JDK older than 24.
 - [ ] `eclipselink-<version>-monitoring-cyclonedx.json` is **not** in the staging repository. It is
       only for section 4.
 

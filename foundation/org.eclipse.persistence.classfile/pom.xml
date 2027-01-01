@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
-    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+    Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
 
     This program and the accompanying materials are made available under the
     terms of the Eclipse Public License v. 2.0 which is available at
@@ -16,9 +16,7 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!--Not part of the main build and not needed by it, because it needs Java SE 24 or newer. It has its own version and
-        uses the installed or deployed org.eclipse.persistence.core:
-        mvn install -f foundation/org.eclipse.persistence.classfile/pom.xml-->
+    <!--Needs Java SE 24 or newer, the main build leaves it out on an older JDK-->
 
     <parent>
         <groupId>org.eclipse.persistence</groupId>
@@ -28,7 +26,6 @@
     </parent>
 
     <artifactId>org.eclipse.persistence.classfile</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>EclipseLink ClassFile API Support</name>
@@ -36,8 +33,6 @@
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <!--EclipseLink to compile and test with-->
-        <eclipselink.version>6.0.0-SNAPSHOT</eclipselink.version>
     </properties>
 
     <dependencies>
@@ -45,7 +40,6 @@
         <dependency>
             <groupId>org.eclipse.persistence</groupId>
             <artifactId>org.eclipse.persistence.core</artifactId>
-            <version>${eclipselink.version}</version>
             <scope>provided</scope>
         </dependency>
 
@@ -211,7 +205,7 @@
                     <useModulePath>false</useModulePath>
                 </configuration>
                 <executions>
-                    <!--The library is used without the system property if there is no ASM-->
+                    <!--Without ASM-->
                     <execution>
                         <id>default-test</id>
                         <configuration>
@@ -220,23 +214,7 @@
                             </classpathDependencyExcludes>
                         </configuration>
                     </execution>
-                    <!--The same if ASM is not complete-->
-                    <execution>
-                        <id>incomplete-asm-test</id>
-                        <goals>
-                            <goal>test</goal>
-                        </goals>
-                        <configuration>
-                            <reportNameSuffix>incomplete</reportNameSuffix>
-                            <includes>
-                                <include>**/asm/BytecodeServiceTest.java</include>
-                            </includes>
-                            <classpathDependencyExcludes>
-                                <classpathDependencyExclude>org.ow2.asm:asm-commons</classpathDependencyExclude>
-                            </classpathDependencyExcludes>
-                        </configuration>
-                    </execution>
-                    <!--The system property selects it if ASM is there too-->
+                    <!--The library is used if ASM is there too-->
                     <execution>
                         <id>both-libraries-test</id>
                         <goals>
@@ -247,8 +225,21 @@
                             <includes>
                                 <include>**/asm/BytecodeServiceTest.java</include>
                             </includes>
+                        </configuration>
+                    </execution>
+                    <!--The system property selects ASM-->
+                    <execution>
+                        <id>asm-selected-test</id>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <reportNameSuffix>ow2</reportNameSuffix>
+                            <includes>
+                                <include>**/asm/BytecodeServiceTest.java</include>
+                            </includes>
                             <systemPropertyVariables>
-                                <eclipselink.asm.service>classfile</eclipselink.asm.service>
+                                <eclipselink.asm.service>ow2</eclipselink.asm.service>
                             </systemPropertyVariables>
                         </configuration>
                     </execution>

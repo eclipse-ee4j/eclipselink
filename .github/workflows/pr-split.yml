@@ -1,5 +1,5 @@
 #
-# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+# Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
 #
 # This program and the accompanying materials are made available under the
 # terms of the Eclipse Distribution License v. 1.0, which is available at
@@ -44,6 +44,7 @@
 #   - extra: the Core and JPA tests also run on PostgreSQL and on H2;
 #   - JDK: everything runs on JDK 21. JDK 25 gets its own full build and two test jobs (Core LRG on MySQL,
 #     JPA JSE on Derby). All three are required (issue 3225). Every job name says which JDK it uses.
+#     The JDK 25 build also tests the ClassFile library, which the reactor only contains on JDK 24 and newer.
 #   - extra: the documentation books are built (-Pdocs, issue 3577), which maven.yml and Jenkins don't do.
 
 name: PR check
@@ -330,8 +331,9 @@ jobs:
           path: reports
           retention-days: 7
 
-  # The whole reactor compiled and packaged on JDK 25, with the same profiles as the build job. Required:
-  # counted by the last job. Reads the caches but never saves them.
+  # The whole reactor compiled and packaged on JDK 25, with the same profiles as the build job, and the tests of
+  # the ClassFile library, which the jobs on JDK 21 don't have. Required: counted by the last job. Reads the caches
+  # but never saves them.
   build-jdk25:
     name: Build (JDK 25)
     runs-on: ubuntu-24.04
@@ -361,6 +363,8 @@ jobs:
         run: |
           rm -rf ~/.m2/repository/org/eclipse/persistence
           mvn $MAVEN_ARGS -Pstaged,oss-release,mysql clean install -DskipTests
+      - name: Test the ClassFile library
+        run: mvn $MAVEN_ARGS -nsu -Pstaged verify -pl :org.eclipse.persistence.classfile
 
   # The documentation books (-Pdocs, all but the aggregated Javadoc of docs.api), from the artifacts of the
   # build job. Catches a book that no longer builds and, through the JPA Extensions book, an exception

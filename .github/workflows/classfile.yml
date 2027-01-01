@@ -10,10 +10,10 @@
 # SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
 #
 
-# Builds and tests the ClassFile library (foundation/org.eclipse.persistence.classfile), which is not part of the
-# main build, and runs the EclipseLink tests on JDK 25 with this library and without ASM.
+# Runs the EclipseLink tests on JDK 25 with the ClassFile library (foundation/org.eclipse.persistence.classfile) and without
+# ASM. The tests of the library itself run in pr-split.yml.
 # Don't make it a required check: GitHub never reports a result for pull requests that the paths below leave out.
-name: ClassFile library
+name: Tests without ASM
 
 on:
   pull_request:
@@ -24,6 +24,7 @@ on:
       - 'foundation/org.eclipse.persistence.core/src/*/java/org/eclipse/persistence/asm/**'
       # Code that reads or writes classes with the layer
       - 'foundation/org.eclipse.persistence.core/src/main/java/org/eclipse/persistence/dynamic/**'
+      - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/deployment/PersistenceUnitProcessor.java'
       - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/metadata/MetadataDynamicClassWriter.java'
       - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/metadata/accessors/objects/**'
       - 'jpa/org.eclipse.persistence.jpa/src/main/java/org/eclipse/persistence/internal/jpa/weaving/**'
@@ -46,11 +47,10 @@ permissions:
 
 env:
   MAVEN_ARGS: -B -V -ntp -Dwarn.limit=15 -Dcomp.xlint=-Xlint:none -Dcyclonedx.skip=true -Dskip.jee.server.installation=true -Daether.transport.http.retryHandler.count=8 -Daether.transport.http.retryHandler.interval=10000
-  LIBRARY: foundation/org.eclipse.persistence.classfile
 
 jobs:
   test:
-    name: Tests without ASM (JDK 25)
+    name: ClassFile library (JDK 25)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -69,15 +69,13 @@ jobs:
         run: |
           rm -rf ~/.m2/repository/org/eclipse/persistence
           mvn $MAVEN_ARGS -Pstaged,derby-inmemory clean install -DskipTests
-      - name: Build and test the library
-        run: mvn $MAVEN_ARGS -nsu -Pstaged -f $LIBRARY/pom.xml clean install
       # Left out, because they need ASM itself: the tests of the selection of ASM, Kryo and GlassFish CORBA.
       # The file adds to the excludes in the poms, the property surefire.excludes would replace them.
       - name: Test EclipseLink with the library and without ASM
         run: |
-          jar=$(ls $PWD/$LIBRARY/target/*-SNAPSHOT.jar)
+          jar=$(ls $PWD/foundation/org.eclipse.persistence.classfile/target/*-SNAPSHOT.jar)
           printf '%s\n' '**/ASMFactoryTest.java' '**/KryoSerializerTest.java' > $RUNNER_TEMP/needs-asm.txt
-          mvn $MAVEN_ARGS -nsu -fae -Pstaged,derby-inmemory,test-lrg verify \
+          mvn $MAVEN_ARGS -nsu -fae -Pstaged,derby-inmemory,test-lrg verify -pl '!:org.eclipse.persistence.classfile' \
             "-Dmaven.test.dependency.excludes=org.ow2.asm:*" "-Dmaven.test.additionalClasspath=$jar" \
             -Dsurefire.excludesFile=$RUNNER_TEMP/needs-asm.txt -Dtest-skip-corba=true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

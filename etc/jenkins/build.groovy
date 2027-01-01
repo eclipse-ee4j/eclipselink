@@ -1,4 +1,5 @@
 //
+//  Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
 //  Copyright (c) 2019, 2023 Oracle and/or its affiliates. All rights reserved.
 //
 //  This program and the accompanying materials are made available under the
@@ -107,7 +108,7 @@ spec:
     }
     tools {
         maven 'apache-maven-latest'
-        jdk 'openjdk-jdk21-latest'
+        jdk 'openjdk-jdk25-latest'
     }
     stages {
         // Initialize build environment

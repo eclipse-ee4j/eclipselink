@@ -1,0 +1,54 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+///////////////////////////////////////////////////////////////////////////////
+[[INSTALL005]]
+=== Using the ClassFile API Instead of ASM
+
+EclipseLink reads and generates class files, for example to weave
+entities. It uses the ASM library for that by default. On Java SE 24 or
+higher, it can use the ClassFile API of the JVM (`java.lang.classfile`)
+instead.
+
+To use the ClassFile API, add the library
+`org.eclipse.persistence.classfile` to the class path or the module path,
+next to EclipseLink and in the same version. It is not part of
+`eclipselink.jar`. In the install archive, it is in `jlib/classfile`. With
+Maven:
+
+[source,oac_no_warn]
+----
+<dependency>
+    <groupId>org.eclipse.persistence</groupId>
+    <artifactId>org.eclipse.persistence.classfile</artifactId>
+    <version>${eclipselink.version}</version>
+</dependency>
+----
+
+The command line tool `jaxb-compiler` uses ASM if it is there. To use the
+ClassFile API instead, remove the ASM jars from `jlib/asm` of the
+EclipseLink install archive, or from `jlib` of the MOXy archive.
+
+EclipseLink does not need ASM then, but ASM can stay. To go back to ASM
+without removing the library, set the system property
+`eclipselink.asm.service` to `ow2`, for example with
+`-Declipselink.asm.service=ow2`. The property applies to the whole JVM and
+has no effect in `persistence.xml`.
+
+Weaving with the ClassFile API is slower than with ASM. For details, see
+the
+https://github.com/eclipse-ee4j/eclipselink/blob/master/foundation/org.eclipse.persistence.classfile/README.md[README
+of the library].

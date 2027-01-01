@@ -10,38 +10,47 @@
 
 # EclipseLink ClassFile API support
 
-This library lets EclipseLink run without ASM. EclipseLink reads and generates class files, for example to weave
-entities. By default it uses ASM for that. With this library it uses the
+With this library EclipseLink does not need ASM. EclipseLink reads and generates class files, for example to weave
+entities. By default it uses ASM for that. If this library is there, it uses the
 [ClassFile API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/classfile/package-summary.html)
 of the JDK (`java.lang.classfile`) instead.
 
-It needs Java SE 24 or newer and EclipseLink 6.0. It is not part of the EclipseLink distribution and has its own version.
+It needs Java SE 24 or newer. It is released together with EclipseLink and has the same version. It is not part of
+`eclipselink.jar`, but an optional dependency of it. The EclipseLink and MOXy archives contain it in `jlib/classfile`.
 
 ## Use it
 
-Add the library next to EclipseLink, and leave out ASM:
+Add the library next to EclipseLink:
 
 ```xml
 <dependency>
     <groupId>org.eclipse.persistence</groupId>
     <artifactId>eclipselink</artifactId>
     <version>${eclipselink.version}</version>
-    <exclusions>
-        <exclusion>
-            <groupId>org.ow2.asm</groupId>
-            <artifactId>*</artifactId>
-        </exclusion>
-    </exclusions>
 </dependency>
 <dependency>
     <groupId>org.eclipse.persistence</groupId>
     <artifactId>org.eclipse.persistence.classfile</artifactId>
-    <version>${eclipselink.classfile.version}</version>
+    <version>${eclipselink.version}</version>
 </dependency>
 ```
 
 The same works with the single modules, such as `org.eclipse.persistence.jpa`. Without Maven, put the jar on the class
 path or the module path, in the same place as EclipseLink.
+
+ASM is not used any more then, but it can stay. To leave it out, exclude it from EclipseLink:
+
+```xml
+<exclusions>
+    <exclusion>
+        <groupId>org.ow2.asm</groupId>
+        <artifactId>*</artifactId>
+    </exclusion>
+</exclusions>
+```
+
+The command line tool `jaxb-compiler` uses ASM if it is there. To use this library instead, remove the ASM jars from
+`jlib/asm` of the EclipseLink archive, or from `jlib` of the MOXy archive.
 
 ## Which library is used
 
@@ -49,27 +58,26 @@ path or the module path, in the same place as EclipseLink.
 |---|---|
 | only ASM | ASM |
 | only this library | the ClassFile API |
-| both | ASM, or the ClassFile API with `-Declipselink.asm.service=classfile` |
+| both, on Java SE 24 or newer | the ClassFile API |
+| both on the class path, on an older Java SE | ASM |
 
-An ASM without `asm-commons`, or older than 9.0, only counts if the system property asks for it with `ow2` or this library
-is missing. Other libraries often bring such an ASM.
+An older Java SE does not start if this library is on the module path.
 
-The choice is made once and holds for the whole JVM. The property has no effect in `persistence.xml`.
+To go back to ASM without removing the library, set the system property `-Declipselink.asm.service=ow2`. The choice is made
+once and holds for the whole JVM. The property has no effect in `persistence.xml`.
 
 ## Good to know
 
 - Some other libraries need ASM themselves, whatever EclipseLink uses: for example Kryo 4 and GlassFish CORBA.
 - It is slower than ASM: an application with the weaving agent started about 10 % slower, and weaving a class takes about
   twice as long once the JVM is warm. [Issue 3399](https://github.com/eclipse-ee4j/eclipselink/issues/3399) has the numbers.
-- If the library does not fit the version of EclipseLink, it is not used. The message says whether a newer or an older one
-  is needed.
+- Use the library and EclipseLink in the same version. A library that does not fit is not used, and a message says so.
 
 ## Build it
 
-The library is not part of the main build. It needs JDK 24 or newer, and an installed or published
-`org.eclipse.persistence.core` of the version in its `pom.xml`. From the root of the repository:
+The main build contains the library on JDK 24 and newer, and leaves it out on an older JDK. To build only the library and
+what it needs, run this in the root of the repository:
 
 ```shell
-mvn install -DskipTests -pl :org.eclipse.persistence.core -am
-mvn install -f foundation/org.eclipse.persistence.classfile/pom.xml
+mvn install -DskipTests -pl :org.eclipse.persistence.classfile -am
 ```
