@@ -16,6 +16,8 @@
     Contributors:
         Doug Clarke - cause and action text carried over from the EclipseLink
                       User's Guide error reference and brought up to date
+        Doug Clarke - 5013, history versions (#3454)
+        Doug Clarke - 224 to 227, history policy configuration
     Generated with the assistance of Claude Code (Anthropic)
 ////
 ////
@@ -817,6 +819,22 @@ Action:: Ensure that the object exists in the cache before you merge a deseriali
 Cause:: Attempt to build an object in the session cache, but the descriptor is marked as isolated in the unit of work.
 Action:: Ensure that the descriptor is never accessed outside of a unit of work.
 
+=== 224
+Cause:: A history policy has no start field or no end field, so its history rows could not say when each version starts or ends.
+Action:: Name the start and end fields with `HistoryPolicy.addStartFieldName` and `addEndFieldName`.
+
+=== 225
+Cause:: A history policy names no history table.
+Action:: Name the history table of each table with `HistoryPolicy.addHistoryTableName(sourceTableName, historyTableName)`, or one per table, in the order of the descriptor's tables, with `addHistoryTableName(historyTableName)`.
+
+=== 226
+Cause:: The start or end fields of a history policy are named with tables, such as `EMPLOYEE_HIST.ROW_START`, but none is named for this history table. This includes the history table of a JOINED subclass table that the parent's policy names, and a field whose table name is misspelled.
+Action:: Name a start and an end field for every history table of the policy, with the history table or the table it mirrors, or name each field once without a table to use it for every history table.
+
+=== 227
+Cause:: A history policy names more history tables by position, with `addHistoryTableName(historyTableName)`, than the descriptor has tables.
+Action:: Name each history table with the table it mirrors, with `HistoryPolicy.addHistoryTableName(sourceTableName, historyTableName)`, or remove the extra names.
+
 == ConcurrencyException
 
 A thread could not get a lock, a connection or another resource it was waiting for: the wait was interrupted, it timed out, or the maximum number of attempts was reached. The message names the object or resource where it is known.
@@ -977,6 +995,10 @@ Action:: Change the value of the attribute to be an instance of java.sql.Timesta
 === 5009
 Cause:: Attempt to unwrap an object of class className with primary key key-the object was deleted since it had been last read.
 Action:: Ensure the existence of the object being unwrapped.
+
+=== 5013
+Cause:: A transaction uses one history time for all its history rows, read when it writes its first one. Another transaction changed, removed or added the same row, join table row or collection value after that time and committed first. Writing this transaction's version would give two versions of the row for the same period.
+Action:: Roll back the transaction and retry it, as for any optimistic lock failure; the retry gets a new history time. Keep transactions that change data with history short. On MySQL and MariaDB, use `READ COMMITTED` isolation for them, so that the check sees changes committed after the transaction's first read.
 
 == QueryException
 
