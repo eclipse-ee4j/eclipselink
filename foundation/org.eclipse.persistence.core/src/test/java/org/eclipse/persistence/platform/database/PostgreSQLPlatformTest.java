@@ -16,6 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Types;
+import java.time.OffsetDateTime;
+import java.time.OffsetTime;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -27,6 +29,13 @@ class PostgreSQLPlatformTest {
 
     static Stream<PostgreSQLPlatform> platforms() {
         return Stream.of(new PostgreSQLPlatform(), new PostgreSQL10Platform());
+    }
+
+    @ParameterizedTest
+    @MethodSource("platforms")
+    void offsetTypesKeepTheZone(PostgreSQLPlatform platform) {
+        assertEquals("TIMESTAMP WITH TIME ZONE", platform.getDatabaseType(OffsetDateTime.class).name());
+        assertEquals("TIME WITH TIME ZONE", platform.getDatabaseType(OffsetTime.class).name());
     }
 
     @ParameterizedTest

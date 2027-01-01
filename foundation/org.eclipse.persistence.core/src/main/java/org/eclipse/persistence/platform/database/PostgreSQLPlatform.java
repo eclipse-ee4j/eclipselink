@@ -83,7 +83,8 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * <li>Native SQL for Date, Time, {@literal &} Timestamp.</li>
  * <li>SQL time types with with fractional seconds precision support.</li>
  * <li>Native sequencing.</li>
- * <li>Mapping of class types to database types for the schema framework.</li>
+ * <li>Mapping of class types to database types for the schema framework.
+ * Offset date and time fields are TIMESTAMP WITH TIME ZONE and TIME WITH TIME ZONE.</li>
  * <li>Pessimistic locking.</li>
  * <li>Platform specific operators.</li>
  * <li>LIMIT/OFFSET query syntax for select statements.</li>
@@ -822,8 +823,8 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         fieldTypeMapping.put(java.time.LocalDate.class, PGSQL_TYPE_DATE);
         fieldTypeMapping.put(java.time.LocalDateTime.class, TYPE_TIMESTAMP);
         fieldTypeMapping.put(java.time.LocalTime.class, TYPE_TIME);
-        fieldTypeMapping.put(java.time.OffsetDateTime.class, TYPE_TIMESTAMP);
-        fieldTypeMapping.put(java.time.OffsetTime.class, TYPE_TIME);
+        fieldTypeMapping.put(java.time.OffsetDateTime.class, new FieldDefinition.DatabaseType("TIMESTAMP WITH TIME ZONE"));
+        fieldTypeMapping.put(java.time.OffsetTime.class, new FieldDefinition.DatabaseType("TIME WITH TIME ZONE"));
         fieldTypeMapping.put(java.time.Instant.class, TYPE_TIMESTAMP);
         fieldTypeMapping.put(java.time.Year.class, PGSQL_TYPE_INTEGER);
 
