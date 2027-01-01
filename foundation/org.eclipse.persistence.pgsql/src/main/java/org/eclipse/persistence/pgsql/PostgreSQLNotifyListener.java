@@ -10,9 +10,8 @@
  * SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
  */
 
-package org.eclipse.persistence.platform.database.events;
+package org.eclipse.persistence.pgsql;
 
-import java.lang.reflect.Method;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -26,7 +25,10 @@ import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.platform.database.events.DatabaseEventListener;
 import org.eclipse.persistence.sessions.Session;
+import org.postgresql.PGConnection;
+import org.postgresql.PGNotification;
 
 /**
  * Invalidates the shared cache when PostgreSQL sends a NOTIFY on the configured channel.
@@ -35,7 +37,8 @@ import org.eclipse.persistence.sessions.Session;
  * <p>
  * A PostgreSQL listener invalidates the cache from NOTIFY on the configured channel.
  * The channel property is {@code eclipselink.postgresql.notify.channel}. The default is
- * {@code eclipselink_cache}.
+ * {@code eclipselink_cache}. This class lives in the PostgreSQL fragment so the core
+ * bundle does not import the driver.
  */
 public class PostgreSQLNotifyListener implements DatabaseEventListener {
 
@@ -178,41 +181,25 @@ public class PostgreSQLNotifyListener implements DatabaseEventListener {
 
     private void poll(Connection connection, AbstractSession session, String channel) {
         try {
-            Object pgConnection = postgresqlConnection(connection);
-            Method getNotifications = pgConnection.getClass().getMethod("getNotifications", int.class);
-            Method getName = null;
-            Method getParameter = null;
+            PGConnection pgConnection = connection instanceof PGConnection direct
+                    ? direct
+                    : connection.unwrap(PGConnection.class);
             while (this.running && !Thread.currentThread().isInterrupted()) {
-                Object notes = getNotifications.invoke(pgConnection, POLL_MILLIS);
-                if (!(notes instanceof Object[] array)) {
+                PGNotification[] notes = pgConnection.getNotifications(POLL_MILLIS);
+                if (notes == null) {
                     continue;
                 }
-                for (Object note : array) {
-                    if (getName == null) {
-                        getName = note.getClass().getMethod("getName");
-                        getParameter = note.getClass().getMethod("getParameter");
-                    }
-                    if (channel.equalsIgnoreCase((String) getName.invoke(note))) {
-                        onNotify(session, (String) getParameter.invoke(note));
+                for (PGNotification note : notes) {
+                    if (channel.equalsIgnoreCase(note.getName())) {
+                        onNotify(session, note.getParameter());
                     }
                 }
             }
-        } catch (ReflectiveOperationException exception) {
-            session.log(SessionLog.WARNING, SessionLog.CONNECTION,
-                    "PostgreSQL NOTIFY requires the PostgreSQL JDBC driver on the classpath.");
-        } catch (Exception exception) {
+        } catch (SQLException exception) {
             if (this.running) {
                 session.logThrowable(SessionLog.WARNING, SessionLog.CONNECTION, exception);
             }
         }
-    }
-
-    private static Object postgresqlConnection(Connection connection) throws ReflectiveOperationException, SQLException {
-        Class<?> type = Class.forName("org.postgresql.PGConnection");
-        if (type.isInstance(connection)) {
-            return connection;
-        }
-        return connection.unwrap(type);
     }
 
     private static boolean isIdentifier(String channel) {

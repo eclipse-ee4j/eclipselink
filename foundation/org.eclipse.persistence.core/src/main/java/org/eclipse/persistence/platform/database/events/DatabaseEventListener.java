@@ -24,7 +24,7 @@ import org.eclipse.persistence.sessions.Session;
  * This allows the EclipseLink cache to be invalidated by database change events.
  * This is used to support Oracle DCN (Database Change event Notification),
  * but could also be used by triggers or other services.
- * A PostgreSQL listener invalidates the cache from NOTIFY on the configured channel.
+ * {@code org.eclipse.persistence.pgsql.PostgreSQLNotifyListener} invalidates the cache from NOTIFY on the configured channel.
  *
  * @see org.eclipse.persistence.annotations.DatabaseChangeNotificationType
  * @author James Sutherland
