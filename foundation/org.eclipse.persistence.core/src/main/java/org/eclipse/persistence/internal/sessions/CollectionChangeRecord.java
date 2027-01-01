@@ -543,10 +543,6 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
      * applied before additions.
      */
     private void mergeMapChanges(CollectionChangeRecord incoming, UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
-        if (incoming == this) {
-            // An object that is merged again after a flush can still use the change set of the first flush.
-            return;
-        }
         for (ObjectChangeSet change : incoming.getRemoveObjectList().keySet()) {
             ObjectChangeSet localChange = mergeTo.findOrIntegrateObjectChangeSet(change, mergeFrom);
             for (Object key : incoming.getRemoveObjectKeys(change)) {

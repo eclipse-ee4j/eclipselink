@@ -829,7 +829,9 @@ public class ObjectChangeSet implements Serializable, Comparable<ObjectChangeSet
                 record = record.copyForMerge(this, mergeToChangeSet, mergeFromChangeSet);
             }
             ChangeRecord thisRecord = (ChangeRecord) getChangesForAttributeNamed(record.getAttribute());
-            if (thisRecord == null) {
+            // An object that is merged without changes goes on recording into the change set of the first flush. The change
+            // set of the next flush takes over the same record, merging it with itself would apply the changes twice.
+            if (thisRecord == null || thisRecord == record) {
                 record.updateReferences(mergeToChangeSet, mergeFromChangeSet);
                 record.setOwner(this);
                 this.addChange(record);
