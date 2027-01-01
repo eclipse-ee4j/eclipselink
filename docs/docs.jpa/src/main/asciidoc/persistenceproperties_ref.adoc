@@ -7922,14 +7922,21 @@ selects `Reachability` when this property is unset.
 |=======================================================================
 |*Value* |*Description*
 |`Spec` |Jakarta Persistence flush of a managed entity. Cascade persist
-can restore a removed target. A new object without cascade persist is
-rejected.
+can restore a removed target during that commit. A new object without
+cascade persist is rejected. After the commit, a managed reference to an
+instance that commit deleted is dropped, so a later empty commit does not
+insert it again.
 |`Explicit` |Keep an explicit remove. Cascade persist does not undelete.
-A new object without cascade persist is still rejected.
+A new object without cascade persist is still rejected. A new instance
+removed before flush is not inserted, and a later clear or transaction
+can persist that instance. Flush leaves the in-memory relationship.
+A successful commit clears it, including inside an embeddable, and the
+change-detection backup matches.
 |`Reachability` |Native search. Related new objects are persisted without
 `CascadeType.PERSIST`. An explicit delete stays deleted.
 |`Fail` |Keep an explicit delete, and fail a reference to a removed
-entity when the mapping is not cascade persist.
+entity when the mapping is not cascade persist. Also fail when cascade
+persist still references a new instance that was removed before flush.
 |=======================================================================
 
 [source,oac_no_warn]

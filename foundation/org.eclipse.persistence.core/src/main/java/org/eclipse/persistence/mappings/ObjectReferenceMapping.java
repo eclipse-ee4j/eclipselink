@@ -968,9 +968,18 @@ public abstract class ObjectReferenceMapping extends ForeignReferenceMapping {
                 uow.removePrivateOwnedObject(this, attributeValue);
             }
             boolean cascade = isCascadePersist();
-            if (!uow.isObjectDeleted(attributeValue) || !isAssociationOfRemoved(getAttributeValueFromObject ? object : null, attributeValue, uow)) {
-                uow.discoverAndPersistUnregisteredNewObjects(attributeValue, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            Object source = getAttributeValueFromObject ? object : null;
+            if (uow.isObjectDeleted(attributeValue) && isAssociationOfRemoved(source, attributeValue, uow)) {
+                boolean ownerSurvives = source != null && !uow.isObjectDeleted(source);
+                if (cascade && ownerSurvives) {
+                    // A new or surviving owner assigned this reference. Cascade persist restores the target.
+                    uow.discoverAndPersistUnregisteredNewObjects(attributeValue, true, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                } else if (!cascade && ownerSurvives && uow.shouldFailDanglingDelete()) {
+                    uow.recordDanglingDeleted(attributeValue);
+                }
+                return;
             }
+            uow.discoverAndPersistUnregisteredNewObjects(attributeValue, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
         }
     }
 

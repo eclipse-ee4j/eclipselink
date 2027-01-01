@@ -4915,6 +4915,11 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
         }
         if (!isObjectRegistered(object) && wasRemovedBeforeFlush(object)) {
+            // Still linked after remove-before-flush. Fail rejects that reference.
+            // Explicit leaves the insert canceled. The marker does not outlive clear or commit.
+            if (cascadePersist && shouldFailDanglingDelete()) {
+                recordDanglingDeleted(object);
+            }
             return;
         }
 
@@ -6135,8 +6140,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         this.deletedObjects = null;
         // Unregister all deleted objects,
         // keep them along with their original and backup values in unregisteredDeletedObjectsCloneToBackupAndOriginal.
+        // Reference cleanup runs before revertChanges, from the commit resume, so the
+        // backup is built from the cleared managed graph. Flush does not clear.
         if (hasObjectsDeletedDuringCommit()) {
-            clearReferencesToDeleted();
             if (this.unregisteredDeletedObjectsCloneToBackupAndOriginal == null) {
                 this.unregisteredDeletedObjectsCloneToBackupAndOriginal = new IdentityHashMap(this.objectsDeletedDuringCommit.size());
             }

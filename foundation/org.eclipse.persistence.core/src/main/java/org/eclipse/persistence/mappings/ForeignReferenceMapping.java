@@ -215,10 +215,12 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
     }
 
     /**
-     * The other side of a bidirectional association, a read-only inverse, or a
+     * The other side of this association, a read-only inverse, or a
      * private-owned relationship may still point at an object this commit is
-     * deleting. That is the association itself, not a one-way reference the
-     * application left behind.
+     * deleting. The mappedBy name has to name this source type. A different
+     * mapping that reuses the attribute name is not this association. A
+     * back-pointer found only by walking the target counts when the source is
+     * being deleted too. A surviving owner is a real reference.
      */
     public boolean isAssociationOfRemoved(Object source, Object target, UnitOfWorkImpl uow) {
         if (isReadOnly() || isPrivateOwned() || (mappedBy != null && !mappedBy.isEmpty())) {
@@ -231,14 +233,18 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
         if (targetDescriptor == null) {
             return false;
         }
+        boolean sourceDeleted = uow.isObjectDeleted(source);
         String attribute = getAttributeName();
         for (DatabaseMapping other : targetDescriptor.getMappings()) {
             if (!other.isForeignReferenceMapping()) {
                 continue;
             }
             ForeignReferenceMapping reference = (ForeignReferenceMapping) other;
-            if (attribute.equals(reference.getMappedBy())) {
+            if (attribute.equals(reference.getMappedBy()) && inverseReferencesSource(reference, source)) {
                 return true;
+            }
+            if (!sourceDeleted) {
+                continue;
             }
             Object value = reference.getAttributeValueFromObject(target);
             if (value == null || !reference.getIndirectionPolicy().objectIsInstantiated(value)) {
@@ -259,6 +265,20 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
             }
         }
         return false;
+    }
+
+    /**
+     * The inverse mapping's target type is this source. An attribute of the
+     * same name on another entity is a different association.
+     */
+    private boolean inverseReferencesSource(ForeignReferenceMapping reference, Object source) {
+        ClassDescriptor referenced = reference.getReferenceDescriptor();
+        if (referenced == null || referenced.getJavaClass() == null || source == null) {
+            return false;
+        }
+        Class<?> referencedClass = referenced.getJavaClass();
+        Class<?> sourceClass = source.getClass();
+        return referencedClass.isAssignableFrom(sourceClass) || sourceClass.isAssignableFrom(referencedClass);
     }
 
     /**
