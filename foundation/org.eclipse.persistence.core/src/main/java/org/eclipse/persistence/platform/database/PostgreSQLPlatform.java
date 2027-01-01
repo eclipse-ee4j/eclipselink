@@ -83,7 +83,8 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * <li>Native SQL for Date, Time, {@literal &} Timestamp.</li>
  * <li>SQL time types with with fractional seconds precision support.</li>
  * <li>Native sequencing.</li>
- * <li>Mapping of class types to database types for the schema framework.</li>
+ * <li>Mapping of class types to database types for the schema framework.
+ * Offset date and time fields are TIMESTAMP WITH TIME ZONE and TIME WITH TIME ZONE.</li>
  * <li>Pessimistic locking.</li>
  * <li>Platform specific operators.</li>
  * <li>LIMIT/OFFSET query syntax for select statements.</li>
@@ -787,6 +788,12 @@ public class PostgreSQLPlatform extends DatabasePlatform {
     private static final FieldDefinition.DatabaseType PGSQL_TYPE_BYTEA_FIXED = PGSQL_TYPE_BYTEA.ofNoSize();
     private static final FieldDefinition.DatabaseType PGSQL_TYPE_TEXT = new FieldDefinition.DatabaseType("TEXT", false);
     private static final FieldDefinition.DatabaseType PGSQL_TYPE_UUID = new FieldDefinition.DatabaseType("UUID", false);
+    /** Precision is printed on the type name. PostgreSQL requires TIMESTAMP(p) WITH TIME ZONE. */
+    private static final FieldDefinition.DatabaseType PGSQL_TYPE_TIMESTAMPTZ =
+            new FieldDefinition.DatabaseType("TIMESTAMP", "WITH TIME ZONE", true, true, false, 0, 0, 6, 0, 0);
+    /** Precision is printed on the type name. PostgreSQL requires TIME(p) WITH TIME ZONE. */
+    private static final FieldDefinition.DatabaseType PGSQL_TYPE_TIMETZ =
+            new FieldDefinition.DatabaseType("TIME", "WITH TIME ZONE", true, true, false, 0, 0, 6, 0, 0);
 
     @Override
     protected Map<Class<?>, FieldDefinition.DatabaseType> buildDatabaseTypes() {
@@ -822,8 +829,8 @@ public class PostgreSQLPlatform extends DatabasePlatform {
         fieldTypeMapping.put(java.time.LocalDate.class, PGSQL_TYPE_DATE);
         fieldTypeMapping.put(java.time.LocalDateTime.class, TYPE_TIMESTAMP);
         fieldTypeMapping.put(java.time.LocalTime.class, TYPE_TIME);
-        fieldTypeMapping.put(java.time.OffsetDateTime.class, TYPE_TIMESTAMP);
-        fieldTypeMapping.put(java.time.OffsetTime.class, TYPE_TIME);
+        fieldTypeMapping.put(java.time.OffsetDateTime.class, PGSQL_TYPE_TIMESTAMPTZ);
+        fieldTypeMapping.put(java.time.OffsetTime.class, PGSQL_TYPE_TIMETZ);
         fieldTypeMapping.put(java.time.Instant.class, TYPE_TIMESTAMP);
         fieldTypeMapping.put(java.time.Year.class, PGSQL_TYPE_INTEGER);
 
@@ -873,6 +880,11 @@ public class PostgreSQLPlatform extends DatabasePlatform {
     public void printFieldTypeSize(Writer writer, FieldDefinition field, FieldDefinition.DatabaseType databaseType, boolean shouldPrintFieldIdentityClause) throws IOException {
         if (!shouldPrintFieldIdentityClause) {
             super.printFieldTypeSize(writer, field, databaseType, shouldPrintFieldIdentityClause);
+            String suffix = databaseType.suffix();
+            if (suffix != null && !suffix.isEmpty()) {
+                writer.write(" ");
+                writer.write(suffix);
+            }
         }
     }
 
