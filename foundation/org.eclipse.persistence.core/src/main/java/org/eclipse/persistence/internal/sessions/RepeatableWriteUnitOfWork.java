@@ -133,6 +133,12 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     private boolean clearRemovedReferencesOnResume;
 
+    /**
+     * A flush in this unit of work moved deletes out of the commit set.
+     * The following commit still clears those references. A later transaction does not.
+     */
+    private boolean flushedDeletesPendingClear;
+
     public RepeatableWriteUnitOfWork() {
     }
 
@@ -211,7 +217,9 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
 
     @Override
     public boolean shouldReportDanglingRemoved() {
-        return this.failDanglingDelete || !this.keepExplicitDelete;
+        // Spec still commits an owning non-cascade reference to a removed
+        // instance, as master does. Only Fail rejects that reference.
+        return this.failDanglingDelete;
     }
 
     @Override
@@ -265,9 +273,10 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         if (hasObjectsDeletedDuringCommit()) {
             deleted.addAll(getObjectsDeletedDuringCommit().keySet());
         }
-        if (this.unregisteredDeletedObjectsCloneToBackupAndOriginal != null) {
+        if (this.flushedDeletesPendingClear && this.unregisteredDeletedObjectsCloneToBackupAndOriginal != null) {
             deleted.addAll(this.unregisteredDeletedObjectsCloneToBackupAndOriginal.keySet());
         }
+        this.flushedDeletesPendingClear = false;
         if (this.removedNewObjects != null) {
             deleted.addAll(this.removedNewObjects);
         }
@@ -826,6 +835,10 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         }
 
         resumeUnitOfWork();
+        if (this.unregisteredDeletedObjectsCloneToBackupAndOriginal != null
+                && !this.unregisteredDeletedObjectsCloneToBackupAndOriginal.isEmpty()) {
+            this.flushedDeletesPendingClear = true;
+        }
         log(SessionLog.FINER, SessionLog.TRANSACTION, "resume_unit_of_work");
     }
 
