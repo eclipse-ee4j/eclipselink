@@ -11,7 +11,10 @@
  */
 package org.eclipse.persistence.internal.identitymaps;
 
+import org.eclipse.persistence.internal.helper.ConcurrencyManager;
+import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Cache type NONE must not throw on a lookup, and must not store the instance. */
+@TestMethodOrder(MethodOrderer.MethodName.class)
 public class NoIdentityMapAbsentKeyTest {
 
     @Test
@@ -81,19 +85,25 @@ public class NoIdentityMapAbsentKeyTest {
         CacheKey miss = map.getCacheKey("id", false);
 
         CacheKey first = map.acquireLock("id", false, true);
-        first.setObject("built");
         CacheKey second = map.acquireDeferredLock("id", true);
         CacheKey read = map.acquireReadLockOnCacheKey("id");
+        try {
+            first.setObject("built");
 
-        assertNotSame(miss, first);
-        assertFalse(first.isUncached());
-        assertTrue(CacheKey.caches(first));
-        assertEquals("built", first.getObject());
-        assertNotSame(first, second);
-        assertSame(Thread.currentThread(), second.getActiveThread());
-        assertNotSame(miss, read);
-        assertNull(map.get("id"));
-        assertEquals(0, map.getSize());
+            assertNotSame(miss, first);
+            assertFalse(first.isUncached());
+            assertTrue(CacheKey.caches(first));
+            assertEquals("built", first.getObject());
+            assertNotSame(first, second);
+            assertSame(Thread.currentThread(), second.getActiveThread());
+            assertNotSame(miss, read);
+            assertNull(map.get("id"));
+            assertEquals(0, map.getSize());
+        } finally {
+            read.releaseReadLock();
+            second.releaseDeferredLock();
+            first.release();
+        }
     }
 
     @Test
@@ -107,16 +117,24 @@ public class NoIdentityMapAbsentKeyTest {
         CacheKey deferred = map.acquireDeferredLock("id", true);
         CacheKey read = map.acquireReadLockOnCacheKey("id");
         CacheKey readNoWait = map.acquireReadLockOnCacheKeyNoWait("id");
-
-        for (CacheKey temporary : new CacheKey[] {locked, noWait, waited, deferred, read, readNoWait}) {
-            assertNotSame(miss, temporary);
-            assertFalse(temporary.isUncached());
-            assertTrue(CacheKey.caches(temporary));
+        try {
+            for (CacheKey temporary : new CacheKey[] {locked, noWait, waited, deferred, read, readNoWait}) {
+                assertNotSame(miss, temporary);
+                assertFalse(temporary.isUncached());
+                assertTrue(CacheKey.caches(temporary));
+            }
+            assertSame(Thread.currentThread(), deferred.getActiveThread());
+            assertNull(map.get("id"));
+            assertEquals(0, map.getSize());
+            assertFalse(map.containsKey("id"));
+        } finally {
+            readNoWait.releaseReadLock();
+            read.releaseReadLock();
+            deferred.releaseDeferredLock();
+            waited.release();
+            noWait.release();
+            locked.release();
         }
-        assertSame(Thread.currentThread(), deferred.getActiveThread());
-        assertNull(map.get("id"));
-        assertEquals(0, map.getSize());
-        assertFalse(map.containsKey("id"));
     }
 
     @Test
@@ -130,5 +148,11 @@ public class NoIdentityMapAbsentKeyTest {
         assertTrue(CacheKey.caches(stored));
         assertSame(stored, map.getCacheKey("id", false));
         assertEquals("entity", map.get("id"));
+    }
+
+    /** Later tests on this thread expect a fresh deferred-lock manager. */
+    @Test
+    public void zzzDeferredLockDepthIsReleased() {
+        assertNull(ConcurrencyManager.getDeferredLockManager(Thread.currentThread()));
     }
 }
