@@ -617,6 +617,202 @@ public class TestProcessor40 extends ProcessorTestBase {
     }
 
     @Test
+    public void testNamedDeclarationsOfEmbeddable() throws Exception {
+        TestFO item = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; Size size; Money money; Box box; }
+                """);
+        TestFO box = new TestFO("org.named.Box", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Embeddable public class Box { Inner inner; }
+                """);
+        TestFO inner = new TestFO("org.named.Inner", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Embeddable
+                @NamedStatement(name = "nested", statement = "DELETE FROM Item")
+                public class Inner { int depth; }
+                """);
+        TestFO unused = new TestFO("org.named.Unused", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Embeddable
+                @NamedStatement(name = "unused", statement = "DELETE FROM Item")
+                public class Unused { int value; }
+                """);
+        TestFO size = new TestFO("org.named.Size", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Embeddable
+                @NamedQuery(name = "sized", query = "SELECT i FROM Item i", resultClass = Item.class)
+                @NamedStatement(name = "shrink", statement = "DELETE FROM Item")
+                @SqlResultSetMapping(name = "width", columns = @ColumnResult(name = "W", type = int.class))
+                public class Size { int width; }
+                """);
+        TestFO money = new TestFO("org.named.Money", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Embeddable
+                @NamedNativeQuery(name = "amounts", query = "SELECT A FROM ITEM", resultClass = Long.class)
+                @NamedNativeStatement(name = "reset", statement = "DELETE FROM ITEM")
+                public record Money(long amount) { }
+                """);
+        Result result = runProject("embeddableDeclarations", getFullJavacOptions(), List.of(item, size, money, box, inner, unused), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertTrue(getFields(result, "org/named/Inner", "public static volatile ").contains("StatementReference _nested_"));
+        Assert.assertTrue(getFields(result, "org/named/Unused", "public static volatile ").contains("StatementReference _unused_"));
+        Assert.assertEquals(List.of("EmbeddableType<Size> class_", "NumericAttribute<Size, Integer> width", "ResultSetMapping<Integer> _width",
+                "StatementReference _shrink_", "TypedQueryReference<Item> _sized_"),
+                getFields(result, "org/named/Size", "public static volatile "));
+        Assert.assertEquals(List.of("EmbeddableType<Money> class_", "NumericAttribute<Money, Long> amount", "StatementReference _reset_",
+                "TypedQueryReference<Long> _amounts_"),
+                getFields(result, "org/named/Money", "public static volatile "));
+        Assert.assertEquals(Set.of("QUERY_SIZED", "MAPPING_WIDTH", "WIDTH"), getFieldTypes(result, "org.named.Size_").keySet().stream()
+                .filter(name -> name.equals(name.toUpperCase())).filter(name -> !name.startsWith("_")).collect(java.util.stream.Collectors.toSet()));
+    }
+
+    /** A mapping file which is metadata complete replaces the annotations of an embeddable, as when it is deployed. */
+    @Test
+    public void testNamedDeclarationsOfMetadataCompleteEmbeddable() throws Exception {
+        TestFO item = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; Size size; }
+                """);
+        TestFO size = new TestFO("org.named.Size", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Embeddable
+                @NamedQuery(name = "sized", query = "SELECT i FROM Item i", resultClass = Item.class)
+                @NamedStatement(name = "shrink", statement = "DELETE FROM Item")
+                @SqlResultSetMapping(name = "width", columns = @ColumnResult(name = "W", type = int.class))
+                public class Size { int width; }
+                """);
+        String oxml = """
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+                    <embeddable class="org.named.Size" metadata-complete="true"/>
+                </entity-mappings>
+                """;
+        Result result = runProject("metadataCompleteEmbeddable", getFullJavacOptions(), List.of(item, size), PXML32, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(List.of("EmbeddableType<Size> class_", "NumericAttribute<Size, Integer> width"),
+                getFields(result, "org/named/Size", "public static volatile "));
+        Assert.assertEquals(Set.of("class_", "width", "WIDTH"), getFieldTypes(result, "org.named.Size_").keySet());
+    }
+
+    /** An embeddable which is only reached through an entity does not belong to a unit which excludes unlisted classes. */
+    @Test
+    public void testNamedDeclarationsOfUnlistedEmbeddable() throws Exception {
+        TestFO item = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; Size size; }
+                """);
+        TestFO size = new TestFO("org.named.Size", """
+                package org.named;
+                @jakarta.persistence.Embeddable
+                @jakarta.persistence.NamedStatement(name = "shrink", statement = "DELETE FROM Item")
+                public class Size { int width; }
+                """);
+        String unlisted = PXML32.replace("<exclude-unlisted-classes>false",
+                "<class>org.named.Item</class><exclude-unlisted-classes>true");
+        Result result = runProject("unlistedEmbeddable", getFullJavacOptions(), List.of(item, size), unlisted, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Set.of("class_", "width", "WIDTH"), getFieldTypes(result, "org.named.Size_").keySet());
+
+        // A mapping file is a source of the classes of a unit too.
+        String oxml = OXML32.replace("</entity-mappings>", "<embeddable class=\"org.named.Size\"/></entity-mappings>");
+        result = runProject("embeddableInMappingFile", getFullJavacOptions(), List.of(item, size), unlisted, oxml);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertTrue(getFieldTypes(result, "org.named.Size_").containsKey("_shrink_"));
+
+        // Another unit which the class belongs to is enough, the order does not matter.
+        int start = unlisted.indexOf("<persistence-unit ");
+        int end = unlisted.indexOf("</persistence>");
+        String first = unlisted.substring(start, end);
+        String second = first.replace("sample-pu", "listed").replace("<class>", "<class>org.named.Size</class><class>");
+        for (String units : List.of(first + second, second + first)) {
+            result = runProject("embeddableOfOtherUnit" + units.indexOf("sample-pu"), getFullJavacOptions(), List.of(item, size),
+                    unlisted.substring(0, start) + units + unlisted.substring(end), OXML32);
+            Assert.assertTrue(String.join("\n", result.messages), result.success);
+            Assert.assertTrue(getFieldTypes(result, "org.named.Size_").containsKey("_shrink_"));
+        }
+    }
+
+    /**
+     * The static factory keeps the accessors and settings of the last compilation, which must not decide about the
+     * next one. Each step compiles with the factory again, after a change of the mapping file.
+     */
+    @Test
+    public void testNamedDeclarationsAfterMappingFileChange() throws Exception {
+        TestFO item = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; @Embedded Size size; }
+                """);
+        TestFO size = new TestFO("org.named.Size", """
+                package org.named;
+                @jakarta.persistence.Embeddable
+                @jakarta.persistence.NamedStatement(name = "shrink", statement = "DELETE FROM Item")
+                public class Size { int width; }
+                """);
+        String onlyItem = "<class>org.named.Item</class><exclude-unlisted-classes>true";
+        String both = "<class>org.named.Size</class>" + onlyItem;
+        String listed = "<embeddable class=\"org.named.Size\"/>";
+        String complete = "<embeddable class=\"org.named.Size\" metadata-complete=\"true\"/>";
+        String unitComplete = "<persistence-unit-metadata><xml-mapping-metadata-complete/></persistence-unit-metadata>"
+                + "<entity class=\"org.named.Item\"><attributes><id name=\"id\"/><embedded name=\"size\"/></attributes></entity>";
+
+        // unit, classes, mapping file, has the field
+        List<List<Object>> steps = List.of(
+                List.of("xml-only", onlyItem, listed, true),
+                List.of("xml-only", onlyItem, "", false),
+                List.of("listed", both, complete, false),
+                List.of("listed", both, "", true),
+                List.of("listed", both, unitComplete + listed, false),
+                List.of("listed", both, unitComplete, false),
+                List.of("listed", both, "", true));
+        for (int i = 0; i < steps.size(); i++) {
+            List<Object> step = steps.get(i);
+            String pxml = PXML32.replace("sample-pu", (String) step.get(0))
+                    .replace("<exclude-unlisted-classes>false", (String) step.get(1));
+            String oxml = OXML32.replace("</entity-mappings>", step.get(2) + "</entity-mappings>");
+            Result result = runProject("change" + i, getFullJavacOptions(true), List.of(item, size), pxml, oxml);
+            Assert.assertTrue(String.join("\n", result.messages), result.success);
+            Assert.assertEquals("step " + i, step.get(3), getFieldTypes(result, "org.named.Size_").containsKey("_shrink_"));
+        }
+    }
+
+    /** A unit which only lists the class counts, although another one maps it as a metadata complete embeddable. */
+    @Test
+    public void testNamedDeclarationsOfHolderInAnotherUnit() throws Exception {
+        TestFO item = new TestFO("org.named.Item", """
+                package org.named;
+                import jakarta.persistence.*;
+                @Entity public class Item { @Id int id; }
+                """);
+        TestFO size = new TestFO("org.named.Size", """
+                package org.named;
+                @jakarta.persistence.NamedStatement(name = "shrink", statement = "DELETE FROM Item")
+                public class Size { int width; }
+                """);
+        String mapped = PXML32.replace("sample-pu", "mapped").replace("<exclude-unlisted-classes>false",
+                "<mapping-file>META-INF/mapped.xml</mapping-file><exclude-unlisted-classes>true");
+        String holder = PXML32.replace("sample-pu", "holder").replace("<exclude-unlisted-classes>false",
+                "<class>org.named.Item</class><class>org.named.Size</class><exclude-unlisted-classes>true");
+        String pxml = mapped.substring(0, mapped.indexOf("</persistence>")) + holder.substring(holder.indexOf("<persistence-unit "));
+        Path mapping = workDir.toPath().resolve("holder/cp/META-INF/mapped.xml");
+        Files.createDirectories(mapping.getParent());
+        Files.writeString(mapping, OXML32.replace("</entity-mappings>",
+                "<embeddable class=\"org.named.Size\" metadata-complete=\"true\"/></entity-mappings>"));
+        Result result = runProject("holder", getFullJavacOptions(), List.of(item, size), pxml, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertTrue(getFieldTypes(result, "org.named.Size_").containsKey("_shrink_"));
+    }
+
+    @Test
     public void testNamedDeclarationsClash() throws Exception {
         TestFO entity = new TestFO("org.named.Clash", """
                 package org.named;

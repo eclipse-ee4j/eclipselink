@@ -109,6 +109,9 @@ public final class NamedDeclarationModels {
     }
 
     @Embeddable
+    @NamedQuery(name = "nd.sized", query = "SELECT i FROM NdItem i WHERE i.size.width > 0", resultClass = Item.class)
+    @NamedStatement(name = "nd.shrink", statement = "UPDATE NdItem i SET i.size.width = 0")
+    @SqlResultSetMapping(name = "nd.width", columns = @ColumnResult(name = "WIDTH", type = Integer.class))
     public static class Size {
         private int width;
 
@@ -183,6 +186,13 @@ public final class NamedDeclarationModels {
         public static volatile ResultSetMapping<Item> _nd_fields;
         public static volatile ResultSetMapping<String> _nd_name;
         public static volatile ResultSetMapping<Object[]> _nd_several;
+    }
+
+    @StaticMetamodel(Size.class)
+    public abstract static class Size_ {
+        public static volatile TypedQueryReference<Item> _nd_sized_;
+        public static volatile StatementReference _nd_shrink_;
+        public static volatile ResultSetMapping<Integer> _nd_width;
     }
 
     @StaticMetamodel(Queries.class)

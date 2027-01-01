@@ -472,11 +472,12 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 parent = getParent(managed, isNested, allUnits, imports, canonicalpackage, persistenceUnit);
                 members.add(processAccessorType(managed, className, imports));
             }
-            members.add(processNamedQueries(project, accessor, constants, fields, element, imports, canonicalpackage));
+            MetadataAccessor queries = persistenceUnit.getQueryAccessor(accessor);
+            members.add(processNamedQueries(queries.getProject(), queries, constants, fields, element, imports, canonicalpackage));
             if (managed != null) {
                 members.add(processNamedGraphs(project, managed, className, constants, fields, element, imports));
             }
-            members.add(processNamedSqlResultSets(project, accessor, constants, fields, element, imports, canonicalpackage));
+            members.add(processNamedSqlResultSets(queries.getProject(), queries, constants, fields, element, imports, canonicalpackage));
             if (managed != null) {
                 members.add(processMappings(managed, className, constants, fields, element, imports, canonicalpackage));
             }

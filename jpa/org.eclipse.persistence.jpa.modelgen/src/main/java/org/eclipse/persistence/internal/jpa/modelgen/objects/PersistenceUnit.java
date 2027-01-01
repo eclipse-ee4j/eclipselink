@@ -44,6 +44,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.stream.Stream;
 
 import javax.annotation.processing.ProcessingEnvironment;
 import javax.lang.model.element.Element;
@@ -66,6 +67,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataA
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappingsReader;
+import org.eclipse.persistence.internal.jpa.metadata.xml.XMLPersistenceUnitMetadata;
 import org.eclipse.persistence.internal.jpa.modelgen.MetadataMirrorFactory;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.oxm.XMLContext;
@@ -386,11 +388,60 @@ public class PersistenceUnit {
         if (containsClass(metadataClass)) {
             return getClassAccessor(metadataClass);
         }
-        // The project of the persistence unit may still have the names from the last compilation.
-        NamedQueryAccessor accessor = new NamedQueryAccessor(metadataClass,
-                new MetadataProject(persistenceUnitInfo, project.getSession(), false, false, false, false, false));
+        NamedQueryAccessor accessor = newQueryAccessor(metadataClass);
         accessor.processTypeAnnotations();
         return accessor;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the accessor which knows the queries and result set mappings declared by the class of the given one.
+     * Unlike an entity, an embeddable does not read them itself.
+     */
+    public MetadataAccessor getQueryAccessor(MetadataAccessor accessor) {
+        if (!(accessor instanceof EmbeddableAccessor embeddable)) {
+            return accessor;
+        }
+        MetadataClass metadataClass = embeddable.getJavaClass();
+        NamedQueryAccessor queries = newQueryAccessor(metadataClass);
+        // One metamodel class serves all persistence units, so one of them is enough.
+        if (factory.getPersistenceUnits().stream().anyMatch(unit -> unit.declaresQueries(metadataClass))) {
+            queries.processTypeAnnotations();
+        }
+        return queries;
+    }
+
+    /**
+     * Return true if the annotations of the class count in this unit. Only the mapping files read for this compilation
+     * are asked, the project may still have the accessors and settings of an earlier one. A unit which excludes
+     * unlisted classes may reach an embeddable only through an entity, then the class does not belong to it.
+     */
+    private boolean declaresQueries(MetadataClass metadataClass) {
+        boolean mapped = false;
+        boolean unitComplete = false;
+        for (XMLEntityMappings mappings : xmlEntityMappings) {
+            XMLPersistenceUnitMetadata unitMetadata = mappings.getPersistenceUnitMetadata();
+            unitComplete |= unitMetadata != null && unitMetadata.isXMLMappingMetadataComplete();
+            for (ClassAccessor accessor : Stream.of(mappings.getEntities(), mappings.getEmbeddables(), mappings.getMappedSuperclasses())
+                    .<ClassAccessor>flatMap(List::stream).toList()) {
+                if (accessor.getJavaClass().getName().equals(metadataClass.getName())) {
+                    if (accessor.isMetadataComplete()) {
+                        return false;
+                    }
+                    mapped = true;
+                }
+            }
+        }
+        if (unitComplete && (mapped || metadataClass.isAnnotationPresent(JPA_EMBEDDABLE))) {
+            return false;
+        }
+        return mapped || !excludeUnlistedClasses(metadataClass);
+    }
+
+    private NamedQueryAccessor newQueryAccessor(MetadataClass metadataClass) {
+        // The project of the persistence unit may still have the names from the last compilation.
+        return new NamedQueryAccessor(metadataClass,
+                new MetadataProject(persistenceUnitInfo, project.getSession(), false, false, false, false, false));
     }
 
     /**

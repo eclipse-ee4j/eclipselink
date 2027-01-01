@@ -65,6 +65,7 @@ import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Querie
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Queries_;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Row;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Size;
+import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Size_;
 import org.eclipse.persistence.jpa.metamodel.model.NamedDeclarationModels.Versioned;
 import org.junit.After;
 import org.junit.Before;
@@ -90,7 +91,7 @@ public class TestNamedDeclarations {
     }
 
     private static void clearFields() throws IllegalAccessException {
-        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class, Queries_.class)) {
+        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class, Queries_.class, Size_.class)) {
             for (Field field : metamodelClass.getDeclaredFields()) {
                 if (!Modifier.isFinal(field.getModifiers())) {
                     field.set(null, null);
@@ -100,7 +101,7 @@ public class TestNamedDeclarations {
     }
 
     private static void assertAllFieldsAreSet() throws IllegalAccessException {
-        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class, Queries_.class)) {
+        for (Class<?> metamodelClass : List.of(Base_.class, Item_.class, Other_.class, Queries_.class, Size_.class)) {
             for (Field field : metamodelClass.getDeclaredFields()) {
                 assertNotNull(field.toString(), field.get(null));
             }
@@ -625,6 +626,20 @@ public class TestNamedDeclarations {
             assertEquals(List.of("first"), manager.createNativeQuery(sql, Queries_._nd_unmanagedName).getResultList());
         });
         assertEquals(Item.class, Queries_._nd_unmanaged_.getResultType());
+    }
+
+    /** The queries, statements and result set mappings of an embeddable. */
+    @Test
+    public void declarationsOfEmbeddable() {
+        assertFalse(isDeployed());
+        inTransaction(manager -> {
+            assertEquals(List.of("second"),
+                    manager.createQuery(Size_._nd_sized_).getResultList().stream().map(item -> item.name).toList());
+            String sql = "SELECT WIDTH FROM JPA_ND_ITEM WHERE WIDTH > 0";
+            assertEquals(List.of(20), manager.createNativeQuery(sql, Size_._nd_width).getResultList());
+            assertEquals(2, manager.createStatement(Size_._nd_shrink_).execute());
+        });
+        assertEquals(Item.class, Size_._nd_sized_.getResultType());
     }
 
     /** A factory which was closed does not matter as long as there is another one. */
