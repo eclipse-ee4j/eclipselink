@@ -1134,6 +1134,14 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             if (result == InvalidObject.instance) {
                 return result;
             }
+            // The key of a query that selects by other means is only known now.
+            if (this instanceof ReadObjectQuery readQuery && readQuery.getSelectionId() == null && unitOfWork.wasTransactionBegunPrematurely()) {
+                Object implementation = this.descriptor.getObjectBuilder().unwrapObject(result, unitOfWork);
+                Object primaryKey = this.descriptor.getObjectBuilder().extractPrimaryKeyFromObject(implementation, unitOfWork, true);
+                if (primaryKey != null && unitOfWork.shouldForceReadFromDB(this.descriptor, primaryKey)) {
+                    return null;
+                }
+            }
             Object clone = registerResultInUnitOfWork(result, unitOfWork, translationRow, false);
             if (shouldConformResultsInUnitOfWork() && unitOfWork.isObjectDeleted(clone)) {
                 return InvalidObject.instance;

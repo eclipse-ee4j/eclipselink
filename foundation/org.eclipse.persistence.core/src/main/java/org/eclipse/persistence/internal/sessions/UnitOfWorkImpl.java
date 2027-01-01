@@ -5640,6 +5640,26 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
     }
 
     /**
+     * INTERNAL:
+     * Return if the commit has invalidated the class in the shared cache, because the changes of an earlier flush
+     * were dropped by clear().
+     * @see RepeatableWriteUnitOfWork
+     */
+    public boolean isInvalidatedOnCommit(ClassDescriptor descriptor) {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the shared cache may not have the changes that this unit of work has written of the object, which is
+     * not registered any more, or of an object that is cloned together with it.
+     * @see RepeatableWriteUnitOfWork
+     */
+    public boolean shouldForceReadFromDB(ClassDescriptor descriptor, Object primaryKey) {
+        return false;
+    }
+
+    /**
      * ADVANCED:
      * By default new objects are not cached until the exist on the database.
      * Occasionally if mergeClone is used on new objects and is required to allow multiple merges

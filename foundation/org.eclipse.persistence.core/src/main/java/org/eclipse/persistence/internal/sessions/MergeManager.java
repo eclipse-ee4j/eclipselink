@@ -893,6 +893,10 @@ public class MergeManager {
             } else if (objectChangeSet == null) {
                 // #6, 7 - referenced objects
                 // PERF: If we have no change set and it has an original, then no merging is required, just use the original object.
+            } else if (!objectChangeSet.isNew() && objectChangeSet.hasChanges() && unitOfWork.isInvalidatedOnCommit(descriptor)) {
+                // The original misses the changes of a flush before a clear(), later changes do not fit. The clone has all.
+                objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
+                updateCacheKeyProperties(unitOfWork, cacheKey, original, clone, objectChangeSet, descriptor);
             } else if (descriptor.getFullyMergeEntity() && objectChangeSet.hasChanges()){
                 objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
             } else {
@@ -1094,8 +1098,26 @@ public class MergeManager {
         // Must use the java class as this may be a bean that we are merging and it may not have the same class as the
         // objects in the cache.  As of EJB 2.0.
         Object objectFromCache = null;
-        if (primaryKey != null) {
+        // A refresh replaces the state of the object anyway.
+        boolean isWritten = primaryKey != null && !isForRefresh && unitOfWork.shouldForceReadFromDB(descriptor, primaryKey);
+        if (isWritten) {
+            // The shared cache does not have the changes of an earlier flush, merging into its state would write them again.
+            CacheKey cacheKey = unitOfWork.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+            objectFromCache = cacheKey == null ? null : cacheKey.getObject();
+            if (objectFromCache == null) {
+                objectFromCache = unitOfWork.readObject(clone);
+            }
+        }
+        if (objectFromCache == null && primaryKey != null) {
             objectFromCache = unitOfWork.getIdentityMapAccessorInstance().getFromIdentityMap(primaryKey, null, descriptor.getJavaClass(), false, descriptor);
+            if (isWritten && objectFromCache != null && !unitOfWork.isObjectDeleted(objectFromCache)) {
+                // The row was deleted before a clear(), only the shared cache still has the object.
+                checkNewObjectLockVersion(clone, primaryKey, descriptor, unitOfWork);
+                unitOfWork.unregisterObject(objectFromCache);
+                Object object = unitOfWork.cloneAndRegisterNewObject(clone, shouldForceCascade);
+                this.mergedNewObjects.put(object, object);
+                return object;
+            }
         }
         if (objectFromCache == null) {
             // Ensure we return the working copy if this has already been registered.

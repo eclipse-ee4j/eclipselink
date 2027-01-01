@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -22,19 +23,28 @@ package org.eclipse.persistence.internal.sessions;
 import org.eclipse.persistence.config.FlushClearCache;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.helper.IdentityHashSet;
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
 import org.eclipse.persistence.internal.localization.ExceptionLocalization;
+import org.eclipse.persistence.internal.queries.ContainerPolicy;
 import org.eclipse.persistence.logging.SessionLog;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.IdentityMapAccessor;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -81,6 +91,9 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      * Works together with flushClearCache.
      */
     protected transient Set<ClassDescriptor> classesToBeInvalidated;
+
+    /** The classes that were invalidated by the commit whose changes are being merged. */
+    private transient Set<ClassDescriptor> invalidatedClasses;
 
     /**
      * Alters the behaviour of the RWUOW commit to function like the UOW with respect to Entity lifecycle
@@ -261,8 +274,171 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
                         return true;
                     }
             }
+            Object id = primaryKey;
+            if (id == null && query instanceof ReadObjectQuery readQuery) {
+                id = readQuery.getSelectionId();
+            }
+            return id != null && shouldForceReadFromDB(query.getDescriptor(), id);
         }
         return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if this unit of work has written changes of the object, or of an object that is cloned together with it,
+     * that are not in the shared cache. This matters for an object that is not registered any more, because it was
+     * cleared or detached after the flush.
+     */
+    @Override
+    public boolean shouldForceReadFromDB(ClassDescriptor descriptor, Object primaryKey) {
+        if (!hasWrittenChanges()) {
+            return false;
+        }
+        if (isWritten(descriptor, primaryKey)) {
+            return true;
+        }
+        // In a nested clone the whole graph was checked with its root.
+        return this.objectsLockedForClone == null && descriptor.shouldAcquireCascadedLocks()
+                && isRelatedObjectWritten(descriptor, primaryKey);
+    }
+
+    /** Return if something was written in the transaction that the shared cache does not have yet. */
+    private boolean hasWrittenChanges() {
+        return wasTransactionBegunPrematurely() && (this.classesToBeInvalidated != null || this.cumulativeUOWChangeSet != null);
+    }
+
+    private boolean isWritten(ClassDescriptor descriptor, Object primaryKey) {
+        Class<?> javaClass = descriptor.getJavaClass();
+        if (this.classesToBeInvalidated != null) {
+            for (ClassDescriptor updated : this.classesToBeInvalidated) {
+                if (javaClass.isAssignableFrom(updated.getJavaClass())) {
+                    return true;
+                }
+            }
+        }
+        if (this.cumulativeUOWChangeSet != null) {
+            // The change set is only used for a lookup, its hash code is the one of the primary key.
+            ObjectChangeSet lookup = new ObjectChangeSet(primaryKey, descriptor, null, null, false);
+            for (Map.Entry<Class<?>, Map<ObjectChangeSet, ObjectChangeSet>> changes : this.cumulativeUOWChangeSet.getObjectChanges().entrySet()) {
+                if (javaClass.isAssignableFrom(changes.getKey()) && changes.getValue().containsKey(lookup)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Return if an object was written that the shared object references without indirection. Such objects are cloned
+     * together while their cache keys are locked. They must not be read from the database then, because a thread that
+     * holds the lock of the row can wait for one of these keys, so this is found out before.
+     * Only one key is locked at a time.
+     */
+    private boolean isRelatedObjectWritten(ClassDescriptor descriptor, Object primaryKey) {
+        Map<Object, Object> visited = new IdentityHashMap<>();
+        Deque<CacheKey> toVisit = new ArrayDeque<>();
+        addSharedCacheKey(descriptor, primaryKey, toVisit);
+        while (!toVisit.isEmpty()) {
+            CacheKey cacheKey = toVisit.remove();
+            List<Object> related = new ArrayList<>();
+            cacheKey.acquireReadLock();
+            try {
+                Object object = cacheKey.getObject();
+                if (object != null && visited.put(object, object) == null) {
+                    addRelatedObjects(object, getDescriptor(object), related);
+                }
+            } finally {
+                cacheKey.releaseReadLock();
+            }
+            for (Object object : related) {
+                ClassDescriptor relatedDescriptor = getDescriptor(object);
+                Object id = relatedDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, this, true);
+                if (id != null) {
+                    if (isWritten(relatedDescriptor, id)) {
+                        return true;
+                    }
+                    if (relatedDescriptor.shouldAcquireCascadedLocks() && !visited.containsKey(object)
+                            && !addSharedCacheKey(relatedDescriptor, id, toVisit)) {
+                        // It is not in the cache any more, but it is still referenced and cloned.
+                        CacheKey uncached = new CacheKey(id);
+                        uncached.setObject(object);
+                        toVisit.add(uncached);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private boolean addSharedCacheKey(ClassDescriptor descriptor, Object primaryKey, Deque<CacheKey> cacheKeys) {
+        CacheKey cacheKey = getParentIdentityMapSession(descriptor, false, false).getIdentityMapAccessorInstance()
+                .getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+        if (cacheKey != null) {
+            cacheKeys.add(cacheKey);
+        }
+        return cacheKey != null && cacheKey.getObject() != null;
+    }
+
+    /** Adds the entities that the object references without indirection, also those in its embeddables. */
+    private void addRelatedObjects(Object object, ClassDescriptor descriptor, List<Object> related) {
+        FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        boolean isPartialObject = fetchGroupManager != null && fetchGroupManager.isPartialObject(object);
+        for (DatabaseMapping mapping : descriptor.getLockableMappings()) {
+            if (isPartialObject && !fetchGroupManager.isAttributeFetched(object, mapping.getAttributeName())) {
+                continue;
+            }
+            Object value = mapping.getAttributeValueFromObject(object);
+            if (value == null) {
+                continue;
+            }
+            if (mapping.isAggregateObjectMapping()) {
+                addRelatedObjects(value, mapping.getReferenceDescriptor(), related);
+            } else if (mapping.isCollectionMapping() && !mapping.isAggregateCollectionMapping()) {
+                // An element collection is left out: an entity that its embeddables reference is not managed if the
+                // owner is read in a transaction, so the owner must not be read for it.
+                ContainerPolicy containerPolicy = mapping.getContainerPolicy();
+                Object iterator = containerPolicy.iteratorFor(value);
+                while (containerPolicy.hasNext(iterator)) {
+                    addRelatedObject(containerPolicy.next(iterator, this), related);
+                }
+            } else if (!mapping.isCollectionMapping()) {
+                addRelatedObject(value, related);
+            }
+        }
+    }
+
+    private void addRelatedObject(Object object, List<Object> related) {
+        ClassDescriptor descriptor = object == null ? null : getDescriptor(object);
+        if (descriptor != null) {
+            related.add(descriptor.getObjectBuilder().unwrapObject(object, this));
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * An object of the shared cache that is referenced by another one does not have the changes of an earlier flush
+     * either, it is read from the database.
+     */
+    @Override
+    public Object registerExistingObject(Object object, ClassDescriptor descriptor, Object queryPrimaryKey, boolean isFromSharedCache) {
+        // The objects of a graph that is being cloned were checked before, nothing may be read while they are locked.
+        if (isFromSharedCache && this.objectsLockedForClone == null && hasWrittenChanges()
+                && !isClassReadOnly(descriptor.getJavaClass(), descriptor)) {
+            Object primaryKey = queryPrimaryKey != null ? queryPrimaryKey
+                    : descriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, this, true);
+            if (primaryKey != null) {
+                CacheKey cacheKey = getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+                if ((cacheKey == null || cacheKey.getObject() == null) && shouldForceReadFromDB(descriptor, primaryKey)) {
+                    ReadObjectQuery query = new ReadObjectQuery(descriptor.getJavaClass());
+                    query.setSelectionId(primaryKey);
+                    Object current = executeQuery(query);
+                    if (current != null) {
+                        return descriptor.getObjectBuilder().unwrapObject(current, this);
+                    }
+                }
+            }
+        }
+        return super.registerExistingObject(object, descriptor, queryPrimaryKey, isFromSharedCache);
     }
 
     /**
@@ -424,9 +600,26 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
                 IdentityMapAccessor accessor = this.getParentIdentityMapSession(classToBeInvalidated, false, true).getIdentityMapAccessor();
                 accessor.invalidateClass(classToBeInvalidated.getJavaClass(), false); // 312503: invalidate subtree rooted at classToBeInvalidated
             }
+            this.invalidatedClasses = this.classesToBeInvalidated;
             this.classesToBeInvalidated = null;
         }
-        super.mergeChangesIntoParent();
+        try {
+            super.mergeChangesIntoParent();
+        } finally {
+            this.invalidatedClasses = null;
+        }
+    }
+
+    @Override
+    public boolean isInvalidatedOnCommit(ClassDescriptor descriptor) {
+        if (this.invalidatedClasses != null) {
+            for (ClassDescriptor invalidated : this.invalidatedClasses) {
+                if (invalidated.getJavaClass().isAssignableFrom(descriptor.getJavaClass())) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -700,12 +893,23 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
                 Object deletedObjectClone = keys.next();
                 Object[] backupAndOriginal = (Object[])values.next();
                 Object currentOriginal = backupAndOriginal[1];
-                if (original == currentOriginal) {
+                if (original == currentOriginal
+                        || (currentOriginal == null && isSameEntity(deletedObjectClone, original))) {
                     return deletedObjectClone;
                 }
             }
         }
         return null;
+    }
+
+    /** A clone that was read from the database in the transaction has no original, only the primary key can be compared. */
+    private boolean isSameEntity(Object clone, Object original) {
+        if (original == null || clone.getClass() != original.getClass()) {
+            return false;
+        }
+        ObjectBuilder builder = getDescriptor(clone).getObjectBuilder();
+        Object primaryKey = builder.extractPrimaryKeyFromObject(clone, this, true);
+        return primaryKey != null && primaryKey.equals(builder.extractPrimaryKeyFromObject(original, this, true));
     }
 
     /**
