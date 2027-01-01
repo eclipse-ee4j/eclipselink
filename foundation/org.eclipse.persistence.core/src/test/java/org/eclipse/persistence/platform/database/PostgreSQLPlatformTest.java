@@ -15,6 +15,8 @@ package org.eclipse.persistence.platform.database;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.io.StringWriter;
 import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.time.OffsetTime;
@@ -22,6 +24,7 @@ import java.util.UUID;
 import java.util.stream.Stream;
 
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
@@ -33,9 +36,24 @@ class PostgreSQLPlatformTest {
 
     @ParameterizedTest
     @MethodSource("platforms")
-    void offsetTypesKeepTheZone(PostgreSQLPlatform platform) {
-        assertEquals("TIMESTAMP WITH TIME ZONE", platform.getDatabaseType(OffsetDateTime.class).name());
-        assertEquals("TIME WITH TIME ZONE", platform.getDatabaseType(OffsetTime.class).name());
+    void offsetTypesKeepTheZone(PostgreSQLPlatform platform) throws IOException {
+        FieldDefinition.DatabaseType offsetDateTime = platform.getDatabaseType(OffsetDateTime.class);
+        assertEquals("TIMESTAMP", offsetDateTime.name());
+        assertEquals("WITH TIME ZONE", offsetDateTime.suffix());
+        assertEquals("TIMESTAMP WITH TIME ZONE", printedType(platform, OffsetDateTime.class, 0));
+        assertEquals("TIMESTAMP(5) WITH TIME ZONE", printedType(platform, OffsetDateTime.class, 5));
+
+        FieldDefinition.DatabaseType offsetTime = platform.getDatabaseType(OffsetTime.class);
+        assertEquals("TIME", offsetTime.name());
+        assertEquals("WITH TIME ZONE", offsetTime.suffix());
+        assertEquals("TIME WITH TIME ZONE", printedType(platform, OffsetTime.class, 0));
+        assertEquals("TIME(4) WITH TIME ZONE", printedType(platform, OffsetTime.class, 4));
+    }
+
+    private static String printedType(PostgreSQLPlatform platform, Class<?> type, int size) throws IOException {
+        StringWriter writer = new StringWriter();
+        platform.printFieldTypeSize(writer, new FieldDefinition("COL", type, size), platform.getDatabaseType(type), false);
+        return writer.toString();
     }
 
     @ParameterizedTest
