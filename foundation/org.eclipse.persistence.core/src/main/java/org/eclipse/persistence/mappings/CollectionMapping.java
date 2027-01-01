@@ -517,6 +517,34 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
     }
 
     /**
+     * Spec still commits when the application puts a removed instance back into
+     * this collection during the current unit of work. Fail rejects that too.
+     * A removed instance that was already in the collection is not in the add list.
+     */
+    private boolean isReaddedRemovedTarget(Object owner, Object target, boolean cascadePersist, UnitOfWorkImpl uow) {
+        if (target == null || cascadePersist || uow.shouldFailDanglingDelete() || !uow.shouldReportDanglingRemoved() || !uow.isObjectDeleted(target)) {
+            return false;
+        }
+        if (!(uow.getUnitOfWorkChangeSet() instanceof UnitOfWorkChangeSet changes)) {
+            return false;
+        }
+        ObjectChangeSet ownerChanges = (ObjectChangeSet) changes.getObjectChangeSetForClone(owner);
+        if (ownerChanges == null) {
+            return false;
+        }
+        if (!(ownerChanges.getChangesForAttributeNamed(getAttributeName()) instanceof CollectionChangeRecord collectionChange)
+                || !collectionChange.hasChanges()) {
+            return false;
+        }
+        for (ObjectChangeSet added : collectionChange.getAddObjectList().values()) {
+            if (added != null && added.getUnitOfWorkClone() == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
      */
@@ -552,7 +580,12 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             if (isCandidateForPrivateOwnedRemoval()) {
                 uow.removePrivateOwnedObject(this, nextObject);
             }
-            uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            // Spec still flushes an orphan the application put back into this
+            // collection during the current unit of work. A removed instance
+            // that was already in the collection is not in the add list.
+            if (!isReaddedRemovedTarget(object, nextObject, cascade, uow)) {
+                uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            }
             containerPolicy.cascadeDiscoverAndPersistUnregisteredNewObjects(wrappedObject, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
         }
     }

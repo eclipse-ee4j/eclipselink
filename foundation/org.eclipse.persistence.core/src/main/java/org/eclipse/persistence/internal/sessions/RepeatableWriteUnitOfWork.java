@@ -289,7 +289,12 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             return;
         }
         if (mapping.isCollectionMapping()) {
-            ContainerPolicy policy = ((CollectionMapping) mapping).getContainerPolicy();
+            CollectionMapping collectionMapping = (CollectionMapping) mapping;
+            // Do not load a lazy collection just to drop a reference it does not hold in memory.
+            if (!collectionMapping.getIndirectionPolicy().objectIsInstantiated(value)) {
+                return;
+            }
+            ContainerPolicy policy = collectionMapping.getContainerPolicy();
             Object iterator = policy.iteratorFor(value);
             List<Object> stale = new ArrayList<>();
             while (policy.hasNext(iterator)) {

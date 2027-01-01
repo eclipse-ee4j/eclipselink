@@ -46,6 +46,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.indirection.IndirectCollection;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
@@ -1118,18 +1119,37 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             if (value == null) {
                 continue;
             }
-            boolean cascadePersist = ((ForeignReferenceMapping) mapping).isCascadePersist();
+            ForeignReferenceMapping reference = (ForeignReferenceMapping) mapping;
+            // An uninstantiated relationship does not currently reference a removed instance.
+            // Iterating it would load the target and change flush SQL.
+            if (!reference.getIndirectionPolicy().objectIsInstantiated(value)) {
+                if (value instanceof IndirectCollection indirect && indirect.hasDeferredChanges()) {
+                    boolean cascadePersist = reference.isCascadePersist();
+                    for (Object added : indirect.getAddedElements()) {
+                        if (added != null && uow.isObjectDeleted(added)) {
+                            uow.discoverAndPersistUnregisteredNewObjects(added, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                        }
+                    }
+                }
+                continue;
+            }
+            boolean cascadePersist = reference.isCascadePersist();
             if (mapping.isCollectionMapping()) {
-                ContainerPolicy policy = ((CollectionMapping) mapping).getContainerPolicy();
-                Object iterator = policy.iteratorFor(value);
+                CollectionMapping collectionMapping = (CollectionMapping) mapping;
+                Object real = collectionMapping.getRealCollectionAttributeValueFromObject(aggregate, uow);
+                ContainerPolicy policy = collectionMapping.getContainerPolicy();
+                Object iterator = policy.iteratorFor(real);
                 while (policy.hasNext(iterator)) {
                     Object element = policy.next(iterator, uow);
                     if (element != null && uow.isObjectDeleted(element)) {
                         uow.discoverAndPersistUnregisteredNewObjects(element, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
                     }
                 }
-            } else if (uow.isObjectDeleted(value)) {
-                uow.discoverAndPersistUnregisteredNewObjects(value, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            } else {
+                Object target = reference.getIndirectionPolicy().getRealAttributeValueFromObject(aggregate, value);
+                if (target != null && uow.isObjectDeleted(target)) {
+                    uow.discoverAndPersistUnregisteredNewObjects(target, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                }
             }
         }
     }
