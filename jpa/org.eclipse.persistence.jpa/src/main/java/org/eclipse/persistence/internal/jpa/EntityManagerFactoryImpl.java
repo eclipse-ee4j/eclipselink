@@ -59,6 +59,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
@@ -483,7 +484,20 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         if (properties != null){
             deployProperties.putAll(properties);
         }
-        EntityManagerSetupImpl newSetupImpl = setupImpl.refreshMetadata(properties);
+        // The explicit name is on the factory. The session does not store it until deploy,
+        // so a refresh would otherwise build a generated name and drop the registered session.
+        Map<String, Object> setupProperties = properties;
+        if (properties == null || !properties.containsKey(PersistenceUnitProperties.SESSION_NAME)) {
+            Object currentName = existingProperties.get(PersistenceUnitProperties.SESSION_NAME);
+            if (currentName instanceof String explicitName && !explicitName.isEmpty()) {
+                setupProperties = new HashMap<>();
+                if (properties != null) {
+                    setupProperties.putAll(properties);
+                }
+                setupProperties.put(PersistenceUnitProperties.SESSION_NAME, explicitName);
+            }
+        }
+        EntityManagerSetupImpl newSetupImpl = setupImpl.refreshMetadata(setupProperties);
         EntityManagerFactoryDelegate oldDelegate = delegate;
         delegate = new EntityManagerFactoryDelegate(newSetupImpl, deployProperties, this);
         // This code has been added to allow validation to occur without actually calling createEntityManager
