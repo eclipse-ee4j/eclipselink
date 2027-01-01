@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
+    <entity name="XmlRecord" class="org.eclipse.persistence.jpa.versioning.model.XmlVersioningModels$Record" access="FIELD" metadata-complete="true">
+        <table name="EVX_RECORD"/>
+        <attributes>
+            <id name="id"/>
+            <basic name="name"/>
+            <basic name="note"><exclude-from-versioning/></basic>
+            <version name="version"/>
+            <many-to-one name="manyToOne"><exclude-from-versioning/></many-to-one>
+            <one-to-many name="oneToManyTable">
+                <join-table name="EVX_MANY_TABLE"/>
+                <exclude-from-versioning/>
+            </one-to-many>
+            <one-to-many name="oneToManyColumn">
+                <join-column name="RECORD_ID"/>
+                <exclude-from-versioning/>
+            </one-to-many>
+            <one-to-one name="oneToOne"><exclude-from-versioning/></one-to-one>
+            <one-to-one name="oneToOneTable">
+                <join-table name="EVX_ONE_TABLE"/>
+                <exclude-from-versioning/>
+            </one-to-one>
+            <many-to-many name="manyToMany">
+                <order-column name="POS"/>
+                <join-table name="EVX_MANY_MANY"/>
+                <exclude-from-versioning/>
+            </many-to-many>
+            <many-to-many name="links"><join-table name="EVX_LINK"/></many-to-many>
+            <element-collection name="nicknames">
+                <collection-table name="EVX_NICK"/>
+                <exclude-from-versioning/>
+            </element-collection>
+            <element-collection name="visits">
+                <collection-table name="EVX_VISIT"/>
+                <exclude-from-versioning/>
+            </element-collection>
+            <element-collection name="settings">
+                <collection-table name="EVX_SETTING"/>
+                <exclude-from-versioning/>
+            </element-collection>
+            <element-collection name="tags"><collection-table name="EVX_TAG"/></element-collection>
+            <embedded name="place"/>
+            <embedded name="hiddenPlace">
+                <attribute-override name="city"><column name="HIDDEN_CITY"/></attribute-override>
+                <attribute-override name="hint"><column name="HIDDEN_HINT"/></attribute-override>
+                <exclude-from-versioning/>
+            </embedded>
+        </attributes>
+    </entity>
+    <entity name="XmlItem" class="org.eclipse.persistence.jpa.versioning.model.XmlVersioningModels$Item" access="FIELD" metadata-complete="true">
+        <table name="EVX_ITEM"/>
+        <attributes>
+            <id name="id"/>
+            <version name="version"/>
+        </attributes>
+    </entity>
+    <embeddable class="org.eclipse.persistence.jpa.versioning.model.XmlVersioningModels$Place" access="FIELD" metadata-complete="true">
+        <attributes>
+            <basic name="city"/>
+            <basic name="hint"><exclude-from-versioning/></basic>
+        </attributes>
+    </embeddable>
+</entity-mappings>

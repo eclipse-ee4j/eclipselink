@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2012, 2024 IBM Corporation. All rights reserved.
  *
@@ -34,7 +35,7 @@ import org.eclipse.persistence.sessions.Project;
 public class FileBasedProjectCache implements ProjectCache {
 
     /** Bump when a cached project would bypass required metadata processing. */
-    private static final int METADATA_VERSION = 1;
+    private static final int METADATA_VERSION = 2;
 
     /**
      * Default constructor.

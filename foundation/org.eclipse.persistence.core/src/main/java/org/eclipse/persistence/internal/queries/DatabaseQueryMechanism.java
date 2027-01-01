@@ -1029,18 +1029,7 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
                 throw OptimisticLockException.objectChangedSinceLastReadWhenUpdating(object, writeQuery);
             }
             writeQuery.setBackupClone(original);
-            incrementVersion = false;
-            for (org.eclipse.persistence.mappings.DatabaseMapping mapping : descriptor.getMappings()) {
-                if (!mapping.isPrimaryKeyMapping()
-                        && mapping.isAttributeValueFromObjectInstantiated(object)
-                        && !Boolean.TRUE.equals(mapping.getProperty("jakarta.persistence.excluded-from-versioning"))
-                        && !(descriptor.getOptimisticLockingPolicy() instanceof VersionLockingPolicy versionPolicy
-                            && mapping == versionPolicy.getVersionMapping())
-                        && !mapping.compareObjects(object, original, session)) {
-                    incrementVersion = true;
-                    break;
-                }
-            }
+            incrementVersion = DescriptorHelper.hasVersionedDifference(descriptor, object, original, session);
         }
 
         // The row must not be built until after preUpdate in case the object reference has changed.
@@ -1228,22 +1217,21 @@ public abstract class DatabaseQueryMechanism implements Cloneable, Serializable 
             // Update the write lock field if required.
             if (lockingPolicy != null) {
                 lockingPolicy.addLockValuesToTranslationRow(writeQuery);
-                // Do not lock an object that has previously been optimistically locked within the RWUoW
+                // Do not lock an object that has previously been optimistically locked within the RWUoW,
+                // unless an earlier flush wrote only changes that don't increment the version
                 boolean existingOptimisticLock = false;
                 if (session instanceof RepeatableWriteUnitOfWork uow) {
                     if (uow.getOptimisticReadLockObjects().get(object) != null && uow.getCumulativeUOWChangeSet() != null
-                            && uow.getCumulativeUOWChangeSet().getObjectChangeSetForClone(object) != null) {
+                            && uow.getCumulativeUOWChangeSet().getObjectChangeSetForClone(object) instanceof ObjectChangeSet flushedChanges
+                            && flushedChanges.hasWrittenVersion()) {
                         existingOptimisticLock = true;
                     }
                 }
                 if (!existingOptimisticLock) {
                     // update the row and object if shouldModifyVersionField is non null and has a value of true (a forced update),
                     // or if there is no forced update and modifyRow has modifications
-                    boolean versionedChange = changeSet.getChanges().stream().anyMatch(change -> {
-                        org.eclipse.persistence.mappings.DatabaseMapping mapping = descriptor.getMappingForAttributeName(change.getAttribute());
-                        return mapping == null || !Boolean.TRUE.equals(mapping.getProperty("jakarta.persistence.excluded-from-versioning"));
-                    });
-                    if (Boolean.TRUE.equals(shouldModifyVersionField) || (hasWrittenValues(getModifyRow()) && versionedChange)) {
+                    if (Boolean.TRUE.equals(shouldModifyVersionField)
+                            || (hasWrittenValues(getModifyRow()) && DescriptorHelper.hasVersionedChanges(changeSet, descriptor))) {
                         // Update the row with newer lock value.
                         lockingPolicy.updateRowAndObjectForUpdate(writeQuery, object);
                     } else if (!Boolean.TRUE.equals(shouldModifyVersionField) && (lockingPolicy instanceof VersionLockingPolicy policy)) {

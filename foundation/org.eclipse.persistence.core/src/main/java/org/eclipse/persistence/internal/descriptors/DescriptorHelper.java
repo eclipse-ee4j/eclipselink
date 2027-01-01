@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2014, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,7 +16,9 @@
 package org.eclipse.persistence.internal.descriptors;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.descriptors.VersionLockingPolicy;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -29,7 +32,7 @@ import java.util.Iterator;
  */
 public class DescriptorHelper {
 
-    private enum MappingProperty { INVERSE_RELATIONSHIP }
+    private enum MappingProperty { INVERSE_RELATIONSHIP, EXCLUDED_FROM_VERSIONING }
 
     /** Retain JPA ownership separately from native mapping writability and JPA-RS link metadata. */
     public static void markInverseRelationship(ForeignReferenceMapping mapping) {
@@ -50,6 +53,62 @@ public class DescriptorHelper {
             }
             return mapping instanceof ForeignReferenceMapping && Boolean.TRUE.equals(mapping.getProperty(MappingProperty.INVERSE_RELATIONSHIP));
         });
+    }
+
+    /** Changes of this attribute alone do not increment the version of the entity. */
+    public static void markExcludedFromVersioning(DatabaseMapping mapping) {
+        mapping.setProperty(MappingProperty.EXCLUDED_FROM_VERSIONING, Boolean.TRUE);
+    }
+
+    /** Whether changes of this attribute alone do not increment the version of the entity. */
+    public static boolean isExcludedFromVersioning(DatabaseMapping mapping) {
+        return Boolean.TRUE.equals(mapping.getProperty(MappingProperty.EXCLUDED_FROM_VERSIONING));
+    }
+
+    /** Whether an attribute that is not excluded from versioning was changed, also inside an embeddable. */
+    public static boolean hasVersionedChanges(ObjectChangeSet changeSet, ClassDescriptor descriptor) {
+        return changeSet.getChanges().stream().anyMatch(change -> {
+            DatabaseMapping mapping = descriptor.getMappingForAttributeName(change.getAttribute());
+            if (mapping == null) {
+                return true;
+            }
+            if (isExcludedFromVersioning(mapping)) {
+                return false;
+            }
+            if (change instanceof AggregateChangeRecord aggregate && aggregate.getChangedObject() instanceof ObjectChangeSet nested
+                    && !nested.getChanges().isEmpty()) {
+                ClassDescriptor nestedDescriptor = nested.getDescriptor() != null ? nested.getDescriptor() : mapping.getReferenceDescriptor();
+                return nestedDescriptor == null || hasVersionedChanges(nested, nestedDescriptor);
+            }
+            return true;
+        });
+    }
+
+    /** Whether an attribute that is not excluded from versioning has another value, also inside an embeddable. */
+    public static boolean hasVersionedDifference(ClassDescriptor descriptor, Object object, Object original, AbstractSession session) {
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isPrimaryKeyMapping()
+                    || !mapping.isAttributeValueFromObjectInstantiated(object)
+                    || isExcludedFromVersioning(mapping)
+                    || descriptor.getOptimisticLockingPolicy() instanceof VersionLockingPolicy policy && mapping == policy.getVersionMapping()
+                    || mapping.compareObjects(object, original, session)) {
+                continue;
+            }
+            if (mapping.isAggregateObjectMapping()) {
+                Object value = mapping.getAttributeValueFromObject(object);
+                Object originalValue = mapping.getAttributeValueFromObject(original);
+                ClassDescriptor nested = mapping.getReferenceDescriptor();
+                if (value != null && originalValue != null && value.getClass() == originalValue.getClass()
+                        && value.getClass() == nested.getJavaClass()) {
+                    if (hasVersionedDifference(nested, value, originalValue, session)) {
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            return true;
+        }
+        return false;
     }
 
     /**

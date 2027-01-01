@@ -121,6 +121,7 @@ import org.eclipse.persistence.annotations.Property;
 import org.eclipse.persistence.annotations.ReturnInsert;
 import org.eclipse.persistence.annotations.ReturnUpdate;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.descriptors.DescriptorHelper;
 import org.eclipse.persistence.internal.descriptors.RecordAttributeAccessor;
 import org.eclipse.persistence.internal.descriptors.VirtualAttributeAccessor;
 import org.eclipse.persistence.internal.helper.ClassConstants;
@@ -221,6 +222,7 @@ public abstract class MappingAccessor extends MetadataAccessor {
     private String m_attributeType;
     private boolean m_fetchOverrideInitialized;
     private String m_fetchOverride;
+    private Boolean m_excludeFromVersioning;
     protected ColumnMetadata m_field;
 
     /**
@@ -240,6 +242,11 @@ public abstract class MappingAccessor extends MetadataAccessor {
         // Any mapping type may have a field for EIS/NoSQL data.
         if (isAnnotationPresent("org.eclipse.persistence.nosql.annotations.Field")) {
             m_field = new ColumnMetadata(getAnnotation("org.eclipse.persistence.nosql.annotations.Field"), this);
+        }
+
+        // A mapping element in XML replaces the annotation, also if it has no exclude-from-versioning.
+        if (isAnnotationPresent(JPA_EXCLUDED_FROM_VERSIONING)) {
+            m_excludeFromVersioning = Boolean.TRUE;
         }
 
         // Set the converts if some are present.
@@ -354,6 +361,10 @@ public abstract class MappingAccessor extends MetadataAccessor {
                 return false;
             }
 
+            if (! valuesMatch(m_excludeFromVersioning, mappingAccessor.getExcludeFromVersioning())) {
+                return false;
+            }
+
             return valuesMatch(getAttributeType(), mappingAccessor.getAttributeType());
         }
 
@@ -368,6 +379,7 @@ public abstract class MappingAccessor extends MetadataAccessor {
         result = 31 * result + (classAccessor != null ? classAccessor.hashCode() : 0);
         result = 31 * result + (attributeType != null ? attributeType.hashCode() : 0);
         result = 31 * result + (m_field != null ? m_field.hashCode() : 0);
+        result = 31 * result + (m_excludeFromVersioning != null ? m_excludeFromVersioning.hashCode() : 0);
         return result;
     }
 
@@ -821,6 +833,30 @@ public abstract class MappingAccessor extends MetadataAccessor {
         }
 
         return joinColumns;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public Boolean getExcludeFromVersioning() {
+        return m_excludeFromVersioning;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public boolean isExcludeFromVersioning() {
+        return m_excludeFromVersioning != null && m_excludeFromVersioning;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public void setExcludeFromVersioning(Boolean excludeFromVersioning) {
+        m_excludeFromVersioning = excludeFromVersioning;
     }
 
     /**
@@ -2285,10 +2321,8 @@ public abstract class MappingAccessor extends MetadataAccessor {
      *     metadata.
      */
     protected void setMapping(DatabaseMapping mapping) {
-        if (isAnnotationPresent(JPA_EXCLUDED_FROM_VERSIONING)
-                || (getClassAccessor().getAttributes() != null
-                && getClassAccessor().getAttributes().getExcludedFromVersioning().contains(getAttributeName()))) {
-            mapping.setProperty("jakarta.persistence.excluded-from-versioning", Boolean.TRUE);
+        if (isExcludeFromVersioning()) {
+            DescriptorHelper.markExcludedFromVersioning(mapping);
         }
         if (! isMultitenantId()) {
             // Before adding the mapping to the descriptor, process the

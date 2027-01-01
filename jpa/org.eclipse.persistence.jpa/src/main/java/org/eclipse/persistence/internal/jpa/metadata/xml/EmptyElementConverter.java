@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -42,7 +43,8 @@ public class EmptyElementConverter implements Converter {
 
     @Override
     public Object convertObjectValueToDataValue(Object objectValue, Session session) {
-        return objectValue;
+        // The element has no content in the schema.
+        return Boolean.TRUE.equals(objectValue) ? "" : objectValue;
     }
 
     @Override

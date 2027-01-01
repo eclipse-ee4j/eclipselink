@@ -607,13 +607,6 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         transformationsMapping.setXPath("orm:transformation");
         descriptor.addMapping(transformationsMapping);
 
-        XMLCompositeDirectCollectionMapping excludedFromVersioningMapping = new XMLCompositeDirectCollectionMapping();
-        excludedFromVersioningMapping.setAttributeName("m_excludedFromVersioning");
-        excludedFromVersioningMapping.setGetMethodName("getExcludedFromVersioning");
-        excludedFromVersioningMapping.setSetMethodName("setExcludedFromVersioning");
-        excludedFromVersioningMapping.setXPath("orm:excluded-from-versioning/@name");
-        descriptor.addMapping(excludedFromVersioningMapping);
-
         XMLCompositeCollectionMapping transientsMapping = new XMLCompositeCollectionMapping();
         transientsMapping.setAttributeName("m_transients");
         transientsMapping.setGetMethodName("getTransients");
@@ -660,6 +653,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAccessMethodsMapping());
         descriptor.addMapping(getNonCacheableMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute Mappings
         descriptor.addMapping(getNameAttributeMapping());
@@ -695,6 +689,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getAccessMethodsMapping());
         descriptor.addMapping(getReturnInsertMapping());
         descriptor.addMapping(getReturnUpdateMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -748,6 +743,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAccessMethodsMapping());
         descriptor.addMapping(getNonCacheableMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -1287,6 +1283,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -1316,6 +1313,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         addConverterMappings(descriptor);
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAccessMethodsMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -1380,6 +1378,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAccessMethodsMapping());
         descriptor.addMapping(getFieldMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -1400,6 +1399,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         // Element mappings - must remain in order of definition in XML.
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAccessMethodsMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -1578,22 +1578,22 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(EntityListenerMetadata.class);
 
-        descriptor.addMapping(getLifecycleCallbackMapping("preMerge", "pre-merge"));
-        descriptor.addMapping(getPrePeristMapping());
-        descriptor.addMapping(getPostPeristMapping());
-        descriptor.addMapping(getPreRemoveMapping());
-        descriptor.addMapping(getPostRemoveMapping());
-        descriptor.addMapping(getPreUpdateMapping());
-        descriptor.addMapping(getPostUpdateMapping());
-        descriptor.addMapping(getLifecycleCallbackMapping("preUpsert", "pre-upsert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postUpsert", "post-upsert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preInsert", "pre-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postInsert", "post-insert"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preDelete", "pre-delete"));
-        descriptor.addMapping(getLifecycleCallbackMapping("postDelete", "post-delete"));
-        descriptor.addMapping(getPostLoadMapping());
-        descriptor.addMapping(getLifecycleCallbackMapping("postCreate", "post-create"));
-        descriptor.addMapping(getLifecycleCallbackMapping("preClose", "pre-close"));
+        descriptor.addMapping(getListenerCallbackMapping("preMerge", "pre-merge"));
+        descriptor.addMapping(getListenerCallbackMapping("prePersist", "pre-persist"));
+        descriptor.addMapping(getListenerCallbackMapping("postPersist", "post-persist"));
+        descriptor.addMapping(getListenerCallbackMapping("preRemove", "pre-remove"));
+        descriptor.addMapping(getListenerCallbackMapping("postRemove", "post-remove"));
+        descriptor.addMapping(getListenerCallbackMapping("preUpdate", "pre-update"));
+        descriptor.addMapping(getListenerCallbackMapping("postUpdate", "post-update"));
+        descriptor.addMapping(getListenerCallbackMapping("preUpsert", "pre-upsert"));
+        descriptor.addMapping(getListenerCallbackMapping("postUpsert", "post-upsert"));
+        descriptor.addMapping(getListenerCallbackMapping("preInsert", "pre-insert"));
+        descriptor.addMapping(getListenerCallbackMapping("postInsert", "post-insert"));
+        descriptor.addMapping(getListenerCallbackMapping("preDelete", "pre-delete"));
+        descriptor.addMapping(getListenerCallbackMapping("postDelete", "post-delete"));
+        descriptor.addMapping(getListenerCallbackMapping("postLoad", "post-load"));
+        descriptor.addMapping(getListenerCallbackMapping("postCreate", "post-create"));
+        descriptor.addMapping(getListenerCallbackMapping("preClose", "pre-close"));
         descriptor.addMapping(getClassAttributeMapping());
 
         return descriptor;
@@ -2186,6 +2186,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -2228,6 +2229,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -2731,6 +2733,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -2776,6 +2779,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -3640,6 +3644,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
 
         descriptor.addMapping(getPropertyMapping());
         descriptor.addMapping(getAccessMethodsMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings
         descriptor.addMapping(getNameAttributeMapping());
@@ -3833,6 +3838,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getHashPartitioningMapping());
         descriptor.addMapping(getUnionPartitioningMapping());
         descriptor.addMapping(getPartitionedMapping());
+        descriptor.addMapping(getExcludeFromVersioningMapping());
 
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
@@ -4728,6 +4734,22 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         excludeDefaultMappingsMapping.setSetMethodName("setExcludeDefaultMappings");
         excludeDefaultMappingsMapping.setXPath("@exclude-default-mappings");
         return excludeDefaultMappingsMapping;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    protected XMLDirectMapping getExcludeFromVersioningMapping() {
+        XMLDirectMapping mapping = new XMLDirectMapping();
+        mapping.setAttributeName("m_excludeFromVersioning");
+        mapping.setGetMethodName("getExcludeFromVersioning");
+        mapping.setSetMethodName("setExcludeFromVersioning");
+        mapping.setConverter(new EmptyElementConverter());
+        IsSetNullPolicy policy = new IsSetNullPolicy("isExcludeFromVersioning");
+        policy.setMarshalNullRepresentation(XMLNullRepresentationType.EMPTY_NODE);
+        mapping.setNullPolicy(policy);
+        mapping.setXPath("orm:exclude-from-versioning");
+        return mapping;
     }
 
     /**
@@ -5842,6 +5864,20 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
      */
     protected XMLDirectMapping getLifecycleCallbackMapping(String attribute, String element) {
         XMLDirectMapping mapping = new XMLDirectMapping();
+        mapping.setAttributeName("m_" + attribute);
+        String suffix = Character.toUpperCase(attribute.charAt(0)) + attribute.substring(1);
+        mapping.setGetMethodName("get" + suffix);
+        mapping.setSetMethodName("set" + suffix);
+        mapping.setXPath("orm:" + element + "/@method-name");
+        return mapping;
+    }
+
+    /**
+     * INTERNAL:
+     * An entity listener can have several callback methods for an event.
+     */
+    protected XMLCompositeDirectCollectionMapping getListenerCallbackMapping(String attribute, String element) {
+        XMLCompositeDirectCollectionMapping mapping = new XMLCompositeDirectCollectionMapping();
         mapping.setAttributeName("m_" + attribute);
         String suffix = Character.toUpperCase(attribute.charAt(0)) + attribute.substring(1);
         mapping.setGetMethodName("get" + suffix);

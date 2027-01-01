@@ -175,13 +175,12 @@ public class MetadataProcessor {
         // doing so, update the accessors associated class since the loader
         // should have changed changed.
         Set<Module> modules = new HashSet<>();
+        m_discoveredEntityListeners.values().forEach(listenerClass -> m_project.addUnitListener(listenerClass.getName()));
         for (EntityAccessor accessor : m_project.getEntityAccessors()) {
             accessor.setJavaClass(accessor.getDescriptor().getJavaClass());
             accessor.processListeners(m_loader);
             for (MetadataClass listenerClass : m_discoveredEntityListeners.values()) {
-                EntityListenerMetadata listener = new EntityListenerMetadata(null, listenerClass, accessor);
-                listener.setListenerType(JPAEntityListenerHolder.DISCOVERED_LISTENER);
-                listener.process(accessor, m_loader, false);
+                addDiscoveredListener(accessor, listenerClass);
             }
             Class<?> entityClass = PrivilegedAccessHelper.callDoPrivilegedWithException(
                     () -> PrivilegedAccessHelper.getClassForName(accessor.getJavaClassName(), false, m_loader),
@@ -203,6 +202,52 @@ public class MetadataProcessor {
                 addDefaultAnnotationListeners(accessor, entityClass.getPackage().getAnnotation(EntityListeners.class));
             }
         }
+    }
+
+    /**
+     * A listener class that is also declared in an XML mapping file has one set of callback methods.
+     * It is not added again to an entity which has the declaration of the mapping file.
+     */
+    private void addDiscoveredListener(EntityAccessor accessor, MetadataClass listenerClass) {
+        String className = listenerClass.getName();
+        EntityListenerMetadata listener = null;
+        for (EntityListenerMetadata defaultListener : m_project.getDefaultListeners()) {
+            if (className.equals(defaultListener.getListenerClassName())) {
+                if (!accessor.getDescriptor().getClassDescriptor().getEventManager().excludeDefaultListeners()) {
+                    return;
+                }
+                listener = (EntityListenerMetadata) defaultListener.clone();
+            }
+        }
+        if (hasXMLListener(accessor, className)) {
+            return;
+        }
+        if (listener == null) {
+            listener = new EntityListenerMetadata(null, listenerClass, accessor);
+        }
+        listener.setListenerType(JPAEntityListenerHolder.DISCOVERED_LISTENER);
+        listener.process(accessor, m_loader, false);
+    }
+
+    /** Whether a mapping file declares the listener on the entity or on a superclass whose listeners apply to it. */
+    private static boolean hasXMLListener(EntityAccessor accessor, String className) {
+        for (MetadataDescriptor descriptor = accessor.getDescriptor(); descriptor != null;
+                descriptor = descriptor.getInheritanceParentDescriptor()) {
+            List<MappedSuperclassAccessor> classes = new ArrayList<>();
+            classes.add((MappedSuperclassAccessor) descriptor.getClassAccessor());
+            if (!descriptor.excludeSuperclassListeners()) {
+                classes.addAll(descriptor.getClassAccessor().getMappedSuperclasses());
+            }
+            for (MappedSuperclassAccessor declaring : classes) {
+                if (declaring.getEntityListeners().stream().anyMatch(listener -> className.equals(listener.getListenerClassName()))) {
+                    return true;
+                }
+            }
+            if (descriptor.excludeSuperclassListeners()) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private void addDefaultAnnotationListeners(EntityAccessor accessor, EntityListeners annotation) {
@@ -263,7 +308,7 @@ public class MetadataProcessor {
             for (MetadataClass listenerClass : m_discoveredEntityListeners.values()) {
                 if (PersistenceUnitListener.hasCallbackAnnotations(listenerClass)) {
                     listeners.put(listenerClass.getName(),
-                            new PersistenceUnitListener(listenerClass.getName(), true, null, null));
+                            new PersistenceUnitListener(listenerClass.getName(), true, List.of(), List.of()));
                 }
             }
         }
@@ -339,9 +384,11 @@ public class MetadataProcessor {
             mergePersistenceUnitListenerClasses(mappings.getMappedSuperclasses(), mappings, mappedSuperclasses);
         }
         if (!m_project.isXMLMappingMetadataComplete()) {
+            Set<String> declaredListeners = PersistenceUnitProcessor.getEntityListenerClassNames(m_project.getPersistenceUnitInfo());
             for (String className : PersistenceUnitProcessor.buildClassSet(m_project.getPersistenceUnitInfo(), m_predeployProperties)) {
                 MetadataClass candidate = m_factory.getMetadataClass(className, true);
-                if (candidate != null && candidate.isAnnotationPresent("jakarta.persistence.EntityListener")) {
+                if (candidate != null && (declaredListeners.contains(className)
+                        || candidate.isAnnotationPresent("jakarta.persistence.EntityListener"))) {
                     m_discoveredEntityListeners.put(className, candidate);
                 }
             }
@@ -755,6 +802,10 @@ public class MetadataProcessor {
         // Add all the <class> specifications.
         List<String> classNames = new ArrayList<>(persistenceUnitInfo.getManagedClassNames());
 
+        // Add all the <entity-listener> specifications.
+        Set<String> declaredListeners = PersistenceUnitProcessor.getEntityListenerClassNames(persistenceUnitInfo);
+        classNames.addAll(declaredListeners);
+
         // Package descriptors form their own persistence-unit membership set.
         // An entity's package or an ORM XML package does not register one in 4.0.
         m_packageDescriptors.clear();
@@ -816,7 +867,8 @@ public class MetadataProcessor {
                         accessor.process();
                         m_project.addDeclaringAccessor(accessor);
                     }
-                    if (candidateClass.isAnnotationPresent("jakarta.persistence.EntityListener")) {
+                    if (declaredListeners.contains(className)
+                            || candidateClass.isAnnotationPresent("jakarta.persistence.EntityListener")) {
                         m_discoveredEntityListeners.put(className, candidateClass);
                     }
                     if (PersistenceUnitProcessor.isEntity(candidateClass) && ! m_project.hasEntity(candidateClass) && ! m_project.hasEmbeddable(candidateClass)) {

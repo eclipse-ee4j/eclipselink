@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -132,7 +133,10 @@ public class DeferredChangeDetectionPolicy implements ObjectChangePolicy, java.i
                     modifyVersionField = Boolean.TRUE;
                 }
             }
-            changes.setShouldModifyVersionField(modifyVersionField);
+            // The changes of the object can require a version check or an increment without a lock too.
+            if (modifyVersionField != null && !Boolean.TRUE.equals(changes.shouldModifyVersionField())) {
+                changes.setShouldModifyVersionField(modifyVersionField);
+            }
         }
         if (changes.hasChanges() || changes.hasForcedChanges()) {
             return changes;
