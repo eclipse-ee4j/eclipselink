@@ -942,11 +942,11 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                             changes.setHasForcedChangesFromCascadeLocking(true);
                         }
                     }
-                } else {
+                } else if (!shouldReportDanglingRemoved()) {
                     // Mark as visited so do not need to traverse.
                     visitedNodes.put(object, object);
                 }
-            } else {
+            } else if (!shouldReportDanglingRemoved()) {
                 // Mark as visited so do not need to traverse.
                 visitedNodes.put(object, object);
             }
@@ -982,12 +982,28 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
         }
 
-        if (this.shouldDiscoverNewObjects && !changedObjects.isEmpty()) {
+        Map discoverFrom = changedObjects;
+        if (shouldFailDanglingDelete() || shouldScanEveryCloneForPersist()) {
+            // Spec and Fail also walk every registered clone. An unchanged
+            // holder of a removed entity is still checked.
+            discoverFrom = allObjects;
+        }
+        boolean scanRemovedOnly = !this.shouldDiscoverNewObjects && shouldReportDanglingRemoved() && !allObjects.isEmpty();
+        if (scanRemovedOnly) {
+            discoverFrom = allObjects;
+            setScanningRemovedReferencesOnly(true);
+        }
+        if ((this.shouldDiscoverNewObjects || scanRemovedOnly) && !discoverFrom.isEmpty()) {
             // Third discover any new objects from the new or changed objects.
-            Map newObjects = new IdentityHashMap(changedObjects.size());
+            Map newObjects = new IdentityHashMap(discoverFrom.size());
             // Bug 294259 -  Do not replace the existingObjects list
-            // Iterate over the changed objects only.
-            discoverUnregisteredNewObjects(changedObjects, newObjects, getUnregisteredExistingObjects(), visitedNodes);
+            try {
+                discoverUnregisteredNewObjects(discoverFrom, newObjects, getUnregisteredExistingObjects(), visitedNodes);
+            } finally {
+                if (scanRemovedOnly) {
+                    setScanningRemovedReferencesOnly(false);
+                }
+            }
 
             setUnregisteredNewObjects(newObjects);
             if (assignSequences) {
@@ -2082,6 +2098,12 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                 if (isSmartMerge() && isOriginalNewObject(object)) {
                     return;
                 } else if (!isObjectRegistered(object)) {// Don't need to check for aggregates, as iterator does not iterate on them by default.
+                    // Reachability uses this walk. A new instance removed before flush
+                    // must stay out. The reference walker clears the break flag.
+                    if (wasRemovedBeforeFlush(object)) {
+                        this.setShouldBreak(true);
+                        return;
+                    }
                     if (shouldPerformNoValidation()) {
                         if (checkForUnregisteredExistingObject(object)) {
                             // If no validation is performed and the object exists we need
@@ -3486,6 +3508,90 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
+     * When true, a non-cascade reference to a removed entity fails commit.
+     */
+    public boolean shouldFailDanglingDelete() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * When true, a reference to a removed entity is reported. Spec reports a
+     * non-cascade reference. Fail reports every reference.
+     */
+    public boolean shouldReportDanglingRemoved() {
+        return shouldFailDanglingDelete();
+    }
+
+    /**
+     * INTERNAL:
+     * Spec applies persist rules to every managed instance, including one
+     * that was not otherwise edited.
+     */
+    public boolean shouldScanEveryCloneForPersist() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Explicit drops a removed target from the managed graph after commit.
+     */
+    public boolean shouldClearRemovedReferences() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * A new instance removed before its first flush. Discovery must not persist it again.
+     */
+    public boolean wasRemovedBeforeFlush(Object object) {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Remember a new instance removed before its first flush.
+     */
+    public void recordRemovedNewObject(Object object) {
+    }
+
+    /**
+     * INTERNAL:
+     * A later persist of that instance is deliberate.
+     */
+    public void forgetRemovedBeforeFlush(Object object) {
+    }
+
+    /**
+     * INTERNAL:
+     * The current walk looks for removed targets and does not register new objects.
+     */
+    public boolean isScanningRemovedReferencesOnly() {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public void setScanningRemovedReferencesOnly(boolean scanningRemovedReferencesOnly) {
+    }
+
+    /**
+     * INTERNAL:
+     * Drop managed references to objects deleted by this commit.
+     */
+    protected void clearReferencesToDeleted() {
+    }
+
+    /**
+     * INTERNAL:
+     * Record a removed entity found through a non-cascade mapping.
+     */
+    public void recordDanglingDeleted(Object object) {
+    }
+
+    /**
+     * INTERNAL:
      * Return if the object has been deleted in this unit of work.
      */
     public boolean isObjectDeleted(Object object) {
@@ -4162,6 +4268,8 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             }
             if (hasNewObjects() && getNewObjectsCloneToOriginal().containsKey(registeredObject)){
                 unregisterObject(registeredObject, DescriptorIterator.NoCascading);
+                // A new instance removed before flush must not be discovered again.
+                recordRemovedNewObject(registeredObject);
             } else {
                 getDeletedObjects().put(toBeDeleted, toBeDeleted);
             }
@@ -4788,13 +4896,31 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             return;
         }
 
-        if (cascadePersist && isObjectDeleted(object)) {
-            if (shouldKeepExplicitDelete()) {
+        if (isObjectDeleted(object)) {
+            if (cascadePersist && shouldFailDanglingDelete()) {
+                recordDanglingDeleted(object);
                 return;
             }
-            // It is deleted but reference by a cascade persist mapping, spec seems to state it should be undeleted, but seems wrong.
-            // TODO: Reconsider this.
-            undeleteObject(object);
+            if (cascadePersist && shouldKeepExplicitDelete()) {
+                return;
+            }
+            if (cascadePersist) {
+                // Spec: a cascade-persist reference makes the removed instance managed again.
+                undeleteObject(object);
+            } else if (shouldReportDanglingRemoved()) {
+                recordDanglingDeleted(object);
+                return;
+            } else {
+                return;
+            }
+        }
+        if (!isObjectRegistered(object) && wasRemovedBeforeFlush(object)) {
+            // Still linked after remove-before-flush. Fail rejects that reference.
+            // Explicit leaves the insert canceled. The marker does not outlive clear or commit.
+            if (cascadePersist && shouldFailDanglingDelete()) {
+                recordDanglingDeleted(object);
+            }
+            return;
         }
 
         // EL Bug 343925 - Add all unregistered objects which are not marked as cascade persist
@@ -4819,6 +4945,9 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             return;
         }
         if (!isObjectRegistered(object)) {
+            if (isScanningRemovedReferencesOnly()) {
+                return;
+            }
             if (cascadePersist) {
                 // It is new and reference by a cascade persist mapping, persist it.
                 // This will also throw an exception if it is an unregistered existing object (which the spec seems to state).
@@ -4855,6 +4984,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         if (newObject == null) {
             return;
         }
+        forgetRemovedBeforeFlush(newObject);
         if(visitedObjects.containsKey(newObject)) {
             return;
         }
@@ -6010,6 +6140,8 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
         this.deletedObjects = null;
         // Unregister all deleted objects,
         // keep them along with their original and backup values in unregisteredDeletedObjectsCloneToBackupAndOriginal.
+        // Reference cleanup runs before revertChanges, from the commit resume, so the
+        // backup is built from the cleared managed graph. Flush does not clear.
         if (hasObjectsDeletedDuringCommit()) {
             if (this.unregisteredDeletedObjectsCloneToBackupAndOriginal == null) {
                 this.unregisteredDeletedObjectsCloneToBackupAndOriginal = new IdentityHashMap(this.objectsDeletedDuringCommit.size());

@@ -773,7 +773,21 @@ public class MapContainerPolicy extends InterfaceContainerPolicy {
             if (key != null) {
                 returnValue = ((Map)container).remove(key);
             } else if (element != null) {
-                returnValue = ((Map)container).remove(keyFrom(element, session));
+                Object elementKey = keyFrom(element, session);
+                if (elementKey == null) {
+                    // MapKeyColumn stores the key only in the map. A removed change
+                    // set can lose that key; match the value instead of removing null.
+                    for (Object entry : ((Map)container).entrySet()) {
+                        Map.Entry mapEntry = (Map.Entry) entry;
+                        if (mapEntry.getValue() == element) {
+                            elementKey = mapEntry.getKey();
+                            break;
+                        }
+                    }
+                }
+                if (elementKey != null) {
+                    returnValue = ((Map)container).remove(elementKey);
+                }
             }
             if (returnValue == null) {
                 return false;

@@ -193,6 +193,8 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
 
     protected boolean commitWithoutPersistRules;
 
+    protected String commitPersistPolicy;
+
     /** Pointer to the EntityManagerFactoryImpl that created me */
     protected JpaEntityManagerFactory owner;
 
@@ -562,6 +564,11 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
             this.commitWithoutPersistRules = "true".equalsIgnoreCase(commitWithoutPersist);
         }
 
+        String commitPersistPolicy = PropertiesHandler.getPropertyValueLogDebug(EntityManagerProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, properties, this.session, false);
+        if (commitPersistPolicy != null) {
+            this.commitPersistPolicy = commitPersistPolicy;
+        }
+
         String shouldValidateExistence = PropertiesHandler.getPropertyValueLogDebug(EntityManagerProperties.VALIDATE_EXISTENCE, properties, this.session, true);
         if (shouldValidateExistence != null) {
             this.shouldValidateExistence = "true".equalsIgnoreCase(shouldValidateExistence);
@@ -729,6 +736,14 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
      */
     public void setCommitWithoutPersistRules(boolean commitWithoutPersistRules) {
         this.commitWithoutPersistRules = commitWithoutPersistRules;
+    }
+
+    public String getCommitPersistPolicy() {
+        return commitPersistPolicy;
+    }
+
+    public void setCommitPersistPolicy(String commitPersistPolicy) {
+        this.commitPersistPolicy = commitPersistPolicy;
     }
 
     /**

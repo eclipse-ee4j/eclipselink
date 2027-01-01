@@ -519,6 +519,57 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
     }
 
     /**
+     * True when this commit's change set added the target to this collection.
+     */
+    private boolean wasAddedThisFlush(Object owner, Object target, UnitOfWorkImpl uow) {
+        if (owner == null || target == null) {
+            return false;
+        }
+        // A new owner's collection members are part of this commit even when the
+        // collection is a plain set and did not record an add event.
+        if (uow.isCloneNewObject(owner)) {
+            return true;
+        }
+        if (!(uow.getUnitOfWorkChangeSet() instanceof UnitOfWorkChangeSet changes)) {
+            return false;
+        }
+        ObjectChangeSet ownerChanges = (ObjectChangeSet) changes.getObjectChangeSetForClone(owner);
+        if (ownerChanges == null) {
+            return false;
+        }
+        if (!(ownerChanges.getChangesForAttributeNamed(getAttributeName()) instanceof CollectionChangeRecord collectionChange)
+                || !collectionChange.hasChanges()) {
+            return false;
+        }
+        for (ObjectChangeSet added : collectionChange.getAddObjectList().values()) {
+            if (added != null && added.getUnitOfWorkClone() == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Leave a removed target deleted when the reference is only the inverse,
+     * private-owned, or back-pointer side of that delete. Cascade persist still
+     * restores a target the application added to the collection in this commit.
+     * Fail still rejects a one-way re-add.
+     */
+    private boolean keepRemovedTarget(Object source, Object target, boolean cascade, UnitOfWorkImpl uow) {
+        if (target == null || !uow.isObjectDeleted(target)) {
+            return false;
+        }
+        boolean added = wasAddedThisFlush(source, target, uow);
+        if (cascade && added) {
+            return false;
+        }
+        if (isAssociationOfRemoved(source, target, uow)) {
+            return true;
+        }
+        return added && !cascade && !uow.shouldFailDanglingDelete();
+    }
+
+    /**
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
      */
@@ -536,7 +587,9 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                         if (isCandidateForPrivateOwnedRemoval()){
                             uow.removePrivateOwnedObject(this, nextObject);
                         }
-                        uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                        if (!keepRemovedTarget(object, nextObject, cascade, uow)) {
+                            uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                        }
                     }
                 }
             }
@@ -554,7 +607,9 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             if (isCandidateForPrivateOwnedRemoval()) {
                 uow.removePrivateOwnedObject(this, nextObject);
             }
-            uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            if (!keepRemovedTarget(object, nextObject, cascade, uow)) {
+                uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+            }
             containerPolicy.cascadeDiscoverAndPersistUnregisteredNewObjects(wrappedObject, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
         }
     }

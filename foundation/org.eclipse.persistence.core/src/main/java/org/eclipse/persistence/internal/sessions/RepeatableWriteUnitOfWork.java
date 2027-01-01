@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,10 +20,16 @@
 //       - 349424: persists during an preCalculateUnitOfWorkChangeSet event are lost
 package org.eclipse.persistence.internal.sessions;
 
+import org.eclipse.persistence.config.CommitPersistPolicy;
 import org.eclipse.persistence.config.FlushClearCache;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.DatabaseException;
+import org.eclipse.persistence.internal.queries.ContainerPolicy;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
+import org.eclipse.persistence.mappings.CollectionMapping;
+import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
@@ -33,8 +40,14 @@ import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.sessions.IdentityMapAccessor;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.RecordComponent;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -93,6 +106,39 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     protected boolean keepExplicitDelete;
 
+    /**
+     * INTERNAL:
+     * When true, a non-cascade reference to a removed entity fails commit.
+     */
+    protected boolean failDanglingDelete;
+
+    /**
+     * Removed objects found through a mapping during one discover walk.
+     */
+    protected transient Set danglingDeletedObjects;
+
+    /**
+     * New instances removed before their first flush. Discovery must not persist them again.
+     */
+    protected transient Set removedNewObjects;
+
+    /**
+     * The current walk reports removed targets and does not register new objects.
+     */
+    private boolean scanningRemovedReferencesOnly;
+
+    /**
+     * Successful commit resume drops managed references to what this commit deleted.
+     * Flush leaves them so the application can persist the instance again.
+     */
+    private boolean clearRemovedReferencesOnResume;
+
+    /**
+     * A flush in this unit of work moved deletes out of the commit set.
+     * The following commit still clears those references. A later transaction does not.
+     */
+    private boolean flushedDeletesPendingClear;
+
     public RepeatableWriteUnitOfWork() {
     }
 
@@ -103,6 +149,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         this.isWithinFlush = false;
         this.discoverUnregisteredNewObjectsWithoutPersist = false;
         this.keepExplicitDelete = true;
+        this.failDanglingDelete = false;
     }
 
     /**
@@ -139,11 +186,243 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
 
     /**
      * INTERNAL:
+     * Apply {@link PersistenceUnitProperties#PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY}.
+     */
+    public void applyCommitPersistPolicy(String policy) {
+        String value = PropertiesHandler.getPropertyValue(
+                PersistenceUnitProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, policy);
+        if (CommitPersistPolicy.Explicit.equals(value)) {
+            this.discoverUnregisteredNewObjectsWithoutPersist = false;
+            this.keepExplicitDelete = true;
+            this.failDanglingDelete = false;
+        } else if (CommitPersistPolicy.Reachability.equals(value)) {
+            this.discoverUnregisteredNewObjectsWithoutPersist = true;
+            this.keepExplicitDelete = true;
+            this.failDanglingDelete = false;
+        } else if (CommitPersistPolicy.Fail.equals(value)) {
+            this.discoverUnregisteredNewObjectsWithoutPersist = false;
+            this.keepExplicitDelete = true;
+            this.failDanglingDelete = true;
+        } else {
+            this.discoverUnregisteredNewObjectsWithoutPersist = false;
+            this.keepExplicitDelete = false;
+            this.failDanglingDelete = false;
+        }
+    }
+
+    @Override
+    public boolean shouldFailDanglingDelete() {
+        return this.failDanglingDelete;
+    }
+
+    @Override
+    public boolean shouldReportDanglingRemoved() {
+        return this.failDanglingDelete || !this.keepExplicitDelete;
+    }
+
+    @Override
+    public boolean shouldScanEveryCloneForPersist() {
+        return !this.keepExplicitDelete;
+    }
+
+    @Override
+    public boolean shouldClearRemovedReferences() {
+        return this.keepExplicitDelete && !this.failDanglingDelete && !this.discoverUnregisteredNewObjectsWithoutPersist;
+    }
+
+    @Override
+    public void recordRemovedNewObject(Object object) {
+        if (object != null && this.keepExplicitDelete) {
+            if (this.removedNewObjects == null) {
+                this.removedNewObjects = new IdentityHashSet();
+            }
+            this.removedNewObjects.add(object);
+        }
+    }
+
+    @Override
+    public boolean wasRemovedBeforeFlush(Object object) {
+        return this.removedNewObjects != null && this.removedNewObjects.contains(object);
+    }
+
+    @Override
+    public void forgetRemovedBeforeFlush(Object object) {
+        if (this.removedNewObjects != null) {
+            this.removedNewObjects.remove(object);
+        }
+    }
+
+    @Override
+    public boolean isScanningRemovedReferencesOnly() {
+        return this.scanningRemovedReferencesOnly;
+    }
+
+    @Override
+    public void setScanningRemovedReferencesOnly(boolean scanningRemovedReferencesOnly) {
+        this.scanningRemovedReferencesOnly = scanningRemovedReferencesOnly;
+    }
+
+    @Override
+    protected void clearReferencesToDeleted() {
+        if (!this.clearRemovedReferencesOnResume) {
+            return;
+        }
+        Set deleted = new IdentityHashSet();
+        if (hasObjectsDeletedDuringCommit()) {
+            deleted.addAll(getObjectsDeletedDuringCommit().keySet());
+        }
+        if (this.flushedDeletesPendingClear && this.unregisteredDeletedObjectsCloneToBackupAndOriginal != null) {
+            deleted.addAll(this.unregisteredDeletedObjectsCloneToBackupAndOriginal.keySet());
+        }
+        this.flushedDeletesPendingClear = false;
+        if (this.removedNewObjects != null) {
+            deleted.addAll(this.removedNewObjects);
+        }
+        if (deleted.isEmpty()) {
+            return;
+        }
+        for (Object owner : new ArrayList<>(getCloneMapping().keySet())) {
+            if (deleted.contains(owner)) {
+                continue;
+            }
+            ClassDescriptor descriptor = getDescriptor(owner);
+            if (descriptor == null || descriptor.isDescriptorTypeAggregate()) {
+                continue;
+            }
+            boolean changed = false;
+            for (DatabaseMapping mapping : descriptor.getMappings()) {
+                changed |= clearDeletedValue(owner, mapping, deleted);
+            }
+            if (changed) {
+                // The owner may have had no change set. Refresh its backup from the cleared clone
+                // so the next empty commit does not write the reference we just dropped.
+                descriptor.getObjectChangePolicy().revertChanges(owner, descriptor, this, getCloneMapping(), false);
+            }
+        }
+    }
+
+    private boolean clearDeletedValue(Object owner, DatabaseMapping mapping, Set deleted) {
+        if (mapping.isAggregateObjectMapping()) {
+            Object aggregate = mapping.getAttributeValueFromObject(owner);
+            if (aggregate == null) {
+                return false;
+            }
+            if (aggregate.getClass().isRecord()) {
+                return replaceRecordReference(owner, mapping, aggregate, deleted);
+            }
+            ClassDescriptor nested = ((AggregateObjectMapping) mapping).getReferenceDescriptor();
+            if (nested == null) {
+                return false;
+            }
+            boolean changed = false;
+            for (DatabaseMapping child : nested.getMappings()) {
+                changed |= clearDeletedValue(aggregate, child, deleted);
+            }
+            return changed;
+        }
+        if (!mapping.isForeignReferenceMapping()) {
+            return false;
+        }
+        Object value = mapping.getAttributeValueFromObject(owner);
+        if (value == null) {
+            return false;
+        }
+        if (mapping.isCollectionMapping()) {
+            CollectionMapping collectionMapping = (CollectionMapping) mapping;
+            // Do not load a lazy collection just to drop a reference it does not hold in memory.
+            // A unit-of-work value holder is not the collection, even when instantiation is reported.
+            if (!collectionMapping.getIndirectionPolicy().objectIsInstantiated(value)) {
+                return false;
+            }
+            Object real = collectionMapping.getIndirectionPolicy().getRealAttributeValueFromObject(owner, value);
+            ContainerPolicy policy = collectionMapping.getContainerPolicy();
+            if (real == null || !policy.isValidContainer(real)) {
+                return false;
+            }
+            Object iterator = policy.iteratorFor(real);
+            List<Object> stale = new ArrayList<>();
+            while (policy.hasNext(iterator)) {
+                Object element = policy.next(iterator, this);
+                if (deleted.contains(element)) {
+                    stale.add(element);
+                }
+            }
+            for (Object element : stale) {
+                policy.removeFrom(element, real, this);
+            }
+            return !stale.isEmpty();
+        }
+        if (deleted.contains(value)) {
+            mapping.setAttributeValueInObject(owner, null);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * A record embeddable cannot change one component. Build a replacement that
+     * drops deleted entity references and write that instance back.
+     */
+    private boolean replaceRecordReference(Object owner, DatabaseMapping mapping, Object aggregate, Set deleted) {
+        Class<?> type = aggregate.getClass();
+        RecordComponent[] components = type.getRecordComponents();
+        Object[] args = new Object[components.length];
+        boolean replaced = false;
+        try {
+            for (int i = 0; i < components.length; i++) {
+                Object value = components[i].getAccessor().invoke(aggregate);
+                if (value instanceof Collection<?> collection) {
+                    Iterator<?> values = collection.iterator();
+                    while (values.hasNext()) {
+                        if (deleted.contains(values.next())) {
+                            values.remove();
+                            replaced = true;
+                        }
+                    }
+                    args[i] = value;
+                } else if (value != null && deleted.contains(value)) {
+                    args[i] = null;
+                    replaced = true;
+                } else {
+                    args[i] = value;
+                }
+            }
+            if (!replaced) {
+                return false;
+            }
+            Constructor<?> canonical = null;
+            for (Constructor<?> constructor : type.getDeclaredConstructors()) {
+                if (constructor.getParameterCount() == components.length) {
+                    canonical = constructor;
+                    break;
+                }
+            }
+            if (canonical == null) {
+                return false;
+            }
+            canonical.setAccessible(true);
+            mapping.setAttributeValueInObject(owner, canonical.newInstance(args));
+            return true;
+        } catch (IllegalAccessException | InvocationTargetException | InstantiationException exception) {
+            throw new IllegalStateException(exception);
+        }
+    }
+
+    @Override
+    public void recordDanglingDeleted(Object object) {
+        if (this.danglingDeletedObjects != null && object != null) {
+            this.danglingDeletedObjects.add(object);
+        }
+    }
+
+    /**
+     * INTERNAL:
      * This method will clear all registered objects from this UnitOfWork.
      * If parameter value is 'true' then the cache(s) are cleared, too.
      */
     @Override
     public void clear(boolean shouldClearCache) {
+        this.removedNewObjects = null;
         super.clear(shouldClearCache);
         if (this.cumulativeUOWChangeSet != null) {
             if (this.flushClearCache == FlushClearCache.Drop) {
@@ -189,6 +468,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     @Override
     public void clearForClose(boolean shouldClearCache){
+        this.removedNewObjects = null;
         this.cumulativeUOWChangeSet = null;
         this.unregisteredDeletedObjectsCloneToBackupAndOriginal = null;
         super.clearForClose(shouldClearCache);
@@ -350,13 +630,38 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             //Bug#438193 : Replace HashSet with IdentityHashSet below for cascadePersistErrors so that the comparison will be by reference and
             //not by equals() which invokes hashCode()
             Set<Object> cascadePersistErrors = new IdentityHashSet();
-            for (Iterator clonesEnum = clones.keySet().iterator(); clonesEnum.hasNext(); ) {
-                discoverAndPersistUnregisteredNewObjects(clonesEnum.next(), false, newObjects, unregisteredExistingObjects, visitedObjects, cascadePersistErrors);
-            }
-            // EL Bug 343925 - Throw IllegalStateException with all unregistered objects which
-            // are not marked with CascadeType.PERSIST after iterating through all mappings.
-            if (!cascadePersistErrors.isEmpty()) {
-                throw new IllegalStateException(ExceptionLocalization.buildMessage("new_object_found_during_commit", cascadePersistErrors.toArray()));
+            this.danglingDeletedObjects = shouldReportDanglingRemoved() ? new IdentityHashSet() : null;
+            try {
+                for (Iterator clonesEnum = clones.keySet().iterator(); clonesEnum.hasNext(); ) {
+                    Object clone = clonesEnum.next();
+                    if (shouldReportDanglingRemoved() && isObjectDeleted(clone)) {
+                        continue;
+                    }
+                    discoverAndPersistUnregisteredNewObjects(clone, false, newObjects, unregisteredExistingObjects, visitedObjects, cascadePersistErrors);
+                }
+                // EL Bug 343925 - Throw IllegalStateException with all unregistered objects which
+                // are not marked with CascadeType.PERSIST after iterating through all mappings.
+                if (!cascadePersistErrors.isEmpty()) {
+                    throw new IllegalStateException(ExceptionLocalization.buildMessage("new_object_found_during_commit", cascadePersistErrors.toArray()));
+                }
+                if (this.danglingDeletedObjects != null && !this.danglingDeletedObjects.isEmpty()) {
+                    // A later cascade may have restored the instance. Only a reference that
+                    // is still removed fails the commit, so the outcome does not depend on walk order.
+                    Iterator dangling = this.danglingDeletedObjects.iterator();
+                    while (dangling.hasNext()) {
+                        Object removed = dangling.next();
+                        // A later cascade restored a managed instance. A new instance removed
+                        // before flush stays in the set: it was never registered as deleted.
+                        if (!isObjectDeleted(removed) && isObjectRegistered(removed)) {
+                            dangling.remove();
+                        }
+                    }
+                }
+                if (this.danglingDeletedObjects != null && !this.danglingDeletedObjects.isEmpty()) {
+                    throw new IllegalStateException(ExceptionLocalization.buildMessage("deleted_object_found_during_commit", this.danglingDeletedObjects.toArray()));
+                }
+            } finally {
+                this.danglingDeletedObjects = null;
             }
         }
     }
@@ -533,6 +838,10 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
         }
 
         resumeUnitOfWork();
+        if (this.unregisteredDeletedObjectsCloneToBackupAndOriginal != null
+                && !this.unregisteredDeletedObjectsCloneToBackupAndOriginal.isEmpty()) {
+            this.flushedDeletesPendingClear = true;
+        }
         log(SessionLog.FINER, SessionLog.TRANSACTION, "resume_unit_of_work");
     }
 
@@ -620,9 +929,18 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     @Override
     public void synchronizeAndResume() {
-        this.cumulativeUOWChangeSet = null;
-        this.unregisteredDeletedObjectsCloneToBackupAndOriginal = null;
-        super.synchronizeAndResume();
+        // Clear while the deleted sets still exist, and before revertChanges copies
+        // the managed graph into the backup. A later empty commit then has nothing to write.
+        this.clearRemovedReferencesOnResume = true;
+        try {
+            clearReferencesToDeleted();
+            this.removedNewObjects = null;
+            this.cumulativeUOWChangeSet = null;
+            this.unregisteredDeletedObjectsCloneToBackupAndOriginal = null;
+            super.synchronizeAndResume();
+        } finally {
+            this.clearRemovedReferencesOnResume = false;
+        }
     }
 
     /**

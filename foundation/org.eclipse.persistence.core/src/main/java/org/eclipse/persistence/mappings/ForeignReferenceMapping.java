@@ -216,6 +216,84 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
     }
 
     /**
+     * The other side of this association, a read-only inverse, or a
+     * private-owned relationship may still point at an object this commit is
+     * deleting. The mappedBy name has to name this source type. A different
+     * mapping that reuses the attribute name is not this association. A
+     * back-pointer found only by walking the target counts when the source is
+     * being deleted too. A surviving owner is a real reference.
+     */
+    public boolean isAssociationOfRemoved(Object source, Object target, UnitOfWorkImpl uow) {
+        if (isReadOnly() || isPrivateOwned() || (mappedBy != null && !mappedBy.isEmpty())) {
+            return true;
+        }
+        if (source == null || target == null) {
+            return false;
+        }
+        ClassDescriptor targetDescriptor = uow.getDescriptor(target);
+        if (targetDescriptor == null) {
+            return false;
+        }
+        String attribute = getAttributeName();
+        for (DatabaseMapping other : targetDescriptor.getMappings()) {
+            if (!other.isForeignReferenceMapping()) {
+                continue;
+            }
+            ForeignReferenceMapping reference = (ForeignReferenceMapping) other;
+            if (attribute.equals(reference.getMappedBy()) && inverseReferencesSource(reference, source, uow)) {
+                return true;
+            }
+            Object value = reference.getAttributeValueFromObject(target);
+            if (value == null || !reference.getIndirectionPolicy().objectIsInstantiated(value)) {
+                continue;
+            }
+            if (reference.isCollectionMapping()) {
+                CollectionMapping collection = (CollectionMapping) reference;
+                Object real = collection.getRealCollectionAttributeValueFromObject(target, uow);
+                org.eclipse.persistence.internal.queries.ContainerPolicy policy = collection.getContainerPolicy();
+                Object iterator = policy.iteratorFor(real);
+                while (policy.hasNext(iterator)) {
+                    if (policy.next(iterator, uow) == source) {
+                        return true;
+                    }
+                }
+            } else if (reference.getIndirectionPolicy().getRealAttributeValueFromObject(target, value) == source) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The inverse mapping's target type is this source. An attribute of the
+     * same name on another entity is a different association.
+     */
+    private boolean inverseReferencesSource(ForeignReferenceMapping reference, Object source, UnitOfWorkImpl uow) {
+        if (source == null) {
+            return false;
+        }
+        Class<?> referencedClass = null;
+        ClassDescriptor referenced = reference.getReferenceDescriptor();
+        if (referenced != null) {
+            referencedClass = referenced.getJavaClass();
+        }
+        if (referencedClass == null && reference.getReferenceClass() != null) {
+            referencedClass = reference.getReferenceClass();
+            ClassDescriptor resolved = uow.getDescriptor(referencedClass);
+            if (resolved != null && resolved.getJavaClass() != null) {
+                referencedClass = resolved.getJavaClass();
+            }
+        }
+        // Incomplete mapping metadata cannot prove a different association.
+        // A same-named mappedBy on a known other type still does not match.
+        if (referencedClass == null) {
+            return true;
+        }
+        Class<?> sourceClass = source.getClass();
+        return referencedClass.isAssignableFrom(sourceClass) || sourceClass.isAssignableFrom(referencedClass);
+    }
+
+    /**
      * PUBLIC:
      * Return the mapping's partitioning policy.
      */

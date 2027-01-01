@@ -46,6 +46,7 @@ import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.indirection.IndirectCollection;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.internal.descriptors.DescriptorIterator;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
@@ -1090,6 +1091,69 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
         if (object instanceof Record || containsRecord(this)) {
             cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+        } else if (uow.shouldReportDanglingRemoved()) {
+            // Class embeddables stay out of new-object discovery. A removed target is still visible.
+            noteRemovedTargets(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+        }
+    }
+
+    private void noteRemovedTargets(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
+        Object aggregate = getAttributeValueFromObject(object);
+        if (aggregate == null || visitedObjects.containsKey(aggregate)) {
+            return;
+        }
+        visitedObjects.put(aggregate, aggregate);
+        ClassDescriptor descriptor = getReferenceDescriptor(aggregate, uow);
+        if (descriptor == null) {
+            return;
+        }
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isAggregateObjectMapping()) {
+                ((AggregateObjectMapping) mapping).noteRemovedTargets(aggregate, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+                continue;
+            }
+            if (!mapping.isForeignReferenceMapping()) {
+                continue;
+            }
+            Object value = mapping.getAttributeValueFromObject(aggregate);
+            if (value == null) {
+                continue;
+            }
+            ForeignReferenceMapping reference = (ForeignReferenceMapping) mapping;
+            // An uninstantiated relationship does not currently reference a removed instance.
+            // Iterating it would load the target and change flush SQL.
+            if (!reference.getIndirectionPolicy().objectIsInstantiated(value)) {
+                if (value instanceof IndirectCollection indirect && indirect.hasDeferredChanges()) {
+                    boolean cascadePersist = reference.isCascadePersist();
+                    for (Object added : indirect.getAddedElements()) {
+                        if (added != null && uow.isObjectDeleted(added)
+                                && !reference.isAssociationOfRemoved(aggregate, added, uow)) {
+                            uow.discoverAndPersistUnregisteredNewObjects(added, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                        }
+                    }
+                }
+                continue;
+            }
+            boolean cascadePersist = reference.isCascadePersist();
+            if (mapping.isCollectionMapping()) {
+                CollectionMapping collectionMapping = (CollectionMapping) mapping;
+                Object real = collectionMapping.getRealCollectionAttributeValueFromObject(aggregate, uow);
+                ContainerPolicy policy = collectionMapping.getContainerPolicy();
+                Object iterator = policy.iteratorFor(real);
+                while (policy.hasNext(iterator)) {
+                    Object element = policy.next(iterator, uow);
+                    if (element != null && uow.isObjectDeleted(element)
+                            && !reference.isAssociationOfRemoved(aggregate, element, uow)) {
+                        uow.discoverAndPersistUnregisteredNewObjects(element, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                    }
+                }
+            } else {
+                Object target = reference.getIndirectionPolicy().getRealAttributeValueFromObject(aggregate, value);
+                if (target != null && uow.isObjectDeleted(target)
+                        && !reference.isAssociationOfRemoved(aggregate, target, uow)) {
+                    uow.discoverAndPersistUnregisteredNewObjects(target, cascadePersist, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
+                }
+            }
         }
     }
 

@@ -125,6 +125,15 @@ public final class EntityManagerProperties {
     public static final String PERSISTENCE_CONTEXT_COMMIT_WITHOUT_PERSIST_RULES = PersistenceUnitProperties.PERSISTENCE_CONTEXT_COMMIT_WITHOUT_PERSIST_RULES;
 
     /**
+     * Selects how commit and flush treat a removed entity that is still
+     * referenced, and a new entity that is not cascade persist.
+     *
+     * @see PersistenceUnitProperties#PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY
+     * @see CommitPersistPolicy
+     */
+    public static final String PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY = PersistenceUnitProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY;
+
+    /**
      * Allows the {@code EntityManager} FlushMode to be set as a persistence property.
      * This can be set to either "AUTO" or "COMMIT".
      * By default, the flush mode is AUTO, which requires an automatic flush before all query execution.
@@ -360,6 +369,7 @@ public final class EntityManagerProperties {
             PERSISTENCE_CONTEXT_PERSIST_ON_COMMIT,
             PERSISTENCE_CONTEXT_FLUSH_MODE,
             PERSISTENCE_CONTEXT_COMMIT_WITHOUT_PERSIST_RULES,
+            PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY,
             ORACLE_PROXY_TYPE,
             EXCLUSIVE_CONNECTION_MODE,
             EXCLUSIVE_CONNECTION_IS_LAZY,

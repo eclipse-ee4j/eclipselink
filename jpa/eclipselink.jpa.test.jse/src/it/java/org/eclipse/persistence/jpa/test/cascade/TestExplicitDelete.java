@@ -35,10 +35,12 @@ import jakarta.persistence.OneToOne;
 
 import org.eclipse.persistence.annotations.ChangeTracking;
 import org.eclipse.persistence.annotations.ChangeTrackingType;
+import org.eclipse.persistence.config.CommitPersistPolicy;
 import org.eclipse.persistence.config.EntityManagerProperties;
 import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.internal.sessions.RepeatableWriteUnitOfWork;
 import org.eclipse.persistence.jpa.test.framework.DDLGen;
 import org.eclipse.persistence.jpa.test.framework.Emf;
 import org.eclipse.persistence.jpa.test.framework.EmfRunner;
@@ -301,6 +303,231 @@ public class TestExplicitDelete {
         }
         assertTrue(rejected);
         assertAbsent(Loose.class, 161);
+    }
+
+    @Test
+    public void entityManagerExplicitKeepsDeleteAndRejectsNew() {
+        storeList(40, 401);
+        try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Explicit))) {
+            em.getTransaction().begin();
+            try {
+                ListParent parent = em.find(ListParent.class, 40);
+                ListChild child = listChild(parent.children, 401);
+                em.remove(child);
+                parent.name = "edited";
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertAbsent(ListChild.class, 401);
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("edited", em.find(ListParent.class, 40).name);
+        }
+
+        storeBasket(41);
+        boolean rejected = false;
+        try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Explicit))) {
+            em.getTransaction().begin();
+            try {
+                Basket basket = em.find(Basket.class, 41);
+                Loose loose = new Loose();
+                loose.id = 411;
+                basket.items.add(loose);
+                em.getTransaction().commit();
+            } catch (RuntimeException ex) {
+                rejected = causedByIllegalState(ex);
+                if (!rejected) {
+                    throw ex;
+                }
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertTrue(rejected);
+        assertAbsent(Loose.class, 411);
+    }
+
+    @Test
+    public void entityManagerReachabilityInsertsUncascadedNew() {
+        storeBasket(42);
+        try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Reachability))) {
+            em.getTransaction().begin();
+            try {
+                Basket basket = em.find(Basket.class, 42);
+                Loose loose = new Loose();
+                loose.id = 421;
+                basket.items.add(loose);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertPresent(Loose.class, 421);
+    }
+
+    @Test
+    public void entityManagerFailRejectsDanglingDeleted() {
+        storeBasketWithLoose(43, 431);
+        boolean rejected = false;
+        try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Fail))) {
+            em.getTransaction().begin();
+            try {
+                Basket basket = em.find(Basket.class, 43);
+                Loose loose = basket.items.get(0);
+                em.remove(loose);
+                basket.name = "edited";
+                em.getTransaction().commit();
+            } catch (RuntimeException ex) {
+                rejected = causedByIllegalState(ex);
+                if (!rejected) {
+                    throw ex;
+                }
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertTrue(rejected);
+        assertPresent(Loose.class, 431);
+        assertPresent(Basket.class, 43);
+    }
+
+    @Test
+    public void entityManagerFailRejectsUnchangedHolder() {
+        storeBasketWithLoose(47, 471);
+        boolean rejected = false;
+        try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Fail))) {
+            em.getTransaction().begin();
+            try {
+                Basket basket = em.find(Basket.class, 47);
+                em.remove(basket.items.get(0));
+                em.getTransaction().commit();
+            } catch (RuntimeException ex) {
+                rejected = causedByIllegalState(ex);
+                if (!rejected) {
+                    throw ex;
+                }
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertTrue(rejected);
+        assertPresent(Loose.class, 471);
+    }
+
+    @Test
+    public void repeatableWriteFailRejectsDanglingDeleted() {
+        storeBasketWithLoose(48, 481);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        RepeatableWriteUnitOfWork uow = (RepeatableWriteUnitOfWork) client.acquireRepeatableWriteUnitOfWork(ReferenceMode.HARD);
+        boolean rejected = false;
+        try {
+            uow.applyCommitPersistPolicy(CommitPersistPolicy.Fail);
+            Basket basket = (Basket) read(uow, Basket.class, 48);
+            basket.name = "edited";
+            uow.deleteObject(basket.items.get(0));
+            uow.commit();
+        } catch (RuntimeException ex) {
+            rejected = causedByIllegalState(ex);
+            if (!rejected) {
+                throw ex;
+            }
+        } finally {
+            client.release();
+        }
+        assertTrue(rejected);
+        assertPresent(Loose.class, 481);
+    }
+
+    @Test
+    public void entityManagerFailCascadePersistRejectsDelete() {
+        storeList(44, 441);
+        boolean rejected = false;
+        try (EntityManager em = emf.createEntityManager(policy(CommitPersistPolicy.Fail))) {
+            em.getTransaction().begin();
+            try {
+                ListParent parent = em.find(ListParent.class, 44);
+                em.remove(listChild(parent.children, 441));
+                parent.name = "edited";
+                em.getTransaction().commit();
+            } catch (RuntimeException ex) {
+                rejected = causedByIllegalState(ex);
+                if (!rejected) {
+                    throw ex;
+                }
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertTrue(rejected);
+        assertPresent(ListChild.class, 441);
+    }
+
+    @Test
+    public void entityManagerFailHonorsPersistOnCommitFalse() {
+        storeBasket(45);
+        try (EntityManager em = emf.createEntityManager(Map.of(
+                EntityManagerProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, CommitPersistPolicy.Fail,
+                EntityManagerProperties.PERSISTENCE_CONTEXT_PERSIST_ON_COMMIT, "false"))) {
+            em.getTransaction().begin();
+            try {
+                Basket basket = em.find(Basket.class, 45);
+                Loose loose = new Loose();
+                loose.id = 451;
+                basket.items.add(loose);
+                em.getTransaction().commit();
+            } finally {
+                if (em.getTransaction().isActive()) {
+                    em.getTransaction().rollback();
+                }
+            }
+        }
+        assertAbsent(Loose.class, 451);
+    }
+
+    @Test
+    public void repeatableWriteSpecUndeletesCascadePersist() {
+        storeList(46, 461);
+        ClientSession client = emf.unwrap(ServerSession.class).acquireClientSession();
+        RepeatableWriteUnitOfWork uow = (RepeatableWriteUnitOfWork) client.acquireRepeatableWriteUnitOfWork(ReferenceMode.HARD);
+        try {
+            uow.applyCommitPersistPolicy(CommitPersistPolicy.Spec);
+            ListParent parent = (ListParent) read(uow, ListParent.class, 46);
+            parent.name = "edited";
+            uow.deleteObject(listChild(parent.children, 461));
+            uow.commit();
+        } finally {
+            client.release();
+        }
+        assertPresent(ListChild.class, 461);
+        emf.getCache().evictAll();
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals("edited", em.find(ListParent.class, 46).name);
+        }
+    }
+
+    @Test
+    public void entityManagerRejectsUnknownPersistPolicy() {
+        boolean rejected = false;
+        try {
+            emf.createEntityManager(policy("nope")).close();
+        } catch (IllegalArgumentException ex) {
+            rejected = true;
+        }
+        assertTrue(rejected);
     }
 
     @Test
@@ -647,6 +874,23 @@ public class TestExplicitDelete {
         emf.getCache().evictAll();
     }
 
+    private void storeBasketWithLoose(int basketId, int looseId) {
+        emf.runInTransaction(em -> {
+            Loose loose = new Loose();
+            loose.id = looseId;
+            em.persist(loose);
+            Basket basket = new Basket();
+            basket.id = basketId;
+            basket.items.add(loose);
+            em.persist(basket);
+        });
+        emf.getCache().evictAll();
+    }
+
+    private static Map<String, String> policy(String value) {
+        return Map.of(EntityManagerProperties.PERSISTENCE_CONTEXT_COMMIT_PERSIST_POLICY, value);
+    }
+
     private void storeHost(int hostId, int guestId) {
         emf.runInTransaction(em -> {
             Guest guest = new Guest();
@@ -859,6 +1103,7 @@ public class TestExplicitDelete {
     public static class Basket {
         @Id
         public int id;
+        public String name;
         @OneToMany(fetch = FetchType.EAGER)
         @JoinColumn(name = "BASKET_ID", foreignKey = @ForeignKey(ConstraintMode.NO_CONSTRAINT))
         public List<Loose> items = new ArrayList<>();
