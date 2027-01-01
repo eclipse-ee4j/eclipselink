@@ -517,15 +517,10 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
     }
 
     /**
-     * Spec still commits when the application puts a removed instance back into
-     * this collection during the current unit of work. Fail rejects that too.
-     * A removed instance that was already in the collection is not in the add list.
+     * True when this commit's change set added the target to this collection.
      */
-    private boolean isReaddedRemovedTarget(Object owner, Object target, boolean cascadePersist, UnitOfWorkImpl uow) {
-        if (target == null || cascadePersist || uow.shouldFailDanglingDelete() || !uow.shouldReportDanglingRemoved() || !uow.isObjectDeleted(target)) {
-            return false;
-        }
-        if (!(uow.getUnitOfWorkChangeSet() instanceof UnitOfWorkChangeSet changes)) {
+    private boolean wasAddedThisFlush(Object owner, Object target, UnitOfWorkImpl uow) {
+        if (owner == null || target == null || !(uow.getUnitOfWorkChangeSet() instanceof UnitOfWorkChangeSet changes)) {
             return false;
         }
         ObjectChangeSet ownerChanges = (ObjectChangeSet) changes.getObjectChangeSetForClone(owner);
@@ -542,6 +537,26 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             }
         }
         return false;
+    }
+
+    /**
+     * Leave a removed target deleted when the reference is only the inverse,
+     * private-owned, or back-pointer side of that delete. Cascade persist still
+     * restores a target the application added to the collection in this commit.
+     * Fail still rejects a one-way re-add.
+     */
+    private boolean keepRemovedTarget(Object source, Object target, boolean cascade, UnitOfWorkImpl uow) {
+        if (target == null || !uow.isObjectDeleted(target)) {
+            return false;
+        }
+        boolean added = wasAddedThisFlush(source, target, uow);
+        if (cascade && added) {
+            return false;
+        }
+        if (isAssociationOfRemoved(source, target, uow)) {
+            return true;
+        }
+        return added && !cascade && !uow.shouldFailDanglingDelete();
     }
 
     /**
@@ -562,7 +577,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
                         if (isCandidateForPrivateOwnedRemoval()){
                             uow.removePrivateOwnedObject(this, nextObject);
                         }
-                        if (!uow.isObjectDeleted(nextObject) || !isAssociationOfRemoved(object, nextObject, uow)) {
+                        if (!keepRemovedTarget(object, nextObject, cascade, uow)) {
                             uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
                         }
                     }
@@ -582,11 +597,7 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
             if (isCandidateForPrivateOwnedRemoval()) {
                 uow.removePrivateOwnedObject(this, nextObject);
             }
-            // Spec still flushes an orphan the application put back into this
-            // collection during the current unit of work. A removed instance
-            // that was already in the collection is not in the add list.
-            if (!isReaddedRemovedTarget(object, nextObject, cascade, uow)
-                    && (!uow.isObjectDeleted(nextObject) || !isAssociationOfRemoved(object, nextObject, uow))) {
+            if (!keepRemovedTarget(object, nextObject, cascade, uow)) {
                 uow.discoverAndPersistUnregisteredNewObjects(nextObject, cascade, newObjects, unregisteredExistingObjects, visitedObjects, cascadeErrors);
             }
             containerPolicy.cascadeDiscoverAndPersistUnregisteredNewObjects(wrappedObject, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
