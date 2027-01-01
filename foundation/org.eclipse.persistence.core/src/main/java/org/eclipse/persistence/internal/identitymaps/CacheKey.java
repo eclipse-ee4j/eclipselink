@@ -694,7 +694,8 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      * Temporary lock keys return false.
      */
     public boolean isUncached() {
-        return false;
+        CacheKey wrapped = getWrappedCacheKey();
+        return wrapped != this && !caches(wrapped);
     }
 
     /**

@@ -642,11 +642,11 @@ public class MergeManager {
                 descriptor.getObjectChangePolicy().revertChanges(registeredObject, descriptor, (UnitOfWorkImpl)this.session, ((UnitOfWorkImpl)this.session).getCloneMapping(), true);
                 CacheKey uowCacheKey = this.session.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, registeredObject.getClass(), descriptor);
                 CacheKey parentCacheKey = session.getParentIdentityMapSession(descriptor, false, false).getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, registeredObject.getClass(), descriptor, false);
-                if (descriptor.usesOptimisticLocking()) {
-                    descriptor.getOptimisticLockingPolicy().mergeIntoParentCache(uowCacheKey, parentCacheKey);
-                }
-                // Check for null because when there is NoIdentityMap, CacheKey will be null
+                // A miss has neither a version nor a read time to copy into the unit of work.
                 if (CacheKey.caches(parentCacheKey) && CacheKey.caches(uowCacheKey)) {
+                    if (descriptor.usesOptimisticLocking()) {
+                        descriptor.getOptimisticLockingPolicy().mergeIntoParentCache(uowCacheKey, parentCacheKey);
+                    }
                     uowCacheKey.setReadTime(parentCacheKey.getReadTime());
                 }
             }

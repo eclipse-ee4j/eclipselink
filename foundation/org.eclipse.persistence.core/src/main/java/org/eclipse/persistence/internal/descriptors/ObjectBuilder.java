@@ -2699,6 +2699,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 AbstractSession session = unitOfWork.getParentIdentityMapSession(query);
                 if (preFetchedCacheKey == null){
                     originalCacheKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+                    // Mappings need a null source key to build from the row on a cache miss.
+                    if (!CacheKey.caches(originalCacheKey)) {
+                        originalCacheKey = null;
+                    }
                 }else{
                     originalCacheKey = preFetchedCacheKey;
                     originalCacheKey.acquireLock(query);

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -35,6 +35,10 @@ import java.util.Set;
  * @since TOPLink/Java 1.0
  */
 public class NoIdentityMap extends AbstractIdentityMap {
+
+    /** Descriptors serialized before the lock overrides reference this class. */
+    @java.io.Serial
+    private static final long serialVersionUID = -1550600483608407316L;
 
     public NoIdentityMap(int size, ClassDescriptor descriptor, AbstractSession session, boolean isolated) {
         super(size, descriptor, session, isolated);
