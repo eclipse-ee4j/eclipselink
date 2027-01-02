@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -878,6 +878,7 @@ public class SchemaManager {
             definition.setSequenceCounterFieldName(ts.getCounterFieldName());
             definition.setSequenceTableIndexes(ts.getTableIndexes());
             definition.setSequenceTableCheckConstraints(getNamedCheckConstraints(ts.getTable()));
+            definition.setSequenceTableCreationSuffix(ts.getTable().getCreationSuffix());
             return definition;
         } else if (sequence.isUnaryTable() || (defaultSequence != null && defaultSequence.isUnaryTable())) {
             UnaryTableSequenceDefinition definition = initSequenceDefinition(new UnaryTableSequenceDefinition(sequence.getName(), createDatabaseSchemas), sequence);
@@ -897,6 +898,7 @@ public class SchemaManager {
                     new SequenceObjectDefinition(SQLIdentifiers.withPlatformDelimiters(platform, sequence.getName())), sequence);
             definition.setQualifier(nativeSequence.hasOwnQualifier(sequence.getName())
                     ? "" : SQLIdentifiers.withPlatformDelimiters(platform, sequence.getQualifier()));
+            definition.setOptions(nativeSequence.getOptions());
             return definition;
         } else {
             return null;

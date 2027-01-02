@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -12,9 +12,6 @@
  */
 
 package org.eclipse.persistence.internal.jpa.metadata.tables;
-
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
@@ -37,11 +34,6 @@ import org.eclipse.persistence.tools.schemaframework.CheckConstraint;
  * - methods should be preserved in alphabetical order.
  */
 public class CheckConstraintMetadata extends ORMetadata {
-
-    // Comments, escapes and quoted identifiers, where a line break or an apostrophe can have another meaning.
-    private static final Pattern LINE_BREAKS_TO_KEEP = Pattern.compile("--|#|/\\*|\\\\|\"");
-    private static final Pattern LITERAL_OR_LINE_BREAK = Pattern.compile("('[^']*')|\\s*\\R\\s*");
-
     private String m_name;
     private String m_constraint;
     private String m_options;
@@ -143,16 +135,6 @@ public class CheckConstraintMetadata extends ORMetadata {
         return getProject().useDelimitedIdentifier() && !m_name.startsWith(start)
                 ? start + m_name + Helper.getDefaultEndDatabaseDelimiter()
                 : m_name;
-    }
-
-    /**
-     * A schema script has one statement in each line, so line breaks outside of string literals become spaces. SQL with
-     * comments, escapes or quoted identifiers stays as it is.
-     */
-    private static String toSingleLine(String sql) {
-        return sql == null || LINE_BREAKS_TO_KEEP.matcher(sql).find()
-                ? sql
-                : LITERAL_OR_LINE_BREAK.matcher(sql).replaceAll(match -> match.group(1) == null ? " " : Matcher.quoteReplacement(match.group(1)));
     }
 
     public void process(DatabaseTable table) {

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -29,6 +30,7 @@ package org.eclipse.persistence.internal.jpa.metadata.tables;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
@@ -53,12 +55,6 @@ import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
  * @since TopLink EJB 3.0 Reference Implementation
  */
 public class JoinTableMetadata extends RelationalTableMetadata {
-    // NOTE: The foreign key metadata is currently not mapped in the join-column
-    // XML element, rather it is mapped as a separate element in a sequence with
-    // it. Therefore, this element is only populated through annotation
-    // processing right now, BUT this should be made available from our
-    // eclipselink-orm.xml and therefore maintaining a better annotation/xml
-    // mirror which was unfortunately not followed with JPA 2.1.
     private ForeignKeyMetadata m_inverseForeignKey;
 
     private List<JoinColumnMetadata> m_inverseJoinColumns = new ArrayList<>();
@@ -180,15 +176,10 @@ public class JoinTableMetadata extends RelationalTableMetadata {
 
     /**
      * INTERNAL:
-     * Process any foreign key specification for this table.
+     * Process any foreign key specification of the inverse join columns. The key fields are those of the mapping.
      */
-    @Override
-    public void processForeignKey() {
-        super.processForeignKey();
-
-        if (m_inverseForeignKey != null) {
-            m_inverseForeignKey.process(getDatabaseTable());
-        }
+    public void processInverseForeignKey(List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+        processForeignKey(m_inverseForeignKey, m_inverseJoinColumns, sourceFields, targetFields);
     }
 
     /**

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -909,6 +910,8 @@ public class ElementCollectionAccessor extends DirectCollectionAccessor implemen
 
         // Add all the joinColumns (reference key fields) to the mapping. Join
         // column validation is performed in the getJoinColumns call.
+        List<DatabaseField> sourceFields = new ArrayList<>();
+        List<DatabaseField> targetFields = new ArrayList<>();
         for (JoinColumnMetadata joinColumn : getJoinColumnsAndValidate(getCollectionTable().getJoinColumns(), getOwningDescriptor())) {
             // Look up the primary key field from the referenced column name.
             DatabaseField pkField = getReferencedField(joinColumn.getReferencedColumnName(), getOwningDescriptor(), MetadataLogger.PK_COLUMN, mapping.isAggregateCollectionMapping());
@@ -925,7 +928,10 @@ public class ElementCollectionAccessor extends DirectCollectionAccessor implemen
             } else {
                 mapping.addTargetForeignKeyField(fkField, pkField);
             }
+            sourceFields.add(fkField);
+            targetFields.add(pkField);
         }
+        getCollectionTable().processForeignKey(sourceFields, targetFields);
 
         if (m_deleteAll != null && mapping.isPrivateOwned()) {
             mapping.setMustDeleteReferenceObjectsOneByOne(! m_deleteAll);

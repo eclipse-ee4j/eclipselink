@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 Sei Syvalta. All rights reserved.
  *
@@ -45,6 +45,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -160,6 +161,9 @@ public class DefaultTableGenerator {
 
     /** Enabled foreign keys declared without name. They get their name once all other foreign keys of the schema are known. */
     private final Map<TableDefinition, List<ForeignKeyConstraint>> unnamedForeignKeys = new LinkedHashMap<>();
+
+    /** Foreign keys declared on further tables with the name of a table definition, such as a join table of two entities. */
+    private final Map<TableDefinition, Map<DatabaseTable, List<ForeignKeyConstraint>>> furtherForeignKeys = new HashMap<>();
 
     /** Foreign keys of mappings without declaration. They are added once all declared ones are known. */
     private final Map<TableDefinition, List<ForeignKeyConstraint>> inferredForeignKeys = new LinkedHashMap<>();
@@ -892,6 +896,9 @@ public class DefaultTableGenerator {
             if (databaseTable.hasIndexes()) {
                 tableDefinition.getIndexes().addAll(databaseTable.getIndexes());
             }
+            if (databaseTable.getCreationType() != null && !databaseTable.getCreationType().isBlank()) {
+                tableDefinition.setCreationPrefix("CREATE " + databaseTable.getCreationType().strip() + " TABLE ");
+            }
             if (databaseTable.getCreationSuffix() !=null){
                 tableDefinition.setCreationSuffix(databaseTable.getCreationSuffix());
             }
@@ -913,6 +920,8 @@ public class DefaultTableGenerator {
             }
 
             tableMap.put(databaseTable.getName(), tableDefinition);
+        } else if (databaseTable != tableDefinition.getTable() && databaseTable.hasForeignKeyConstraints()) {
+            addFurtherForeignKeyDeclarations(tableDefinition, databaseTable);
         }
 
         return tableDefinition;
@@ -952,6 +961,8 @@ public class DefaultTableGenerator {
         resolvedDatabaseField.setNameForComparisons(childField.getNameForComparisons());
 
         resolvedDatabaseField.setCheckConstraints(childField.getCheckConstraints());
+        resolvedDatabaseField.setComment(childField.getComment());
+        resolvedDatabaseField.setOptionalSuffix(childField.getOptionalSuffix());
 
         String columnDef = childField.getColumnDefinition();
         if(columnDef == null || columnDef.trim().isEmpty()) {
@@ -1018,11 +1029,11 @@ public class DefaultTableGenerator {
 
                 fieldDef.setShouldAllowNull(dbField.isNullable());
                 fieldDef.setUnique(dbField.isUnique());
-                if (dbField.getOptionalSuffix() != null) {
+                if (!isEmpty(dbField.getOptionalSuffix())) {
                     fieldDef.setAdditional(dbField.getOptionalSuffix());
                 }
             }
-            if (dbField.getComment() != null) {
+            if (!isEmpty(dbField.getComment())) {
                 fieldDef.setComment(dbField.getComment());
             }
             this.fieldMap.put(dbField, fieldDef);
@@ -1264,9 +1275,8 @@ public class DefaultTableGenerator {
     }
 
     /**
-     * Add the foreign keys declared on the join columns of the table. They replace the inferred ones, unless there is also a
-     * declaration without content, which asks for the inferred ones of the other columns. That needs the columns of each
-     * other declaration to be known.
+     * Add the foreign keys declared on the join columns of the table. They replace the inferred ones of their columns, or all
+     * inferred ones when the columns of a declaration are not known, such as those of one with a definition.
      */
     private void addForeignKeyDeclarations(TableDefinition tableDefinition, DatabaseTable databaseTable) {
         // The inheritance declaration is resolved separately against its join columns.
@@ -1282,13 +1292,44 @@ public class DefaultTableGenerator {
                 addUnnamedForeignKey(tableDefinition, (ForeignKeyConstraint) declaration.clone());
             }
         }
-        boolean inferOthers = declarations.stream().anyMatch(DefaultTableGenerator::isWithoutContent)
+        boolean inferOthers = !declarations.isEmpty()
                 && declarations.stream().allMatch(declaration -> isWithoutContent(declaration) || !declaration.getSourceFields().isEmpty());
         if (inferOthers) {
             tableDefinition.setForeignKeyMap(named);
         } else if (inheritanceKey == null || !declarations.isEmpty()) {
             tableDefinition.setUserDefinedForeignKeyConstraints(named);
         }
+    }
+
+    /**
+     * Add the foreign keys declared for another mapping to the same table, as far as their columns are known.
+     */
+    private void addFurtherForeignKeyDeclarations(TableDefinition tableDefinition, DatabaseTable databaseTable) {
+        Map<DatabaseTable, List<ForeignKeyConstraint>> further = furtherForeignKeys.computeIfAbsent(tableDefinition, key -> new IdentityHashMap<>());
+        if (tableDefinition.hasUserDefinedForeignKeyConstraints || further.containsKey(databaseTable)) {
+            return;
+        }
+        ForeignKeyConstraint inheritanceKey = databaseTable.getPrimaryKeyForeignKey();
+        List<ForeignKeyConstraint> declarations = databaseTable.getForeignKeyConstraints().values().stream()
+                .filter(constraint -> constraint != inheritanceKey && !constraint.getSourceFields().isEmpty()).toList();
+        further.put(databaseTable, declarations);
+        for (ForeignKeyConstraint declaration : declarations) {
+            if (isUnnamed(declaration)) {
+                // One column can't refer to the tables of two entities, so that the first one wins, as without a declaration.
+                if (!hasUnnamedKeyToOtherTable(tableDefinition, declaration)) {
+                    addUnnamedForeignKey(tableDefinition, (ForeignKeyConstraint) declaration.clone());
+                }
+            } else {
+                tableDefinition.getForeignKeyMap().putIfAbsent(declaration.getName(), declaration);
+            }
+        }
+    }
+
+    private boolean hasUnnamedKeyToOtherTable(TableDefinition tableDefinition, ForeignKeyConstraint declaration) {
+        Set<String> columns = getUndelimitedFieldPairs(declaration).keySet();
+        return unnamedForeignKeys.getOrDefault(tableDefinition, List.of()).stream()
+                .anyMatch(existing -> getUndelimitedFieldPairs(existing).keySet().equals(columns)
+                        && (isEmpty(existing.getTargetTable()) || !isSameForeignKey(existing, declaration)));
     }
 
     private void addUnnamedForeignKey(TableDefinition tableDefinition, ForeignKeyConstraint constraint) {
@@ -1315,6 +1356,7 @@ public class DefaultTableGenerator {
         unnamedForeignKeys.forEach((tableDefinition, constraints) -> addUnnamedForeignKeys(tableDefinition, constraints, reservedNames));
         inferredForeignKeys.clear();
         unnamedForeignKeys.clear();
+        furtherForeignKeys.clear();
     }
 
     private void reserveForeignKeyNames(TableDefinition tableDefinition, Set<String> reservedNames) {
@@ -1325,7 +1367,16 @@ public class DefaultTableGenerator {
         Map<String, ForeignKeyConstraint> declared = new LinkedHashMap<>(tableDefinition.getForeignKeyMap());
         List<ForeignKeyConstraint> unnamed = unnamedForeignKeys.getOrDefault(tableDefinition, List.of());
         for (ForeignKeyConstraint constraint : constraints) {
-            if (findSameForeignKey(unnamed, constraint) != null || isDeclaredInDescriptor(tableDefinition, constraint)) {
+            ForeignKeyConstraint unnamedKey = findSameForeignKey(unnamed, constraint);
+            if (unnamedKey != null) {
+                if (isEmpty(unnamedKey.getTargetTable())) {
+                    unnamedKey.setTargetTable(constraint.getTargetTable());
+                }
+                complementDeclaration(unnamedKey, constraint);
+                continue;
+            }
+            if (isDeclaredInDescriptor(tableDefinition, constraint)) {
+                completeNamedForeignKey(tableDefinition, constraint);
                 continue;
             }
             ForeignKeyConstraint namesake = declared.get(constraint.getName());
@@ -1340,9 +1391,36 @@ public class DefaultTableGenerator {
         }
     }
 
+    /**
+     * Replace the named declaration of the inferred foreign key by one with the identifiers, the column order and the delete
+     * action of the inferred one. The declaration itself has only plain names and stays as it is in the descriptor.
+     */
+    private void completeNamedForeignKey(TableDefinition tableDefinition, ForeignKeyConstraint inferred) {
+        for (Map.Entry<String, ForeignKeyConstraint> entry : tableDefinition.getForeignKeyMap().entrySet()) {
+            ForeignKeyConstraint declaration = entry.getValue();
+            if (declaration.disableForeignKey() || !isEmpty(declaration.getForeignKeyDefinition()) || !isSameForeignKey(declaration, inferred)) {
+                continue;
+            }
+            boolean cascade = declaration.shouldCascadeOnDelete()
+                    || (inferred.shouldCascadeOnDelete() && !hasDeleteAction(declaration.getOptions()));
+            if (cascade != declaration.shouldCascadeOnDelete() || !declaration.getSourceFields().equals(inferred.getSourceFields())
+                    || !declaration.getTargetFields().equals(inferred.getTargetFields())
+                    || !declaration.getTargetTable().equals(inferred.getTargetTable())) {
+                ForeignKeyConstraint completed = (ForeignKeyConstraint) declaration.clone();
+                completed.setSourceFields(inferred.getSourceFields());
+                completed.setTargetFields(inferred.getTargetFields());
+                completed.setTargetTable(inferred.getTargetTable());
+                completed.setShouldCascadeOnDelete(cascade);
+                entry.setValue(completed);
+            }
+        }
+    }
+
     private boolean isDeclaredInDescriptor(TableDefinition tableDefinition, ForeignKeyConstraint constraint) {
         DatabaseTable databaseTable = tableDefinition.getTable();
-        return databaseTable.hasForeignKeyConstraints() && databaseTable.getForeignKeyConstraints().values().stream()
+        return (databaseTable.hasForeignKeyConstraints() && databaseTable.getForeignKeyConstraints().values().stream()
+                .anyMatch(declaration -> isSameForeignKey(declaration, constraint)))
+                || furtherForeignKeys.getOrDefault(tableDefinition, Map.of()).values().stream().flatMap(List::stream)
                 .anyMatch(declaration -> isSameForeignKey(declaration, constraint));
     }
 
@@ -1412,10 +1490,15 @@ public class DefaultTableGenerator {
                 .findFirst().orElse(null);
     }
 
+    /**
+     * Returns whether both are on the same columns and refer to the same table. A declaration in a mapped superclass doesn't know
+     * the table of the entity, so that it only has the columns.
+     */
     private boolean isSameForeignKey(ForeignKeyConstraint constraint, ForeignKeyConstraint other) {
         Map<String, String> fieldPairs = getUndelimitedFieldPairs(constraint);
         return !fieldPairs.isEmpty() && fieldPairs.equals(getUndelimitedFieldPairs(other))
-                && getUndelimitedTargetTable(constraint).equals(getUndelimitedTargetTable(other));
+                && (isEmpty(constraint.getTargetTable()) || isEmpty(other.getTargetTable())
+                || getUndelimitedTargetTable(constraint).equals(getUndelimitedTargetTable(other)));
     }
 
     /**
@@ -1425,7 +1508,7 @@ public class DefaultTableGenerator {
     private Map<String, String> getUndelimitedFieldPairs(ForeignKeyConstraint constraint) {
         List<String> sourceFields = constraint.getSourceFields();
         List<String> targetFields = constraint.getTargetFields();
-        if (constraint.getTargetTable() == null || sourceFields.size() != targetFields.size()) {
+        if (sourceFields.size() != targetFields.size()) {
             return Map.of();
         }
         Map<String, String> fieldPairs = new LinkedHashMap<>();
@@ -1684,6 +1767,9 @@ public class DefaultTableGenerator {
 
                     UniqueKeyConstraint uniqueKey =
                             sourceTableDef.buildUniqueKeyConstraint(name, uniqueConstraint, serialNumber, databasePlatform);
+                    if (sourceTableDef.getTable() != null) {
+                        uniqueKey.setOptions(sourceTableDef.getTable().getUniqueConstraintOptions(name, uniqueConstraint));
+                    }
                     if (name == null || name.isEmpty()) {
                         unnamedUniqueKeys.put(uniqueKey, sourceTableDef);
                     }

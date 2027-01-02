@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -164,8 +164,8 @@ public abstract class MetadataColumn extends ORMetadata {
         //use the following method to manage delimited or case insensitive defaults
         setFieldName(databaseField, m_name == null ? "" : m_name);
         databaseField.setColumnDefinition(m_columnDefinition == null ? "" : m_columnDefinition);
-        databaseField.setComment(m_comment);
-        databaseField.setOptionalSuffix(m_options);
+        databaseField.setComment(toSingleLineComment(m_comment));
+        databaseField.setOptionalSuffix(toSingleLine(m_options));
         databaseField.setCheckConstraints(m_checkConstraints.stream().map(CheckConstraintMetadata::buildCheckConstraint).toList());
 
         return databaseField;

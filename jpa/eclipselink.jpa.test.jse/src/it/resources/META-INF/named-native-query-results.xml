@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+    <package>org.eclipse.persistence.jpa.test.query</package>
+    <named-native-query name="Item.entity">
+        <query>SELECT ID AS ITEM_ID, NAME AS ITEM_NAME FROM NNQR_ITEM</query>
+        <entity-result entity-class="TestNamedNativeQueryResultsInMappingFile$Item">
+            <field-result name="id" column="ITEM_ID"/>
+            <field-result name="name" column="ITEM_NAME"/>
+        </entity-result>
+    </named-native-query>
+    <named-native-query name="Item.constructor">
+        <query>SELECT ID AS ITEM_ID, NAME AS ITEM_NAME FROM NNQR_ITEM</query>
+        <constructor-result target-class="TestNamedNativeQueryResultsInMappingFile$Summary">
+            <column name="ITEM_NAME"/>
+            <column name="ITEM_ID" class="int"/>
+        </constructor-result>
+    </named-native-query>
+    <named-native-query name="Item.column">
+        <query>SELECT ID AS ITEM_ID, NAME AS ITEM_NAME FROM NNQR_ITEM</query>
+        <column-result name="ITEM_NAME"/>
+    </named-native-query>
+    <named-native-query name="Item.all">
+        <query>SELECT ID AS ITEM_ID, NAME AS ITEM_NAME FROM NNQR_ITEM</query>
+        <entity-result entity-class="TestNamedNativeQueryResultsInMappingFile$Item">
+            <field-result name="id" column="ITEM_ID"/>
+            <field-result name="name" column="ITEM_NAME"/>
+        </entity-result>
+        <constructor-result target-class="TestNamedNativeQueryResultsInMappingFile$Summary">
+            <column name="ITEM_NAME"/>
+            <column name="ITEM_ID" class="int"/>
+        </constructor-result>
+        <column-result name="ITEM_NAME"/>
+    </named-native-query>
+    <entity class="TestNamedNativeQueryResultsInMappingFile$Item" access="FIELD">
+        <table name="NNQR_ITEM"/>
+        <attributes>
+            <id name="id"/>
+            <basic name="name"/>
+        </attributes>
+    </entity>
+</entity-mappings>

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaJoinColumnForeignKeys$XmlSource" access="FIELD">
+        <table name="XJFK_SOURCE"/>
+        <secondary-table name="XJFK_SECOND">
+            <primary-key-join-column name="SECOND_ID">
+                <foreign-key name="XJFK_SECOND_KEY"/>
+            </primary-key-join-column>
+        </secondary-table>
+        <attributes>
+            <id name="id"/>
+            <basic name="note">
+                <column name="NOTE" table="XJFK_SECOND"/>
+            </basic>
+            <many-to-one name="named">
+                <join-column name="NAMED_ID">
+                    <foreign-key name="XJFK_NAMED"/>
+                </join-column>
+            </many-to-one>
+            <many-to-one name="plain">
+                <join-column name="PLAIN_ID"/>
+            </many-to-one>
+            <many-to-many name="joined">
+                <join-table name="XJFK_JOINED">
+                    <join-column name="&quot;OWN_ID&quot;">
+                        <foreign-key name="XJFK_OWN"/>
+                    </join-column>
+                    <inverse-join-column name="INVERSE_ID">
+                        <foreign-key name="XJFK_IGNORED"/>
+                    </inverse-join-column>
+                    <inverse-foreign-key name="XJFK_INVERSE"/>
+                </join-table>
+            </many-to-many>
+            <many-to-many name="half">
+                <join-table name="XJFK_HALF">
+                    <join-column name="HALF_ID">
+                        <foreign-key constraint-mode="NO_CONSTRAINT"/>
+                    </join-column>
+                    <inverse-join-column name="HALF_INVERSE_ID"/>
+                </join-table>
+            </many-to-many>
+            <element-collection name="items">
+                <map-key-join-column name="MAP_KEY_ID">
+                    <foreign-key name="XJFK_MAP_KEY"/>
+                </map-key-join-column>
+                <column name="ITEM"/>
+                <collection-table name="XJFK_ITEMS">
+                    <join-column name="ITEM_ID">
+                        <foreign-key name="XJFK_ITEM" options="/* O item */"/>
+                    </join-column>
+                </collection-table>
+            </element-collection>
+        </attributes>
+    </entity>
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaJoinColumnForeignKeys$XmlTarget" access="FIELD">
+        <table name="XJFK_TARGET"/>
+        <attributes>
+            <id name="id"/>
+        </attributes>
+    </entity>
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaJoinColumnForeignKeys$XmlDetail" access="FIELD">
+        <table name="XJFK_DETAIL"/>
+        <attributes>
+            <id name="id"/>
+            <one-to-one name="target" optional="false">
+                <primary-key-join-column>
+                    <foreign-key name="XJFK_DETAIL_KEY"/>
+                </primary-key-join-column>
+            </one-to-one>
+        </attributes>
+    </entity>
+</entity-mappings>

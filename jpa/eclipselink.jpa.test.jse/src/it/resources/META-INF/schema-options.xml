@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0 which is available at
+    http://www.eclipse.org/legal/epl-2.0,
+    or the Eclipse Distribution License v. 1.0 which is available at
+    http://www.eclipse.org/org/documents/edl-v10.php.
+
+    SPDX-License-Identifier: EPL-2.0 OR BSD-3-Clause
+-->
+<entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaOptions$XmlMain" access="FIELD">
+        <table name="XOPT_MAIN" options="/* O table */">
+            <comment>C table</comment>
+            <unique-constraint name="XOPT_UNQ" options="/* O unique */">
+                <column-name>TITLE</column-name>
+                <column-name>CODE</column-name>
+            </unique-constraint>
+            <index name="XOPT_IDX" column-list="CODE" options="/* O index */"/>
+            <check-constraint constraint="CODE >= 0" options="/* O check */"/>
+        </table>
+        <secondary-table name="XOPT_SECOND" options="/* O secondary */">
+            <comment>C secondary</comment>
+            <primary-key-join-column name="SECOND_ID" options="/* O key column */"/>
+        </secondary-table>
+        <inheritance strategy="SINGLE_TABLE"/>
+        <discriminator-column name="KIND" options="/* O discriminator */"/>
+        <attributes>
+            <id name="id">
+                <generated-value strategy="SEQUENCE" generator="XOPT_SEQUENCE"/>
+                <sequence-generator name="XOPT_SEQUENCE" sequence-name="XOPT_SEQ" options="/* O sequence */"/>
+            </id>
+            <basic name="title">
+                <column name="TITLE" nullable="false" options="/* O column */">
+                    <comment>C column</comment>
+                </column>
+            </basic>
+            <basic name="code"/>
+            <basic name="changed">
+                <column name="CHANGED" second-precision="3"/>
+            </basic>
+            <basic name="note">
+                <column name="NOTE" table="XOPT_SECOND">
+                    <comment>
+                        C note
+                        in two lines
+                    </comment>
+                </column>
+            </basic>
+            <many-to-one name="target">
+                <join-column name="TARGET_ID" options="/* O join column */">
+                    <comment>C join column</comment>
+                </join-column>
+                <foreign-key name="XOPT_FK" options="/* O foreign key */"/>
+            </many-to-one>
+            <many-to-many name="links">
+                <order-column name="LINK_POS" options="/* O order */"/>
+                <join-table name="XOPT_JOINED" options="/* O joined */">
+                    <comment>C joined</comment>
+                    <join-column name="SOURCE_ID" options="/* O source */">
+                        <comment>C source</comment>
+                    </join-column>
+                    <inverse-join-column name="LINK_ID" options="/* O link */">
+                        <comment>C link</comment>
+                    </inverse-join-column>
+                </join-table>
+            </many-to-many>
+            <element-collection name="scores">
+                <map-key-column name="SCORE_KEY" options="/* O map key */"/>
+                <column name="SCORE"/>
+                <collection-table name="XOPT_SCORES" options="/* O collection */">
+                    <join-column name="OWNER_ID" options="/* O owner */">
+                        <comment>C owner</comment>
+                    </join-column>
+                </collection-table>
+            </element-collection>
+            <element-collection name="rates">
+                <map-key-join-column name="RATE_KEY" options="/* O map key join */"/>
+                <column name="RATE"/>
+                <collection-table name="XOPT_RATES"/>
+            </element-collection>
+        </attributes>
+    </entity>
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaOptions$XmlTarget" access="FIELD">
+        <table name="XOPT_TARGET"/>
+        <attributes>
+            <id name="id"/>
+        </attributes>
+    </entity>
+    <entity class="org.eclipse.persistence.jpa.test.ddl.TestSchemaOptions$XmlCounted" access="FIELD">
+        <table name="XOPT_COUNTED"/>
+        <attributes>
+            <id name="id">
+                <generated-value strategy="TABLE" generator="XOPT_GENERATOR"/>
+                <table-generator name="XOPT_GENERATOR" table="XOPT_GEN" options="/* O generator */"/>
+            </id>
+        </attributes>
+    </entity>
+</entity-mappings>

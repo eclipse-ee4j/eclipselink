@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -62,6 +62,8 @@ public class IndexMetadata extends ORMetadata {
     private String m_table;
     private String m_columnList;
     private String m_options;
+    private String m_type;
+    private String m_using;
 
     private List<String> m_columnNames = new ArrayList<>();
 
@@ -86,6 +88,8 @@ public class IndexMetadata extends ORMetadata {
         m_unique = index.getAttributeBooleanDefaultFalse("unique");
         m_columnList = index.getAttributeString("columnList");
         m_options = index.getAttributeString("options");
+        m_type = index.getAttributeString("type");
+        m_using = index.getAttributeString("using");
 
         for (Object columnName : index.getAttributeArray("columnNames")) {
             m_columnNames.add((String) columnName);
@@ -127,6 +131,14 @@ public class IndexMetadata extends ORMetadata {
                 return false;
             }
 
+            if (! valuesMatch(m_type, index.getType())) {
+                return false;
+            }
+
+            if (! valuesMatch(m_using, index.getUsing())) {
+                return false;
+            }
+
             return m_columnNames.equals(index.getColumnNames());
         }
 
@@ -144,6 +156,8 @@ public class IndexMetadata extends ORMetadata {
         result = 31 * result + (m_columnList != null ? m_columnList.hashCode() : 0);
         result = 31 * result + (m_columnNames != null ? m_columnNames.hashCode() : 0);
         result = 31 * result + (m_options != null ? m_options.hashCode() : 0);
+        result = 31 * result + (m_type != null ? m_type.hashCode() : 0);
+        result = 31 * result + (m_using != null ? m_using.hashCode() : 0);
         return result;
     }
 
@@ -223,8 +237,24 @@ public class IndexMetadata extends ORMetadata {
      * INTERNAL:
      * Used for OX mapping.
      */
+    public String getType() {
+        return m_type;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
     public Boolean getUnique() {
         return m_unique;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public String getUsing() {
+        return m_using;
     }
 
     /**
@@ -262,6 +292,11 @@ public class IndexMetadata extends ORMetadata {
 
         // Process the unique value.
         indexDefinition.setIsUnique(isUnique());
+
+        // Process the type, the indexing method and the options.
+        indexDefinition.setType(toSingleLine(m_type));
+        indexDefinition.setUsing(toSingleLine(m_using));
+        indexDefinition.setOptions(toSingleLine(m_options));
 
         // Add the index definition to the table provided.
         indexDefinition.setQualifier(table.getTableQualifier());
@@ -303,6 +338,11 @@ public class IndexMetadata extends ORMetadata {
 
         // Process the unique value.
         indexDefinition.setIsUnique(isUnique());
+
+        // Process the type, the indexing method and the options.
+        indexDefinition.setType(toSingleLine(m_type));
+        indexDefinition.setUsing(toSingleLine(m_using));
+        indexDefinition.setOptions(toSingleLine(m_options));
 
         // Process table value.
         if (m_table == null || m_table.isEmpty()) {
@@ -417,7 +457,23 @@ public class IndexMetadata extends ORMetadata {
      * INTERNAL:
      * Used for OX mapping.
      */
+    public void setType(String type) {
+        m_type = type;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
     public void setUnique(Boolean unique) {
         m_unique = unique;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public void setUsing(String using) {
+        m_using = using;
     }
 }

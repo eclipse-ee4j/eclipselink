@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -14,6 +14,8 @@ package org.eclipse.persistence.tools.schemaframework;
 
 import java.io.IOException;
 import java.io.Writer;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -198,7 +200,8 @@ public interface DDLPlatform {
 
     /**
      * INTERNAL:
-     * Override this method with the platform's CREATE INDEX statement.
+     * Override this method with the platform's CREATE INDEX statement. An index with a type or an indexing method doesn't use
+     * it, see {@link #buildCreateIndex(IndexDefinition)}.
      *
      * @param fullTableName qualified name of the table the index is to be created on
      * @param indexName     name of the index
@@ -223,6 +226,45 @@ public interface DDLPlatform {
         }
         queryString.append(")");
         return queryString.toString();
+    }
+
+    /**
+     * INTERNAL:
+     * Return the CREATE INDEX statement of the index, without its options. The type and the indexing method are native SQL
+     * and not checked, a database that does not support them refuses the statement.
+     */
+    default String buildCreateIndex(IndexDefinition index) {
+        String type = index.getType() == null ? "" : index.getType().strip();
+        String using = index.getUsing() == null ? "" : index.getUsing().strip();
+        String[] columnNames = index.getFields().toArray(new String[0]);
+        if (type.isEmpty() && using.isEmpty()) {
+            return buildCreateIndex(index.getTargetTable(), index.getName(), index.getQualifier(), index.isUnique(), columnNames);
+        }
+        StringBuilder queryString = new StringBuilder("CREATE ");
+        // The type can contain the keyword already.
+        if (index.isUnique() && !List.of(type.toUpperCase(Locale.ROOT).split("\\s+")).contains("UNIQUE")) {
+            queryString.append("UNIQUE ");
+        }
+        if (!type.isEmpty()) {
+            queryString.append(type).append(" ");
+        }
+        queryString.append("INDEX ");
+        if (!index.getQualifier().isEmpty()) {
+            queryString.append(index.getQualifier()).append(".");
+        }
+        queryString.append(index.getName()).append(" ON ").append(index.getTargetTable());
+        String columns = " (" + String.join(", ", columnNames) + ")";
+        String usingClause = using.isEmpty() ? "" : " USING " + using;
+        queryString.append(shouldPrintIndexUsingAfterColumns() ? columns + usingClause : usingClause + columns);
+        return queryString.toString();
+    }
+
+    /**
+     * INTERNAL:
+     * Return true if the USING clause of a CREATE INDEX statement follows the columns instead of the table name.
+     */
+    default boolean shouldPrintIndexUsingAfterColumns() {
+        return false;
     }
 
     /**

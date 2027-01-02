@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -26,7 +27,11 @@ package org.eclipse.persistence.internal.jpa.metadata.columns;
 
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
+import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
+import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
+
+import java.util.List;
 
 /**
  * INTERNAL:
@@ -44,12 +49,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataA
  * @since EclipseLink 1.2
  */
 public abstract class RelationalColumnMetadata extends MetadataColumn {
-    // NOTE: The foreign key metadata is currently not mapped in the join-column
-    // XML element, rather it is mapped as a separate element in a sequence with
-    // it. Therefore, this element is only populated through annotation
-    // processing right now, BUT this should be made available from our
-    // eclipselink-orm.xml and therefore maintaining a better annotation/xml
-    // mirror which was unfortunately not followed with JPA 2.1.
+    // XML can also have the foreign key next to the join columns, that one takes precedence.
     private ForeignKeyMetadata m_foreignKey;
 
     private String m_referencedColumnName;
@@ -155,10 +155,29 @@ public abstract class RelationalColumnMetadata extends MetadataColumn {
 
     /**
      * INTERNAL:
+     * Return the foreign key to use for the columns: the one declared next to them, otherwise the one of the single column.
+     */
+    public static ForeignKeyMetadata getForeignKey(ForeignKeyMetadata declared, List<? extends RelationalColumnMetadata> columns) {
+        return declared == null && columns.size() == 1 ? columns.get(0).getForeignKey() : declared;
+    }
+
+    /**
+     * INTERNAL:
      * Return true if a foreign key has been defined on this column.
      */
     public boolean hasForeignKey() {
         return m_foreignKey != null;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    @Override
+    public void initXMLObject(MetadataAccessibleObject accessibleObject, XMLEntityMappings entityMappings) {
+        super.initXMLObject(accessibleObject, entityMappings);
+
+        // Initialize single objects.
+        initXMLObject(m_foreignKey, accessibleObject);
     }
 
     /**

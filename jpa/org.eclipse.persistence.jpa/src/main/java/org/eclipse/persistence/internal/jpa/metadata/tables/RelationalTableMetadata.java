@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2013, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -22,11 +23,13 @@ package org.eclipse.persistence.internal.jpa.metadata.tables;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.columns.ForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.JoinColumnMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.columns.RelationalColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 
 /**
@@ -143,12 +146,20 @@ public class RelationalTableMetadata extends TableMetadata {
 
     /**
      * INTERNAL:
-     * Process any foreign key specification for this table.
+     * Process any foreign key specification of the join columns. The key fields are those of the mapping.
      */
-    @Override
-    public void processForeignKey() {
-        if (m_foreignKey != null) {
-            m_foreignKey.process(getDatabaseTable());
+    public void processForeignKey(List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+        processForeignKey(m_foreignKey, m_joinColumns, sourceFields, targetFields);
+    }
+
+    /**
+     * INTERNAL:
+     */
+    protected void processForeignKey(ForeignKeyMetadata declared, List<? extends RelationalColumnMetadata> columns,
+            List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+        ForeignKeyMetadata foreignKey = RelationalColumnMetadata.getForeignKey(declared, columns);
+        if (foreignKey != null) {
+            foreignKey.process(getDatabaseTable(), sourceFields, targetFields);
         }
     }
 
