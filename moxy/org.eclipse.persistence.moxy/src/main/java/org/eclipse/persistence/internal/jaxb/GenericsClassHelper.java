@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2014, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -87,6 +88,11 @@ public class GenericsClassHelper {
                     ClassTypePair ctp = resolveTypeVariable(p.concreteClass, p.declaringClass, (TypeVariable) a);
                     if (null != ctp) {
                         ras[i] = ctp.t;
+                    }
+                } else if (a instanceof GenericArrayType array && array.getGenericComponentType() instanceof TypeVariable<?> component) {
+                    ClassTypePair ctp = resolveTypeVariable(p.concreteClass, p.declaringClass, component);
+                    if (null != ctp && ctp.t instanceof Class<?> componentClass) {
+                        ras[i] = getArrayClass(componentClass);
                     }
                 }
             }

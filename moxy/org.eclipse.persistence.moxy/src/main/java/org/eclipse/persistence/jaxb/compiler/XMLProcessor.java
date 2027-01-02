@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -233,6 +234,12 @@ public class XMLProcessor {
                 for (JavaType javaType : jTypes.getJavaType()) {
                     TypeInfo info = typeInfoMap.get(getQualifiedJavaTypeName(javaType.getName(), packageName));
 
+                    if (info == null) {
+                        // built-in types, such as the ones in java.time, have no TypeInfo, only their adapter is used
+                        processBuiltInType(javaType, packageName);
+                        continue;
+                    }
+
                     // package/class override order:
                     // 1 - xml class-level
                     // 2 - java object class-level
@@ -423,7 +430,10 @@ public class XMLProcessor {
                     nsInfo = packageInfo.getNamespaceInfo();
                 }
                 for (JavaType javaType : jTypes.getJavaType()) {
-                    processJavaType(javaType, typeInfosForPackage.get(getQualifiedJavaTypeName(javaType.getName(), packageName)), nsInfo);
+                    TypeInfo typeInfo = typeInfosForPackage.get(getQualifiedJavaTypeName(javaType.getName(), packageName));
+                    if (typeInfo != null) {
+                        processJavaType(javaType, typeInfo, nsInfo);
+                    }
                 }
             }
             // remove the entry for this package from the map
@@ -488,6 +498,25 @@ public class XMLProcessor {
          }
          return transformer;
 
+    }
+
+    /**
+     * Process a java-type of a class without a TypeInfo. Its adapter is applied to the properties
+     * of this type, like the adapter of any other class.
+     */
+    private void processBuiltInType(JavaType javaType, String packageName) {
+        XmlJavaTypeAdapter adapter = javaType.getXmlJavaTypeAdapter();
+        if (adapter == null) {
+            return;
+        }
+        Helper helper = aProcessor.getHelper();
+        JavaClass javaClass = jModelInput.getJavaModel().getClass(getQualifiedJavaTypeName(javaType.getName(), packageName));
+        if (javaClass.isArray() || helper.isCollectionType(javaClass) || helper.isMapType(javaClass)) {
+            // adapters are looked up by the type of the elements, so this one would never be used
+            getLogger().logWarning(JAXBMetadataLogger.INVALID_TYPE_ADAPTER, new Object[] { adapter.getValue(), javaClass.getQualifiedName() });
+            return;
+        }
+        aProcessor.addBuiltInTypeAdapter(javaClass, adapter);
     }
 
     /**
@@ -1993,11 +2022,9 @@ public class XMLProcessor {
         }
         JavaClass type = prop.getActualType();
         //if a class level adapter is present on the target class, set it
-        TypeInfo targetInfo = aProcessor.getTypeInfos().get(type.getQualifiedName());
-        if(targetInfo != null) {
-            if(targetInfo.getXmlJavaTypeAdapter() != null) {
-                prop.setXmlJavaTypeAdapter(targetInfo.getXmlJavaTypeAdapter());
-            }
+        XmlJavaTypeAdapter classLevelAdapter = aProcessor.getClassLevelAdapter(type);
+        if(classLevelAdapter != null) {
+            prop.setXmlJavaTypeAdapter(classLevelAdapter);
         }
 
         //check for package level adapter. Don't overwrite class level

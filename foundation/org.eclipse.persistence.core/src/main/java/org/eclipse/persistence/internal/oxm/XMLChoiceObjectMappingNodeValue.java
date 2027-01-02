@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -71,7 +72,9 @@ public class XMLChoiceObjectMappingNodeValue extends MappingNodeValue {
             Field field = (Field) xmlChoiceMapping.getClassToFieldMappings().get(entry.getKey());
             if(field != null && field.equals(this.xmlField)) {
                 Mapping mappingForClass = entry.getValue();
-                if(mappingForClass != xmlMapping) {
+                Object fieldForMapping = mappingForClass.getField();
+                //the mapping can belong to another choice, whose converter converts to this class
+                if(mappingForClass != xmlMapping && (fieldForMapping == null || fieldForMapping.equals(this.xmlField))) {
                     if(this.choiceElementNodeValues == null) {
                         choiceElementNodeValues = new HashMap<>();
                     }

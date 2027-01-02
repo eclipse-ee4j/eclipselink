@@ -1,0 +1,10 @@
+{
+    "item": {
+        "first-text": "plain",
+        "second-code": "C2",
+        "a-code": ["C3"],
+        "a-text": ["a"],
+        "b-text": ["b"],
+        "b-code": ["C4"]
+    }
+}

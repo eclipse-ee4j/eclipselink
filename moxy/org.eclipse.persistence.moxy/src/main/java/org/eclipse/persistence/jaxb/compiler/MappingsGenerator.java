@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -41,6 +42,7 @@ import jakarta.xml.bind.annotation.XmlTransient;
 import jakarta.xml.bind.annotation.XmlValue;
 import jakarta.xml.bind.annotation.adapters.CollapsedStringAdapter;
 import jakarta.xml.bind.annotation.adapters.NormalizedStringAdapter;
+import jakarta.xml.bind.annotation.adapters.XmlAdapter;
 
 import org.eclipse.persistence.Version;
 import org.eclipse.persistence.asm.ClassWriter;
@@ -68,6 +70,8 @@ import org.eclipse.persistence.internal.jaxb.AccessorFactoryWrapper;
 import org.eclipse.persistence.internal.jaxb.CustomAccessorAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.DefaultElementConverter;
 import org.eclipse.persistence.internal.jaxb.DomHandlerConverter;
+import org.eclipse.persistence.internal.jaxb.GenericsClassHelper;
+import org.eclipse.persistence.internal.jaxb.InheritedSetMethodAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.JAXBElementConverter;
 import org.eclipse.persistence.internal.jaxb.JAXBElementRootConverter;
 import org.eclipse.persistence.internal.jaxb.JAXBSetMethodAttributeAccessor;
@@ -77,11 +81,13 @@ import org.eclipse.persistence.internal.jaxb.WrappedValue;
 import org.eclipse.persistence.internal.jaxb.XMLJavaTypeConverter;
 import org.eclipse.persistence.internal.jaxb.many.JAXBArrayAttributeAccessor;
 import org.eclipse.persistence.internal.jaxb.many.ManyValue;
+import org.eclipse.persistence.internal.jaxb.many.MapEntry;
 import org.eclipse.persistence.internal.jaxb.many.MapValue;
 import org.eclipse.persistence.internal.jaxb.many.MapValueAttributeAccessor;
 import org.eclipse.persistence.internal.localization.JAXBLocalization;
 import org.eclipse.persistence.internal.oxm.Constants;
 import org.eclipse.persistence.internal.oxm.NamespaceResolver;
+import org.eclipse.persistence.internal.oxm.QNameInheritancePolicy;
 import org.eclipse.persistence.internal.oxm.XMLConversionManager;
 import org.eclipse.persistence.internal.oxm.mappings.AnyAttributeMapping;
 import org.eclipse.persistence.internal.oxm.mappings.AnyCollectionMapping;
@@ -116,6 +122,7 @@ import org.eclipse.persistence.jaxb.javamodel.Helper;
 import org.eclipse.persistence.jaxb.javamodel.JavaClass;
 import org.eclipse.persistence.jaxb.javamodel.JavaField;
 import org.eclipse.persistence.jaxb.javamodel.JavaMethod;
+import org.eclipse.persistence.jaxb.javamodel.reflection.JavaClassImpl;
 import org.eclipse.persistence.jaxb.xmlmodel.XmlAbstractNullPolicy;
 import org.eclipse.persistence.jaxb.xmlmodel.XmlElementWrapper;
 import org.eclipse.persistence.jaxb.xmlmodel.XmlIsSetNullPolicy;
@@ -621,6 +628,25 @@ public class MappingsGenerator {
         info.setDescriptor(xmlDescriptor);
     }
 
+    /**
+     * Return true if the adapter of an array property converts the items, false if it converts the array.
+     */
+    private boolean isItemAdapter(JavaClass adapterClass) {
+        if (adapterClass instanceof JavaClassImpl adapterClassImpl) {
+            java.lang.reflect.Type[] arguments = GenericsClassHelper.getParameterizedTypeArguments(adapterClassImpl.getJavaClass(), XmlAdapter.class);
+            if (arguments != null && arguments[1] != null) {
+                return !(arguments[1] instanceof java.lang.reflect.GenericArrayType || arguments[1] instanceof Class<?> boundType && boundType.isArray());
+            }
+        }
+        for (Object next : adapterClass.getMethods()) {
+            JavaMethod method = (JavaMethod) next;
+            if (!method.isBridge() && method.getName().equals("marshal") && method.getParameterTypes().length == 1) {
+                return !method.getParameterTypes()[0].isArray();
+            }
+        }
+        return false;
+    }
+
     private void setSchemaContext(Descriptor desc, TypeInfo info) {
         XMLSchemaClassPathReference schemaRef = new XMLSchemaClassPathReference();
         if (info.getClassNamespace() == null || info.getClassNamespace().isEmpty()) {
@@ -687,7 +713,9 @@ public class MappingsGenerator {
                 }
             } else if (typeInfo.containsKey(valueType.getQualifiedName())) {
                 TypeInfo reference = typeInfo.get(valueType.getQualifiedName());
-                if (helper.isCollectionType(property.getType())) {
+                // the adapter of a map entry always converts the items of an array, the adapter of a
+                // property can convert the array itself
+                if (isArray && (areEquals(descriptorJavaClass, MapEntry.class) || isItemAdapter(adapterClass)) || helper.isCollectionType(property.getType())) {
                     if (reference.isEnumerationType()) {
                         mapping = generateEnumCollectionMapping(property, descriptor, namespaceInfo, (EnumTypeInfo) reference);
                         XMLJavaTypeConverter converter = new XMLJavaTypeConverter(adapterClass.getQualifiedName());
@@ -1111,22 +1139,24 @@ public class MappingsGenerator {
         initializeXMLMapping(mapping, property);
 
         boolean isIdRef = property.isXmlIdRef();
+        Set<String> originalTypes = new HashSet<>();
         Iterator<Property> choiceProperties = property.getChoiceProperties().iterator();
         while (choiceProperties.hasNext()) {
             Property next = choiceProperties.next();
             JavaClass type = next.getType();
-            JavaClass originalType = next.getType();
-            Converter converter = null;
+            JavaClass originalType = next.getOriginalType();
+            XMLJavaTypeConverter converter = null;
             TypeInfo info = typeInfo.get(type.getName());
-            if(info != null){
-                XmlJavaTypeAdapter adapter = info.getXmlJavaTypeAdapter();
-                if(adapter != null){
-                    String adapterValue = adapter.getValue();
-                    JavaClass adapterClass = helper.getJavaClass(adapterValue);
-                    JavaClass theClass = CompilerHelper.getTypeFromAdapterClass(adapterClass, helper);
-                    type = theClass;
-                    converter = new XMLJavaTypeConverter(adapterClass.getQualifiedName());
-                }
+            XmlJavaTypeAdapter adapter = next.getXmlJavaTypeAdapter();
+            if(adapter == null && info != null){
+                adapter = info.getXmlJavaTypeAdapter();
+            }
+            if(adapter != null){
+                String adapterValue = adapter.getValue();
+                JavaClass adapterClass = helper.getJavaClass(adapterValue);
+                JavaClass theClass = CompilerHelper.getTypeFromAdapterClass(adapterClass, helper);
+                type = theClass;
+                converter = new XMLJavaTypeConverter(adapterClass.getQualifiedName());
             }
             if (next.getXmlJoinNodes() != null) {
                 // handle XmlJoinNodes
@@ -1161,8 +1191,15 @@ public class MappingsGenerator {
                     xpath = (XMLField) getXPathForField(next, namespace, (!(this.typeInfo.containsKey(type.getQualifiedName()))) || next.isMtomAttachment() || type.isEnum(), false);
                 }
                 mapping.addChoiceElement(xpath, type.getQualifiedName());
-                if(!originalType.getQualifiedName().equals(type.getQualifiedName())) {
-                    mapping.getClassNameToFieldMappings().putIfAbsent(originalType.getQualifiedName(), xpath);
+                if(originalTypes.add(originalType.getQualifiedName())) {
+                    // the type of a choice takes precedence over the type an adapter converts to
+                    mapping.getClassNameToFieldMappings().put(originalType.getQualifiedName(), xpath);
+                }
+                if(converter != null) {
+                    TypeInfo adaptedInfo = typeInfo.get(type.getQualifiedName());
+                    if (adaptedInfo != null && adaptedInfo.isEnumerationType()) {
+                        converter.setNestedConverter(buildJAXBEnumTypeConverter(mapping, (EnumTypeInfo) adaptedInfo));
+                    }
                     mapping.addConverter(xpath, converter);
                 }
                 XMLMapping nestedMapping = mapping.getChoiceElementMappings().get(xpath);
@@ -1212,23 +1249,25 @@ public class MappingsGenerator {
         }
 
         boolean isIdRef = property.isXmlIdRef();
+        Set<String> originalTypes = new HashSet<>();
         Iterator<Property> choiceProperties = property.getChoiceProperties().iterator();
         while (choiceProperties.hasNext()) {
             Property next = choiceProperties.next();
             JavaClass type = next.getType();
-            JavaClass originalType = next.getType();
-            Converter converter = null;
+            JavaClass originalType = next.getOriginalType();
+            XMLJavaTypeConverter converter = null;
             Field xmlField = null;
             TypeInfo info = typeInfo.get(type.getName());
-            if(info != null){
-                XmlJavaTypeAdapter adapter = info.getXmlJavaTypeAdapter();
-                if(adapter != null){
-                    String adapterValue = adapter.getValue();
-                    JavaClass adapterClass = helper.getJavaClass(adapterValue);
-                    JavaClass theClass = CompilerHelper.getTypeFromAdapterClass(adapterClass, helper);
-                    type = theClass;
-                    converter = new XMLJavaTypeConverter(adapterClass.getQualifiedName());
-                }
+            XmlJavaTypeAdapter adapter = next.getXmlJavaTypeAdapter();
+            if(adapter == null && info != null){
+                adapter = info.getXmlJavaTypeAdapter();
+            }
+            if(adapter != null){
+                String adapterValue = adapter.getValue();
+                JavaClass adapterClass = helper.getJavaClass(adapterValue);
+                JavaClass theClass = CompilerHelper.getTypeFromAdapterClass(adapterClass, helper);
+                type = theClass;
+                converter = new XMLJavaTypeConverter(adapterClass.getQualifiedName());
             }
 
             if (next.getXmlJoinNodes() != null) {
@@ -1265,8 +1304,15 @@ public class MappingsGenerator {
                 }
                 xmlField = xpath;
                 mapping.addChoiceElement(xpath.getName(), type.getQualifiedName());
-                if(!originalType.getQualifiedName().equals(type.getQualifiedName())) {
-                    mapping.getClassNameToFieldMappings().putIfAbsent(originalType.getQualifiedName(), xpath);
+                if(originalTypes.add(originalType.getQualifiedName())) {
+                    // the type of a choice takes precedence over the type an adapter converts to
+                    mapping.getClassNameToFieldMappings().put(originalType.getQualifiedName(), xpath);
+                }
+                if(converter != null) {
+                    TypeInfo adaptedInfo = typeInfo.get(type.getQualifiedName());
+                    if (adaptedInfo != null && adaptedInfo.isEnumerationType()) {
+                        converter.setNestedConverter(buildJAXBEnumTypeConverter(mapping, (EnumTypeInfo) adaptedInfo));
+                    }
                     mapping.addConverter(xpath, converter);
                 }
 
@@ -1938,7 +1984,7 @@ public class MappingsGenerator {
     }
 
 
-    private Class<?> generateMapEntryClassAndDescriptor(Property property, NamespaceResolver nr){
+    private Class<?> generateMapEntryClassAndDescriptor(Property property, NamespaceResolver nr, NamespaceInfo namespaceInfo){
         JavaClass keyType = property.getKeyType();
         JavaClass valueType = property.getValueType();
         if(keyType == null){
@@ -1959,8 +2005,8 @@ public class MappingsGenerator {
             Descriptor desc = new XMLDescriptor();
             desc.setJavaClass(generatedClass);
 
-            desc.addMapping((CoreMapping)generateMappingForType(keyType, Property.DEFAULT_KEY_NAME));
-            desc.addMapping((CoreMapping)generateMappingForType(valueType, Property.DEFAULT_VALUE_NAME));
+            desc.addMapping((CoreMapping)generateMapEntryMapping(property.getAdaptedKey(), keyType, Property.DEFAULT_KEY_NAME, desc, namespaceInfo));
+            desc.addMapping((CoreMapping)generateMapEntryMapping(property.getAdaptedValue(), valueType, Property.DEFAULT_VALUE_NAME, desc, namespaceInfo));
             desc.setNamespaceResolver(nr);
             project.addDescriptor((CoreDescriptor)desc);
         }
@@ -1972,21 +2018,15 @@ public class MappingsGenerator {
         ClassWriter cw = new EclipseLinkASMClassWriter();
 
         String qualifiedInternalClassName = className.replace('.', '/');
-        String qualifiedInternalKeyClassName = keyType.replace('.', '/');
-        String qualifiedInternalValueClassName = valueType.replace('.', '/');
+        String keyDescriptor = getDescriptor(keyType);
+        String valueDescriptor = getDescriptor(valueType);
 
-        String valuePrefix = "L"; // non-array type
-        if (qualifiedInternalValueClassName.startsWith("[L") && qualifiedInternalValueClassName.endsWith(";")) {
-            valuePrefix = "[L"; // array type
-            qualifiedInternalValueClassName = qualifiedInternalValueClassName.substring(2, qualifiedInternalValueClassName.length() - 1);
-        }
-
-        String sig = "Ljava/lang/Object;Lorg/eclipse/persistence/internal/jaxb/many/MapEntry<L"+qualifiedInternalKeyClassName+";" + valuePrefix + qualifiedInternalValueClassName+";>;";
+        String sig = "Ljava/lang/Object;Lorg/eclipse/persistence/internal/jaxb/many/MapEntry<" + keyDescriptor + valueDescriptor + ">;";
         cw.visit(Opcodes.ACC_PUBLIC + Opcodes.ACC_SUPER, qualifiedInternalClassName, sig, "java/lang/Object", new String[] { "org/eclipse/persistence/internal/jaxb/many/MapEntry" });
 
-        cw.visitField(Opcodes.ACC_PRIVATE, "key", "L"+qualifiedInternalKeyClassName+";", null, null);
+        cw.visitField(Opcodes.ACC_PRIVATE, "key", keyDescriptor, null, null);
 
-        cw.visitField(Opcodes.ACC_PRIVATE, "value", valuePrefix + qualifiedInternalValueClassName+";", null, null);
+        cw.visitField(Opcodes.ACC_PRIVATE, "value", valueDescriptor, null, null);
 
         MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
@@ -1995,40 +2035,40 @@ public class MappingsGenerator {
         mv.visitMaxs(1, 1);
         mv.visitEnd();
 
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getKey", "()L"+qualifiedInternalKeyClassName+";", null, null);
+        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getKey", "()" + keyDescriptor, null, null);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, qualifiedInternalClassName, "key", "L"+qualifiedInternalKeyClassName+";");
+        mv.visitFieldInsn(Opcodes.GETFIELD, qualifiedInternalClassName, "key", keyDescriptor);
         mv.visitInsn(Opcodes.ARETURN);
         mv.visitMaxs(1, 1);
         mv.visitEnd();
 
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "setKey", "(L"+qualifiedInternalKeyClassName+";)V", null, null);
+        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "setKey", "(" + keyDescriptor + ")V", null, null);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, qualifiedInternalClassName, "key", "L"+qualifiedInternalKeyClassName+";");
+        mv.visitFieldInsn(Opcodes.PUTFIELD, qualifiedInternalClassName, "key", keyDescriptor);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(2, 2);
         mv.visitEnd();
 
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getValue", "()" + valuePrefix + qualifiedInternalValueClassName+";", null, null);
+        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getValue", "()" + valueDescriptor, null, null);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
-        mv.visitFieldInsn(Opcodes.GETFIELD, qualifiedInternalClassName, "value", valuePrefix + qualifiedInternalValueClassName+";");
+        mv.visitFieldInsn(Opcodes.GETFIELD, qualifiedInternalClassName, "value", valueDescriptor);
         mv.visitInsn(Opcodes.ARETURN);
         mv.visitMaxs(1, 1);
         mv.visitEnd();
 
-        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "setValue", "(" + valuePrefix + qualifiedInternalValueClassName+";)V", null, null);
+        mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "setValue", "(" + valueDescriptor + ")V", null, null);
         mv.visitVarInsn(Opcodes.ALOAD, 0);
         mv.visitVarInsn(Opcodes.ALOAD, 1);
-        mv.visitFieldInsn(Opcodes.PUTFIELD, qualifiedInternalClassName, "value", valuePrefix + qualifiedInternalValueClassName+";");
+        mv.visitFieldInsn(Opcodes.PUTFIELD, qualifiedInternalClassName, "value", valueDescriptor);
         mv.visitInsn(Opcodes.RETURN);
         mv.visitMaxs(2, 2);
         mv.visitEnd();
 
-        if(!qualifiedInternalValueClassName.equals("java/lang/Object")){
+        if(!valueType.equals(OBJECT_CLASS_NAME)){
             mv = cw.visitMethod(Opcodes.ACC_PUBLIC + Opcodes.ACC_BRIDGE + Opcodes.ACC_SYNTHETIC, "getValue", "()Ljava/lang/Object;", null, null);
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, qualifiedInternalClassName, "getValue", "()" + valuePrefix + qualifiedInternalValueClassName+";", false);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, qualifiedInternalClassName, "getValue", "()" + valueDescriptor, false);
             mv.visitInsn(Opcodes.ARETURN);
             mv.visitMaxs(1, 1);
             mv.visitEnd();
@@ -2036,22 +2076,17 @@ public class MappingsGenerator {
             mv = cw.visitMethod(Opcodes.ACC_PUBLIC + Opcodes.ACC_BRIDGE + Opcodes.ACC_SYNTHETIC, "setValue", "(Ljava/lang/Object;)V", null, null);
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitVarInsn(Opcodes.ALOAD, 1);
-            // CHECKCAST is slightly different for array types
-            if (valuePrefix.equals("[L")) {
-                mv.visitTypeInsn(Opcodes.CHECKCAST, valuePrefix + qualifiedInternalValueClassName + ";");
-            } else {
-                mv.visitTypeInsn(Opcodes.CHECKCAST, qualifiedInternalValueClassName);
-            }
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, qualifiedInternalClassName, "setValue", "(" + valuePrefix + qualifiedInternalValueClassName+";)V", false);
+            mv.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(valueDescriptor).getInternalName());
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, qualifiedInternalClassName, "setValue", "(" + valueDescriptor + ")V", false);
             mv.visitInsn(Opcodes.RETURN);
             mv.visitMaxs(2, 2);
             mv.visitEnd();
         }
 
-        if(!qualifiedInternalKeyClassName.equals("java/lang/Object")){
+        if(!keyType.equals(OBJECT_CLASS_NAME)){
             mv = cw.visitMethod(Opcodes.ACC_PUBLIC + Opcodes.ACC_BRIDGE + Opcodes.ACC_SYNTHETIC, "getKey", "()Ljava/lang/Object;", null, null);
             mv.visitVarInsn(Opcodes.ALOAD, 0);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL,qualifiedInternalClassName, "getKey", "()L"+qualifiedInternalKeyClassName+";", false);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL,qualifiedInternalClassName, "getKey", "()" + keyDescriptor, false);
             mv.visitInsn(Opcodes.ARETURN);
             mv.visitMaxs(1, 1);
             mv.visitEnd();
@@ -2059,8 +2094,8 @@ public class MappingsGenerator {
             mv = cw.visitMethod(Opcodes.ACC_PUBLIC + Opcodes.ACC_BRIDGE + Opcodes.ACC_SYNTHETIC, "setKey", "(Ljava/lang/Object;)V", null, null);
             mv.visitVarInsn(Opcodes.ALOAD, 0);
             mv.visitVarInsn(Opcodes.ALOAD, 1);
-            mv.visitTypeInsn(Opcodes.CHECKCAST, qualifiedInternalKeyClassName);
-            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, qualifiedInternalClassName, "setKey", "(L"+qualifiedInternalKeyClassName+";)V", false);
+            mv.visitTypeInsn(Opcodes.CHECKCAST, Type.getType(keyDescriptor).getInternalName());
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, qualifiedInternalClassName, "setKey", "(" + keyDescriptor + ")V", false);
             mv.visitInsn(Opcodes.RETURN);
             mv.visitMaxs(2, 2);
             mv.visitEnd();
@@ -2083,6 +2118,27 @@ public class MappingsGenerator {
         return generatedClass;
     }
 
+    /**
+     * Return the descriptor of a class or an array, the name of an array is its descriptor already.
+     */
+    private static String getDescriptor(String className) {
+        String internalName = className.replace('.', '/');
+        return internalName.startsWith("[") ? internalName : "L" + internalName + ";";
+    }
+
+    private Mapping generateMapEntryMapping(Property adapted, JavaClass theType, String attributeName, Descriptor descriptor, NamespaceInfo namespaceInfo) {
+        if (adapted == null) {
+            return generateMappingForType(theType, attributeName);
+        }
+        Mapping mapping = generateMapping(adapted, descriptor, helper.getJavaClass(MapEntry.class), namespaceInfo);
+        if (adapted.getManyValueConverter() != null) {
+            Object converter = mapping instanceof CompositeCollectionMapping
+                    ? ((XMLCompositeCollectionMapping) mapping).getConverter() : ((XMLCompositeObjectMapping) mapping).getConverter();
+            ((XMLJavaTypeConverter) converter).setNestedConverter(adapted.getManyValueConverter());
+        }
+        return mapping;
+    }
+
     private Mapping generateMappingForType(JavaClass theType, String attributeName){
         Mapping mapping;
         boolean typeIsObject =  theType.getRawName().equals(OBJECT_CLASS_NAME);
@@ -2097,7 +2153,9 @@ public class MappingsGenerator {
             }else{
                 ((CompositeObjectMapping)mapping).setReferenceClassName(theType.getQualifiedName());
             }
-        } else if (theType.isArray() || helper.isCollectionType(theType)) {
+        } else if (isMappedItemType(getItemType(theType))) {
+            mapping = generateCompositeCollectionMapping(theType, attributeName);
+        } else if (theType.isArray() && !areEquals(theType, CoreClassConstants.APBYTE) || helper.isCollectionType(theType)) {
             DirectCollectionMapping directCollectionMapping;
             mapping = directCollectionMapping = new XMLCompositeDirectCollectionMapping();
             initializeXMLContainerMapping(directCollectionMapping, theType.isArray());
@@ -2119,7 +2177,7 @@ public class MappingsGenerator {
 
                     JavaClass componentType = theType.getComponentType();
                     Class<?> declaredClass = PrivilegedAccessHelper.callDoPrivilegedWithException(
-                            () -> PrivilegedAccessHelper.getClassForName(componentType.getRawName(), false, helper.getClassLoader()),
+                            () -> PrivilegedAccessHelper.getClassForName(componentType.getQualifiedName(), false, helper.getClassLoader()),
                             (ex) -> JAXBException.classNotFoundException(componentType.getRawName())
                     );
                     directCollectionMapping.setAttributeElementClass(declaredClass);
@@ -2129,13 +2187,18 @@ public class MappingsGenerator {
                 if (!args.isEmpty()) {
                     JavaClass itemType = (JavaClass) args.iterator().next();
                     Class<?> declaredClass = PrivilegedAccessHelper.callDoPrivilegedWithException(
-                            () -> PrivilegedAccessHelper.getClassForName(itemType.getRawName(), false, helper.getClassLoader()),
+                            () -> PrivilegedAccessHelper.getClassForName(itemType.getQualifiedName(), false, helper.getClassLoader()),
                             (ex) -> JAXBException.classNotFoundException(itemType.getRawName())
                     );
                     if (declaredClass != String.class) {
                         directCollectionMapping.setAttributeElementClass(declaredClass);
                     }
                 }
+            }
+            JavaClass item = getItemType(theType);
+            TypeInfo itemInfo = item == null ? null : typeInfo.get(item.getQualifiedName());
+            if (itemInfo != null && itemInfo.isEnumerationType()) {
+                directCollectionMapping.setValueConverter(buildJAXBEnumTypeConverter(mapping, (EnumTypeInfo) itemInfo));
             }
             theType = containerClassImpl(theType);
             directCollectionMapping.useCollectionClassName(theType.getRawName());
@@ -2148,6 +2211,9 @@ public class MappingsGenerator {
 
             QName schemaType = userDefinedSchemaTypes.get(theType.getQualifiedName());
 
+            if (schemaType == null && areEquals(theType, CoreClassConstants.APBYTE)) {
+                schemaType = Constants.BASE_64_BINARY_QNAME;
+            }
             if (schemaType == null) {
                 schemaType = helper.getXMLToJavaTypeMap().get(theType.getName());
             }
@@ -2156,6 +2222,43 @@ public class MappingsGenerator {
                 ((DirectMapping)mapping).setConverter(buildJAXBEnumTypeConverter(mapping, (EnumTypeInfo)info));
             }
         }
+        return mapping;
+    }
+
+    /**
+     * Return the type of the items of an array or a collection, or null if there is none.
+     */
+    private JavaClass getItemType(JavaClass type) {
+        if (type.isArray()) {
+            return type.getComponentType();
+        }
+        if (helper.isCollectionType(type) && !type.getActualTypeArguments().isEmpty()) {
+            return (JavaClass) type.getActualTypeArguments().iterator().next();
+        }
+        return null;
+    }
+
+    private boolean isMappedItemType(JavaClass itemType) {
+        TypeInfo info = itemType == null ? null : typeInfo.get(itemType.getQualifiedName());
+        return info != null && !info.isEnumerationType();
+    }
+
+    /**
+     * Generate the mapping of an array or a collection in a map entry whose items have a descriptor.
+     */
+    private Mapping generateCompositeCollectionMapping(JavaClass theType, String attributeName) {
+        XMLCompositeCollectionMapping mapping = new XMLCompositeCollectionMapping();
+        mapping.setAttributeName(attributeName);
+        initializeXMLContainerMapping(mapping, theType.isArray());
+        String itemClassName = getItemType(theType).getQualifiedName();
+        if (theType.isArray()) {
+            JAXBArrayAttributeAccessor accessor = new JAXBArrayAttributeAccessor(mapping.getAttributeAccessor(), mapping.getContainerPolicy(), helper.getClassLoader());
+            accessor.setComponentClassName(itemClassName);
+            mapping.setAttributeAccessor(accessor);
+        }
+        mapping.useCollectionClassName(containerClassImpl(theType).getRawName());
+        mapping.setReferenceClassName(itemClassName);
+        mapping.setXPath(attributeName);
         return mapping;
     }
 
@@ -2203,7 +2306,7 @@ public class MappingsGenerator {
             }
             mapping.setAttributeAccessor(accessor);
         }else if (helper.isMapType(property.getType())){
-            Class<?> generatedClass = generateMapEntryClassAndDescriptor(property, descriptor.getNonNullNamespaceResolver());
+            Class<?> generatedClass = generateMapEntryClassAndDescriptor(property, descriptor.getNonNullNamespaceResolver(), namespaceInfo);
             referenceClassName = generatedClass.getName();
             String mapClassName = property.getType().getRawName();
             mapping.setAttributeAccessor(new MapValueAttributeAccessor(mapping.getAttributeAccessor(), mapping.getContainerPolicy(), generatedClass, mapClassName, helper.getClassLoader()));
@@ -2568,7 +2671,14 @@ public class MappingsGenerator {
                     }
                 }
                 if (mapping != null) {
-                    descriptor.addMapping((CoreMapping)mapping);
+                    if (!CompilerHelper.overridesInheritedProperty(next, descriptorJavaClass, typeInfo, helper)) {
+                        descriptor.addMapping((CoreMapping)mapping);
+                    } else if (info.isAnonymousComplexType()) {
+                        replaceInheritedMapping(descriptor, mapping);
+                    } else {
+                        descriptor.addMapping((CoreMapping)mapping);
+                        ((QNameInheritancePolicy) descriptor.getInheritancePolicy()).addOverriddenAttribute(mapping.getAttributeName());
+                    }
                 }
                 // set user-defined properties if necessary
                 if (next.isSetUserProperties()) {
@@ -2594,29 +2704,34 @@ public class MappingsGenerator {
         }
     }
 
-    private void generateInheritedMappingsForAnonymousType(TypeInfo info, Descriptor descriptor, JavaClass descriptorJavaClass, NamespaceInfo namespaceInfo) {
-        List<TypeInfo> mappedParents = new ArrayList<>();
-        JavaClass next = CompilerHelper.getNextMappedSuperClass(descriptorJavaClass, typeInfo, helper);
-        while(next != null) {
-            TypeInfo nextInfo = this.typeInfo.get(next.getName());
-            mappedParents.add(0, nextInfo);
-            next = CompilerHelper.getNextMappedSuperClass(helper.getJavaClass(nextInfo.getJavaClassName()), typeInfo, helper);
-        }
-        for(TypeInfo nextInfo:mappedParents) {
-            List<Property> propertiesInOrder = nextInfo.getNonTransientPropertiesInPropOrder();
-            for (int i = 0; i < propertiesInOrder.size(); i++) {
-                Property nextProp = propertiesInOrder.get(i);
-                if (nextProp != null){
-                    Mapping mapping = generateMapping(nextProp, descriptor, descriptorJavaClass, namespaceInfo);
-                    descriptor.addMapping((CoreMapping)mapping);
-                    // set user-defined properties if necessary
-                    if (nextProp.isSetUserProperties()) {
-                        mapping.setProperties(nextProp.getUserProperties());
-                    }
-                }
+    /**
+     * Put the mapping in the place of the inherited mapping of the same attribute.
+     */
+    private void replaceInheritedMapping(Descriptor descriptor, Mapping mapping) {
+        List<CoreMapping> mappings = descriptor.getMappings();
+        for (int i = 0; i < mappings.size(); i++) {
+            if (mapping.getAttributeName().equals(mappings.get(i).getAttributeName())) {
+                descriptor.addMapping((CoreMapping)mapping);
+                mappings.set(i, mappings.remove(mappings.size() - 1));
+                return;
             }
         }
+        descriptor.addMapping((CoreMapping)mapping);
+    }
 
+    private void generateInheritedMappingsForAnonymousType(TypeInfo info, Descriptor descriptor, JavaClass descriptorJavaClass, NamespaceInfo namespaceInfo) {
+        JavaClass superClass = CompilerHelper.getNextMappedSuperClass(descriptorJavaClass, typeInfo, helper);
+        if (superClass == null) {
+            return;
+        }
+        for (Property nextProp : CompilerHelper.getPropertiesWithInherited(superClass, typeInfo, helper)) {
+            Mapping mapping = generateMapping(nextProp, descriptor, descriptorJavaClass, namespaceInfo);
+            descriptor.addMapping((CoreMapping)mapping);
+            // set user-defined properties if necessary
+            if (nextProp.isSetUserProperties()) {
+                mapping.setProperties(nextProp.getUserProperties());
+            }
+        }
     }
 
     /**
@@ -3485,6 +3600,9 @@ public class MappingsGenerator {
                 mapping.setGetMethodName(property.getGetMethodName());
                 mapping.setIsWriteOnly(true);
             } else {
+                if (property.getInheritedSetMethodParameterType() != null) {
+                    mapping.setAttributeAccessor(new InheritedSetMethodAttributeAccessor(property.getInheritedSetMethodParameterType(), helper.getClassLoader()));
+                }
                 mapping.setSetMethodName(property.getSetMethodName());
                 mapping.setGetMethodName(property.getGetMethodName());
             }

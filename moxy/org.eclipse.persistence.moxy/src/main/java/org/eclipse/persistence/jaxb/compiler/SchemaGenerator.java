@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -25,6 +26,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -229,7 +231,8 @@ public class SchemaGenerator {
 
 
 
-        if (CompilerHelper.isSimpleType(info)){
+        boolean overridesProperties = CompilerHelper.overridesInheritedProperties(myClass, typeInfo, helper);
+        if (CompilerHelper.isSimpleType(info) && !overridesProperties){
 
             SimpleType type = new SimpleType();
             //simple type case, we just need the name and namespace info
@@ -299,7 +302,7 @@ public class SchemaGenerator {
                 }
             }
             info.setSimpleType(type);
-        } else if ((valueField = this.getXmlValueFieldForSimpleContent(info)) != null) {
+        } else if ((valueField = overridesProperties ? getInheritedXmlValueField(myClass, info) : this.getXmlValueFieldForSimpleContent(info)) != null) {
             ComplexType type = new ComplexType();
             SimpleContent content = new SimpleContent();
             if (EMPTY_STRING.equals(typeName)) {
@@ -362,6 +365,21 @@ public class SchemaGenerator {
         }
     }
 
+    /**
+     * Return the XmlValue property of a type which contains all inherited properties, or null
+     * if the type extends the one of the superclass or has no simple content.
+     */
+    private Property getInheritedXmlValueField(JavaClass myClass, TypeInfo info) {
+        if (redefinesInheritedProperties(myClass, info)) {
+            for (Property property : CompilerHelper.getPropertiesWithInherited(myClass, typeInfo, helper)) {
+                if (property.isXmlValue()) {
+                    return property;
+                }
+            }
+        }
+        return null;
+    }
+
     private ComplexType createComplexTypeForClass(JavaClass myClass, TypeInfo info) {
 
         Schema schema = getSchemaForNamespace(info.getClassNamespace());
@@ -374,7 +392,7 @@ public class SchemaGenerator {
         }
 
         Extension extension = null;
-        if (superClass != null) {
+        if (superClass != null && !redefinesInheritedProperties(myClass, info)) {
             TypeInfo parentTypeInfo = this.typeInfo.get(superClass.getQualifiedName());
             if (parentTypeInfo != null) {
                 extension = new Extension();
@@ -418,6 +436,10 @@ public class SchemaGenerator {
                 } else {
                     type.setSequence((Sequence) compositor);
                 }
+            } else if (superClass != null && extension == null) {
+                // the inherited elements are included, they can occur more than once
+                compositor = new Sequence();
+                type.setSequence((Sequence) compositor);
             } else if (extension != null) {
                 compositor = new All();
                 extension.setAll((All) compositor);
@@ -537,7 +559,7 @@ public class SchemaGenerator {
                 } else if (next.isAny() || next.getVariableAttributeName() !=null) {
                     addAnyToSchema(next, parentCompositor);
                     // add an element
-                } else if (!(ownerTypeInfo.getXmlValueProperty() != null && ownerTypeInfo.getXmlValueProperty() == next)) {
+                } else if (!(ownerTypeInfo.getXmlValueProperty() != null && ownerTypeInfo.getXmlValueProperty() == next) && !(type.getSimpleContent() != null && next.isXmlValue())) {
                     Element element = buildElement(next, parentCompositor instanceof All, currentSchema, ownerTypeInfo);
                     addElementToSchema(element, next.getSchemaName().getNamespaceURI(), next.isPositional(), parentCompositor, currentSchema, ownerTypeInfo.getJavaClass().getPackageName());
                 }
@@ -585,7 +607,7 @@ public class SchemaGenerator {
         for (TypeInfo info : typeInfo.values()) {
             if (info.isComplexType()) {
                 if (info.getSchema() != null) {
-                    List<Property> props = info.getNonTransientPropertiesInPropOrder();
+                    List<Property> props = getSchemaProperties(info.getJavaClass(), info);
                     // handle class indicator field name
                     if (info.isSetXmlDiscriminatorNode()) {
                         String xpath = info.getXmlDiscriminatorNode();
@@ -608,6 +630,83 @@ public class SchemaGenerator {
                 }
             }
         }
+    }
+
+    /**
+     * Return the properties the schema type of the class consists of, in addition to the ones of its base type.
+     */
+    private List<Property> getSchemaProperties(JavaClass javaClass, TypeInfo info) {
+        if (redefinesInheritedProperties(javaClass, info)) {
+            return CompilerHelper.getPropertiesWithInherited(javaClass, typeInfo, helper);
+        }
+        List<Property> properties = info.getNonTransientPropertiesInPropOrder();
+        if (CompilerHelper.overridesInheritedProperties(javaClass, typeInfo, helper)) {
+            // the base type has the overridden properties
+            properties = new ArrayList<>(properties);
+            properties.removeIf(property -> CompilerHelper.overridesInheritedProperty(property, javaClass, typeInfo, helper));
+        }
+        return properties;
+    }
+
+    /**
+     * Return true if the class overrides an inherited property in a way that changes its schema. An extension
+     * cannot redefine the inherited elements and attributes, so the type of such a class contains them all.
+     */
+    private boolean redefinesInheritedProperties(JavaClass javaClass, TypeInfo info) {
+        for (Property property : info.getPropertyList()) {
+            Property overridden = CompilerHelper.getOverriddenProperty(property, javaClass, typeInfo, helper);
+            if (overridden != null && !hasSameSchema(property, overridden)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasSameSchema(Property property, Property other) {
+        return property.isAttribute() == other.isAttribute()
+                && property.isXmlValue() == other.isXmlValue()
+                && property.isXmlId() == other.isXmlId()
+                && property.isXmlIdRef() == other.isXmlIdRef()
+                && property.isXmlList() == other.isXmlList()
+                && property.isRequired() == other.isRequired()
+                && property.isMixedContent() == other.isMixedContent()
+                && property.shouldSetNillable() == other.shouldSetNillable()
+                && (property.getGenericType() == null) == (other.getGenericType() == null)
+                && !hasSpecialSchema(property) && !hasSpecialSchema(other)
+                && Objects.equals(property.getSchemaName(), other.getSchemaName())
+                && Objects.equals(property.getXmlPath(), other.getXmlPath())
+                && Objects.equals(property.getDefaultValue(), other.getDefaultValue())
+                && Objects.equals(property.getMimeType(), other.getMimeType())
+                && Objects.equals(property.getMinOccurs(), other.getMinOccurs())
+                && Objects.equals(property.getMaxOccurs(), other.getMaxOccurs())
+                && hasSameWrapper(property, other)
+                && hasSameSchemaType(property, other);
+    }
+
+    /**
+     * Return true for kinds of properties whose schema is not compared.
+     */
+    private static boolean hasSpecialSchema(Property property) {
+        return property.isAny() || property.isAnyAttribute() || property.isChoice() || property.isReference() || property.isMap()
+                || property.isSetXmlTransformation() || property.isSetXmlJoinNodes() || property.isInverseReference()
+                || property.isSwaAttachmentRef() || property.getVariableAttributeName() != null || !property.getFacets().isEmpty();
+    }
+
+    private static boolean hasSameWrapper(Property property, Property other) {
+        if (!property.isSetXmlElementWrapper() || !other.isSetXmlElementWrapper()) {
+            return property.isSetXmlElementWrapper() == other.isSetXmlElementWrapper();
+        }
+        XmlElementWrapper wrapper = property.getXmlElementWrapper();
+        XmlElementWrapper otherWrapper = other.getXmlElementWrapper();
+        return Objects.equals(wrapper.getName(), otherWrapper.getName()) && Objects.equals(wrapper.getNamespace(), otherWrapper.getNamespace())
+                && wrapper.isNillable() == otherWrapper.isNillable() && wrapper.isRequired() == otherWrapper.isRequired();
+    }
+
+    private boolean hasSameSchemaType(Property property, Property other) {
+        QName type = property.getSchemaType() != null ? property.getSchemaType() : getSchemaTypeFor(property.getActualType());
+        QName otherType = other.getSchemaType() != null ? other.getSchemaType() : getSchemaTypeFor(other.getActualType());
+        // anonymous types have no name
+        return type.equals(otherType) && (!type.getLocalPart().isEmpty() || property.getActualType() == other.getActualType());
     }
 
     public String getSchemaTypeNameForClassName(String className) {
@@ -848,7 +947,11 @@ public class SchemaGenerator {
                                     typeName = type.getSimpleType().getName();
                                 }
                                 // may need an anonymous complex type
-                                if (typeName == null) {
+                                if (typeName == null && type.isComplexType() && getInheritedXmlValueField(javaClass, type) != null) {
+                                    // the type with the inherited text and all attributes
+                                    targetSchema = getSchemaForNamespace(next.getNamespaceURI());
+                                    element.setComplexType(type.getComplexType());
+                                } else if (typeName == null) {
                                     Schema schema = getSchemaForNamespace(next.getNamespaceURI());
                                     ComplexType cType = createComplexTypeForClass(javaClass, type);
                                     TypeDefParticle particle = null;
@@ -857,7 +960,7 @@ public class SchemaGenerator {
                                     } else {
                                         particle = cType.getTypeDefParticle();
                                     }
-                                    addToSchemaType(type, type.getPropertyList(), particle, cType, schema);
+                                    addToSchemaType(type, CompilerHelper.overridesInheritedProperties(javaClass, typeInfo, helper) ? getSchemaProperties(javaClass, type) : type.getPropertyList(), particle, cType, schema);
                                     targetSchema = schema;
                                     element.setComplexType(cType);
                                 } else {
@@ -1892,6 +1995,38 @@ public class SchemaGenerator {
     }
 
     /**
+     * Sets the type of the key or value element of a map entry.
+     */
+    private void setEntryType(Element element, JavaClass javaType, Schema schema) {
+        QName schemaType = getSchemaTypeFor(javaType);
+        TypeInfo targetInfo = this.typeInfo.get(javaType.getQualifiedName());
+        if (targetInfo != null && schemaType.getLocalPart().isEmpty()) {
+            // an anonymous type has to be inside the element
+            if (targetInfo.isComplexType()) {
+                element.setComplexType(targetInfo.getComplexType());
+            } else {
+                element.setSimpleType(targetInfo.getSimpleType());
+            }
+            return;
+        }
+        if (targetInfo != null) {
+            //add an import here
+            addImportIfRequired(schema, this.getSchemaForNamespace(schemaType.getNamespaceURI()), schemaType.getNamespaceURI());
+        }
+        String prefix;
+        if (schemaType.getNamespaceURI().equals(javax.xml.XMLConstants.W3C_XML_SCHEMA_NS_URI)) {
+            prefix = Constants.SCHEMA_PREFIX;
+        } else {
+            prefix = getPrefixForNamespace(schema, schemaType.getNamespaceURI());
+        }
+        if (prefix != null && !prefix.equals(EMPTY_STRING)) {
+            element.setType(prefix + COLON + schemaType.getLocalPart());
+        } else {
+            element.setType(schemaType.getLocalPart());
+        }
+    }
+
+    /**
      * Convenience method for processing a reference property. Required
      * schema components will be generated and set accordingly.
      *
@@ -1908,8 +2043,11 @@ public class SchemaGenerator {
         keyElement.setName(Property.DEFAULT_KEY_NAME);
         keyElement.setMinOccurs(Occurs.ZERO);
 
-        JavaClass keyType = property.getKeyType();
-        JavaClass valueType = property.getActualValueType();
+        Property adaptedKey = property.getAdaptedKey();
+        Property adaptedValue = property.getAdaptedValue();
+        JavaClass keyType = adaptedKey != null ? adaptedKey.getActualType() : property.getKeyType();
+        JavaClass valueType = adaptedValue != null ? adaptedValue.getActualType() : property.getActualValueType();
+        JavaClass valueGenericType = adaptedValue != null ? adaptedValue.getGenericType() : property.getValueGenericType();
 
         if (keyType == null) {
             keyType = helper.getJavaClass(Object.class);
@@ -1919,58 +2057,16 @@ public class SchemaGenerator {
             valueType = helper.getJavaClass(Object.class);
         }
 
-        String typeName;
-        QName keySchemaType = getSchemaTypeFor(keyType);
-        if (keySchemaType != null) {
-            TypeInfo targetInfo = this.typeInfo.get(keyType.getQualifiedName());
-            if (targetInfo != null) {
-                Schema keyElementSchema = this.getSchemaForNamespace(keySchemaType.getNamespaceURI());
-                //add an import here
-                addImportIfRequired(schema, keyElementSchema, keySchemaType.getNamespaceURI());
-            }
-            String prefix;
-            if (keySchemaType.getNamespaceURI().equals(javax.xml.XMLConstants.W3C_XML_SCHEMA_NS_URI)) {
-                prefix = Constants.SCHEMA_PREFIX;
-            } else {
-                prefix = getPrefixForNamespace(schema, keySchemaType.getNamespaceURI());
-            }
-            if (prefix != null && !prefix.equals(EMPTY_STRING)) {
-                typeName = prefix + COLON + keySchemaType.getLocalPart();
-            } else {
-                typeName = keySchemaType.getLocalPart();
-            }
-            keyElement.setType(typeName);
-        }
-
+        setEntryType(keyElement, keyType, schema);
         entrySequence.addElement(keyElement);
 
         Element valueElement = new Element();
         valueElement.setName(Property.DEFAULT_VALUE_NAME);
         valueElement.setMinOccurs(Occurs.ZERO);
-        QName valueSchemaType = getSchemaTypeFor(valueType);
-        if (valueSchemaType != null) {
-            TypeInfo targetInfo = this.typeInfo.get(valueType.getQualifiedName());
-            if (targetInfo != null) {
-                Schema valueElementSchema = this.getSchemaForNamespace(valueSchemaType.getNamespaceURI());
-                //add an import here
-                addImportIfRequired(schema, valueElementSchema, valueSchemaType.getNamespaceURI());
-            }
-            String prefix;
-            if (valueSchemaType.getNamespaceURI().equals(javax.xml.XMLConstants.W3C_XML_SCHEMA_NS_URI)) {
-                prefix = Constants.SCHEMA_PREFIX;
-            } else {
-                prefix = getPrefixForNamespace(schema, valueSchemaType.getNamespaceURI());
-            }
-            if (prefix != null && !prefix.equals(EMPTY_STRING)) {
-                typeName = prefix + COLON + valueSchemaType.getLocalPart();
-            } else {
-                typeName = valueSchemaType.getLocalPart();
-            }
-            if (property.getValueGenericType() != null) {
-                valueElement.setMaxOccurs(Occurs.UNBOUNDED);
-            }
-            valueElement.setType(typeName);
+        if (valueGenericType != null) {
+            valueElement.setMaxOccurs(Occurs.UNBOUNDED);
         }
+        setEntryType(valueElement, valueType, schema);
 
         entrySequence.addElement(valueElement);
         entryComplexType.setSequence(entrySequence);

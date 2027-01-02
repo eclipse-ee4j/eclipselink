@@ -1,0 +1,7 @@
+{"plan":{
+  "starts":{"entry":[{"key":{"number":1},"value":1}]},
+  "rooms":{"entry":[{"key":2,"value":{"number":2}}]},
+  "breaks":{"entry":[{"key":"short","value":[3,4]}]},
+  "items":{"entry":[{"key":"chair","value":"sku-5"}]}
+}
+}
