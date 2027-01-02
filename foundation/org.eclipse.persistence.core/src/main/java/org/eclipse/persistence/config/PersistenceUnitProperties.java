@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -265,10 +265,15 @@ public final class PersistenceUnitProperties {
      * <p>
      * <b>Allowed Values</b> (String)<b>:</b>
      * <ul>
-     * <li>{@code EclipseLink} (DEFAULT) - allows EclipseLink JPQL extensions.
+     * <li>{@code EclipseLink} (DEFAULT) - allows the JPQL of the latest JPA version and EclipseLink JPQL extensions.
      * <li>{@code JPA 1.0} - only allows valid JPA 1.0 JPQL.
      * <li>{@code JPA 2.0} - only allows valid JPA 2.0 JPQL.
      * <li>{@code JPA 2.1} - only allows valid JPA 2.1 JPQL.
+     * <li>{@code JPA 2.2} - only allows valid JPA 2.2 JPQL.
+     * <li>{@code JPA 3.0} - only allows valid JPA 3.0 JPQL.
+     * <li>{@code JPA 3.1} - only allows valid JPA 3.1 JPQL.
+     * <li>{@code JPA 3.2} - only allows valid JPA 3.2 JPQL.
+     * <li>{@code JPA 4.0} - only allows valid JPA 4.0 JPQL.
      * <li>{@code None} - no JPQL validation is done.
      * </ul>
      *

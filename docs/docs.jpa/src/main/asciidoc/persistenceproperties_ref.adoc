@@ -1,7 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
-    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
-    Copyright (c) 2026 Contributors to the Eclipse Foundation
+    Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -5936,7 +5935,7 @@ EclispeLink_
 
 === jpql.validation
 
-Use the `eclipselink.jpql.parser` property to configure the JPQL parser
+Use the `eclipselink.jpql.validation` property to configure the JPQL parser
 validation level.
 
 [[sthref997]]
@@ -5952,12 +5951,22 @@ values.
 
 |============================================================
 |*Value* |*Description*
-|`EclipseLink` |(Default) Allows EclipseLink JPAL extensions.
+|`EclipseLink` |(Default) Allows the JPQL of the latest JPA version and
+EclipseLink JPQL extensions.
 |`JPA 1.0` |Allows valid JPA 1.0 JPQL only.
 |`JPA 2.0` |Allows valid JPA 2.0 JPQL only.
 |`JPA 2.1` |Allows valid JPA 2.1 JPQL only.
+|`JPA 2.2` |Allows valid JPA 2.2 JPQL only.
+|`JPA 3.0` |Allows valid JPA 3.0 JPQL only.
+|`JPA 3.1` |Allows valid JPA 3.1 JPQL only.
+|`JPA 3.2` |Allows valid JPA 3.2 JPQL only.
+|`JPA 4.0` |Allows valid JPA 4.0 JPQL only.
 |`None` |No JPQL validation.
 |============================================================
+
+In Java code, use the constants of the class
+`org.eclipse.persistence.config.ParserValidationType`, for example
+`ParserValidationType.JPA40`. The values are not case-sensitive.
 
 [[sthref999]]
 

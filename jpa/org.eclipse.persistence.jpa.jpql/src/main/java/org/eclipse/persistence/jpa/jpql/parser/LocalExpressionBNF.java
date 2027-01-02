@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -47,7 +48,6 @@ public class LocalExpressionBNF extends JPQLQueryBNF {
     protected void initialize() {
         super.initialize();
         registerExpressionFactory(LocalExpressionFactory.ID);
-        registerChild(LocalDateTypeBNF.ID);
     }
 
 }

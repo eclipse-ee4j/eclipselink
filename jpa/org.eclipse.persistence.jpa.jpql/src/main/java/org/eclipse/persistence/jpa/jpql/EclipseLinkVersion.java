@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -26,9 +27,9 @@ package org.eclipse.persistence.jpa.jpql;
 public enum EclipseLinkVersion {
 
     /**
-     * A constant that points to the current release of EclipseLink, which is 5.0.
+     * A constant that points to the current release of EclipseLink, which is 6.0.
      */
-    DEFAULT_VERSION(5.0),
+    DEFAULT_VERSION(6.0),
 
     /**
      * The constant for the EclipseLink 1.x release.
@@ -83,7 +84,12 @@ public enum EclipseLinkVersion {
     /**
      * The constant for the EclipseLink 5.0 release.
      */
-    VERSION_5_0(5.0);
+    VERSION_5_0(5.0),
+
+    /**
+     * The constant for the EclipseLink 6.0 release.
+     */
+    VERSION_6_0(6.0);
 
     /**
      * The real version number.
@@ -123,7 +129,7 @@ public enum EclipseLinkVersion {
      * @return The list of unique constants
      */
     public static EclipseLinkVersion[] versions() {
-        EclipseLinkVersion[] values = new EclipseLinkVersion[10];
+        EclipseLinkVersion[] values = new EclipseLinkVersion[12];
         values[0] = VERSION_1_x;
         values[1] = VERSION_2_0;
         values[2] = VERSION_2_1;
@@ -131,9 +137,11 @@ public enum EclipseLinkVersion {
         values[4] = VERSION_2_3;
         values[5] = VERSION_2_4;
         values[6] = VERSION_2_5;
-        values[7] = VERSION_3_0;
-        values[8] = VERSION_4_0;
-        values[9] = VERSION_5_0;
+        values[7] = VERSION_2_6;
+        values[8] = VERSION_3_0;
+        values[9] = VERSION_4_0;
+        values[10] = VERSION_5_0;
+        values[11] = VERSION_6_0;
         return values;
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2024, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,7 +21,6 @@
 //       - Issues 2197, 2198, and 2199: JPQL query incorrectly parsed when "this" variable used explicitly in path expressions
 package org.eclipse.persistence.internal.jpa.jpql;
 
-import org.eclipse.persistence.Version;
 import org.eclipse.persistence.config.ParserValidationType;
 import org.eclipse.persistence.exceptions.JPQLException;
 import org.eclipse.persistence.expressions.Expression;
@@ -29,7 +28,6 @@ import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.queries.JPQLCallQueryMechanism;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.jpql.EclipseLinkGrammarValidator;
-import org.eclipse.persistence.jpa.jpql.EclipseLinkVersion;
 import org.eclipse.persistence.jpa.jpql.JPQLQueryProblem;
 import org.eclipse.persistence.jpa.jpql.JPQLQueryProblemResourceBundle;
 import org.eclipse.persistence.jpa.jpql.parser.AbstractExpressionVisitor;
@@ -46,6 +44,7 @@ import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar2_2;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar3_0;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar3_1;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar3_2;
+import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar4_0;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLStatementBNF;
 import org.eclipse.persistence.jpa.jpql.parser.SelectStatement;
 import org.eclipse.persistence.jpa.jpql.parser.UpdateStatement;
@@ -64,6 +63,8 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.Map;
 import java.util.ResourceBundle;
+import java.util.TreeMap;
+import java.util.function.Supplier;
 
 import static org.eclipse.persistence.jpa.jpql.JPQLQueryProblemMessages.HermesParser_GrammarValidator_ErrorMessage;
 import static org.eclipse.persistence.jpa.jpql.JPQLQueryProblemMessages.HermesParser_SemanticValidator_ErrorMessage;
@@ -88,7 +89,24 @@ import static org.eclipse.persistence.jpa.jpql.JPQLQueryProblemMessages.HermesPa
 public final class HermesParser implements JPAQueryBuilder {
 
     /**
-     * Determines how to validate the JPQL query grammatically.
+     * The grammars of the JPA versions by the values of {@link ParserValidationType}, every other value
+     * stands for the latest EclipseLink grammar. The names are not case-sensitive.
+     */
+    private static final Map<String, Supplier<JPQLGrammar>> GRAMMARS = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+    static {
+        GRAMMARS.put(ParserValidationType.JPA10, JPQLGrammar1_0::instance);
+        GRAMMARS.put(ParserValidationType.JPA20, JPQLGrammar2_0::instance);
+        GRAMMARS.put(ParserValidationType.JPA21, JPQLGrammar2_1::instance);
+        GRAMMARS.put(ParserValidationType.JPA22, JPQLGrammar2_2::instance);
+        GRAMMARS.put(ParserValidationType.JPA30, JPQLGrammar3_0::instance);
+        GRAMMARS.put(ParserValidationType.JPA31, JPQLGrammar3_1::instance);
+        GRAMMARS.put(ParserValidationType.JPA32, JPQLGrammar3_2::instance);
+        GRAMMARS.put(ParserValidationType.JPA40, JPQLGrammar4_0::instance);
+    }
+
+    /**
+     * Determines how to validate the JPQL query grammatically, never <code>null</code>.
      */
     private String validationLevel;
 
@@ -255,7 +273,7 @@ public final class HermesParser implements JPAQueryBuilder {
      * the query is complete and grammatically valid
      */
     private boolean isTolerant() {
-        return validationLevel != ParserValidationType.None;
+        return !ParserValidationType.None.equalsIgnoreCase(validationLevel);
     }
 
     /**
@@ -268,27 +286,7 @@ public final class HermesParser implements JPAQueryBuilder {
      * of EclipseLink
      */
     private JPQLGrammar jpqlGrammar() {
-        return switch (validationLevel) {
-            case ParserValidationType.JPA10 -> JPQLGrammar1_0.instance();
-            case ParserValidationType.JPA20 -> JPQLGrammar2_0.instance();
-            case ParserValidationType.JPA21 -> JPQLGrammar2_1.instance();
-            case ParserValidationType.JPA22 -> JPQLGrammar2_2.instance();
-            case ParserValidationType.JPA30 -> JPQLGrammar3_0.instance();
-            case ParserValidationType.JPA31 -> JPQLGrammar3_1.instance();
-            case ParserValidationType.JPA32 -> JPQLGrammar3_2.instance();
-            default -> DefaultEclipseLinkJPQLGrammar.instance();
-        };
-    }
-
-    private boolean isJakartaDataValidationLevel() {
-        if (validationLevel != null) {
-            return switch (validationLevel) {
-                case ParserValidationType.JPA32, ParserValidationType.None -> true;
-                default -> false;
-            };
-        } else {
-            return false;
-        }
+        return GRAMMARS.getOrDefault(validationLevel, DefaultEclipseLinkJPQLGrammar::instance).get();
     }
 
     @Override
@@ -336,7 +334,7 @@ public final class HermesParser implements JPAQueryBuilder {
 
     @Override
     public void setValidationLevel(String validationLevel) {
-        this.validationLevel = validationLevel;
+        this.validationLevel = validationLevel == null ? ParserValidationType.DEFAULT : validationLevel;
     }
 
     /**
@@ -351,7 +349,8 @@ public final class HermesParser implements JPAQueryBuilder {
     private void validate(JPQLQueryContext queryContext,
                           org.eclipse.persistence.jpa.jpql.parser.Expression expression) {
 
-        if (validationLevel != ParserValidationType.None) {
+        // Without the validation, the query is not parsed tolerantly either
+        if (isTolerant()) {
 
             Collection<JPQLQueryProblem> problems = new LinkedList<>();
 
@@ -482,17 +481,13 @@ public final class HermesParser implements JPAQueryBuilder {
     }
 
     JPQLExpression buildJPQLExpression(CharSequence jpqlQuery) {
-        String version = Version.getVersion();
-        String majorMinorVersion = version.substring(0, version.indexOf(".", version.indexOf(".") + 1));
-        EclipseLinkVersion elVersion = EclipseLinkVersion.value(majorMinorVersion);
-        boolean isJakartaDataVersion = elVersion.isNewerThanOrEqual(EclipseLinkVersion.VERSION_5_0) || isJakartaDataValidationLevel();
         // Parse the JPQL query with the most recent JPQL grammar
         JPQLExpression jpqlExpression = new JPQLExpression(
                 jpqlQuery,
                 DefaultEclipseLinkJPQLGrammar.instance(),
                 JPQLStatementBNF.ID,
                 isTolerant(),
-                isJakartaDataVersion
+                true
         );
         return jpqlExpression;
     }

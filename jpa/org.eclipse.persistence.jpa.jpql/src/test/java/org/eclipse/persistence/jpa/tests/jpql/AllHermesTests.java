@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -39,6 +40,7 @@ import org.junit.runners.Suite.SuiteClasses;
     ValidateJPQLVersionTest.class,
     AllGrammarValidatorTests.class,
     CaseWithoutElseGrammarTest.class,
+    JPQLGrammarVersionTest.class,
     MapJoinAliasGrammarTest.class,
     ArithmeticAssociativityTest.class,
     AllHermesTests.HermesDefaultTestSuite.class,

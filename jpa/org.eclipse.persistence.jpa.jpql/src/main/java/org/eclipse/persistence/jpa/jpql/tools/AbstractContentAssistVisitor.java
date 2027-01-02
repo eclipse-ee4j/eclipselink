@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -112,6 +113,7 @@ import org.eclipse.persistence.jpa.jpql.parser.InternalJoinBNF;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLExpression;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar3_2;
+import org.eclipse.persistence.jpa.jpql.parser.JPQLGrammar4_0;
 import org.eclipse.persistence.jpa.jpql.parser.JPQLQueryBNF;
 import org.eclipse.persistence.jpa.jpql.parser.Join;
 import org.eclipse.persistence.jpa.jpql.parser.KeyExpression;
@@ -356,7 +358,8 @@ public abstract class AbstractContentAssistVisitor extends AnonymousExpressionVi
      * word has to be an empty string.
      */
     protected void addStringIdentifiers() {
-        if (this.queryContext.getGrammar() instanceof JPQLGrammar3_2) {
+        JPQLGrammar grammar = this.queryContext.getGrammar();
+        if (grammar instanceof JPQLGrammar3_2 || grammar instanceof JPQLGrammar4_0) {
             if (word.isEmpty()) {
                 addExpressionFactoryIdentifiers(StringExpressionFactory.ID);
             }

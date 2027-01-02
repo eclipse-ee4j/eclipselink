@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2014, 2024 IBM Corporation. All rights reserved.
  *
@@ -473,14 +473,7 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
             if (parent != null) {
                 this.queryBuilder = parent.getQueryBuilder();
             } else {
-                // Project may not be set
-                Project project = getProject();
-                if (project != null) {
-                    this.queryBuilder = project.getQueryBuilder();
-                }
-                if (this.queryBuilder == null) {
-                    this.queryBuilder = buildDefaultQueryBuilder();
-                }
+                this.queryBuilder = buildDefaultQueryBuilder();
             }
         }
         return this.queryBuilder;
@@ -496,30 +489,34 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
 
     /**
      * INTERNAL
-     * Build the JPQL builder based on session properties.
+     * Build the JPQL builder based on session properties. Without a parser in the properties, the one of the project is used.
      */
     protected JPAQueryBuilder buildDefaultQueryBuilder() {
         String queryBuilderClassName = (String)getProperty(PersistenceUnitProperties.JPQL_PARSER);
-        if (queryBuilderClassName == null) {
-            queryBuilderClassName = "org.eclipse.persistence.internal.jpa.jpql.HermesParser";
-            //queryBuilderClassName = "org.eclipse.persistence.queries.ANTLRQueryBuilder";
+        // Project may not be set
+        Project project = getProject();
+        JPAQueryBuilder builder = queryBuilderClassName == null && project != null ? project.getQueryBuilder() : null;
+        if (builder == null) {
+            if (queryBuilderClassName == null) {
+                queryBuilderClassName = "org.eclipse.persistence.internal.jpa.jpql.HermesParser";
+                //queryBuilderClassName = "org.eclipse.persistence.queries.ANTLRQueryBuilder";
+            }
+            try {
+                Class<? extends JPAQueryBuilder> parserClass = null;
+                // use class.forName() to avoid loading parser classes for JAXB
+                // Use Class.forName not thread class loader to avoid class loader issues.
+                if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()){
+                    parserClass = AccessController.doPrivileged(new PrivilegedClassForName<>(queryBuilderClassName));
+                    builder = AccessController.doPrivileged(new PrivilegedNewInstanceFromClass<>(parserClass));
+                } else {
+                    parserClass = PrivilegedAccessHelper.getClassForName(queryBuilderClassName);
+                    builder = PrivilegedAccessHelper.newInstanceFromClass(parserClass);
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(ExceptionLocalization.buildMessage("missing_jpql_parser_class"), e);
+            }
         }
         String validation = (String)getProperty(PersistenceUnitProperties.JPQL_VALIDATION);
-        JPAQueryBuilder builder = null;
-        try {
-            Class<? extends JPAQueryBuilder> parserClass = null;
-            // use class.forName() to avoid loading parser classes for JAXB
-            // Use Class.forName not thread class loader to avoid class loader issues.
-            if (PrivilegedAccessHelper.shouldUsePrivilegedAccess()){
-                parserClass = AccessController.doPrivileged(new PrivilegedClassForName<>(queryBuilderClassName));
-                builder = AccessController.doPrivileged(new PrivilegedNewInstanceFromClass<>(parserClass));
-            } else {
-                parserClass = PrivilegedAccessHelper.getClassForName(queryBuilderClassName);
-                builder = PrivilegedAccessHelper.newInstanceFromClass(parserClass);
-            }
-        } catch (Exception e) {
-            throw new IllegalStateException(ExceptionLocalization.buildMessage("missing_jpql_parser_class"), e);
-        }
         if (validation != null) {
             builder.setValidationLevel(validation);
         }

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -549,6 +550,10 @@ public abstract class AbstractValidator extends AnonymousExpressionVisitor {
      * {@link JPQLQueryBNF} or a child of it; <code>false</code> otherwise
      */
     protected boolean isValid(Expression expression, JPQLQueryBNF queryBNF) {
+        // Nothing is valid if the grammar does not know what is expected, the expression is newer or an extension
+        if (queryBNF == null) {
+            return false;
+        }
         JPQLQueryBNFValidator validator = getJPQLQueryBNFValidator(queryBNF);
         try {
             expression.accept(validator);
@@ -933,6 +938,11 @@ public abstract class AbstractValidator extends AnonymousExpressionVisitor {
             // more than one item, it will reflect the global validity state. If all are
             // valid, then the last expression will set the flag to true
             valid = false;
+
+            // The expression is not part of the grammar, it is newer or an extension
+            if (queryBNF == null || this.queryBNF == null) {
+                return;
+            }
 
             // Quick check
             if (queryBNF.getId() == this.queryBNF.getId()) {
