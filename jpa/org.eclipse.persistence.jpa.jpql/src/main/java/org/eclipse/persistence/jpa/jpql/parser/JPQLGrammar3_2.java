@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -36,6 +37,8 @@ import static org.eclipse.persistence.jpa.jpql.parser.Expression.VERSION;
  * union_clause ::= { UNION | INTERSECT | EXCEPT} [ALL] subquery
  *
  * string_expression ::= string_expression || string_term
+ *
+ * range_join ::= join_spec range_variable_declaration [join_condition]
  *
  * functions_returning_strings ::= REPLACE(string_primary, string_primary, string_primary)
  *
@@ -135,6 +138,13 @@ public class JPQLGrammar3_2 extends AbstractJPQLGrammar {
         addChildFactory(FunctionsReturningStringsBNF.ID, LeftExpressionFactory.ID);
         addChildFactory(FunctionsReturningStringsBNF.ID, RightExpressionFactory.ID);
 
+        // The second argument of LEFT and RIGHT is a number
+        addChildBNF(InternalLeftPositionExpressionBNF.ID,  SimpleArithmeticExpressionBNF.ID);
+        addChildBNF(InternalRightPositionExpressionBNF.ID, SimpleArithmeticExpressionBNF.ID);
+
+        // Join with an entity
+        addChildBNF(JoinAssociationPathExpressionBNF.ID, AbstractSchemaNameBNF.ID);
+
         // CAST
         addChildBNF(FunctionsReturningDatetimeBNF.ID,    CastExpressionBNF.ID);
         addChildBNF(FunctionsReturningNumericsBNF.ID,    CastExpressionBNF.ID);
@@ -164,6 +174,9 @@ public class JPQLGrammar3_2 extends AbstractJPQLGrammar {
         registerFactory(new CastExpressionFactory());
         registerFactory(new IdExpressionFactory());
         registerFactory(new VersionExpressionFactory());
+        registerFactory(new JoinCollectionValuedPathExpressionFactory());
+
+        setFallbackExpressionFactoryId(JoinAssociationPathExpressionBNF.ID, JoinCollectionValuedPathExpressionFactory.ID);
     }
 
     @Override

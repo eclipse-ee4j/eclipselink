@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -22,6 +23,7 @@ import org.eclipse.persistence.jpa.jpql.JPAVersion;
 import static org.eclipse.persistence.jpa.jpql.parser.Expression.CEILING;
 import static org.eclipse.persistence.jpa.jpql.parser.Expression.DATE;
 import static org.eclipse.persistence.jpa.jpql.parser.Expression.DATETIME;
+import static org.eclipse.persistence.jpa.jpql.parser.Expression.EXTRACT;
 import static org.eclipse.persistence.jpa.jpql.parser.Expression.FLOOR;
 import static org.eclipse.persistence.jpa.jpql.parser.Expression.EXP;
 import static org.eclipse.persistence.jpa.jpql.parser.Expression.LN;
@@ -131,6 +133,12 @@ public class JPQLGrammar3_1 extends AbstractJPQLGrammar {
         registerBNF(new InternalPowerExpressionBNF());
         registerBNF(new InternalRoundExpressionBNF());
         registerBNF(new LocalDateTypeBNF());
+        registerBNF(new LocalExpressionBNF());
+        registerBNF(new ExtractExpressionBNF());
+
+        addChildBNF(FunctionsReturningDatetimeBNF.ID, LocalExpressionBNF.ID);
+        addChildBNF(FunctionsReturningDatetimeBNF.ID, ExtractExpressionBNF.ID);
+        addChildBNF(FunctionsReturningNumericsBNF.ID, ExtractExpressionBNF.ID);
     }
 
     @Override
@@ -146,6 +154,7 @@ public class JPQLGrammar3_1 extends AbstractJPQLGrammar {
         registerExpressionFactory(
                 new LocalExpressionFactory(), FunctionsReturningDatetimeBNF.ID,  LocalExpressionFactory.ID);
         registerFactory(new LocalDateTypeFactory());
+        registerFactory(new ExtractExpressionFactory());
     }
 
     @Override
@@ -162,6 +171,7 @@ public class JPQLGrammar3_1 extends AbstractJPQLGrammar {
         registerFunctionIdentifier(DATE);
         registerFunctionIdentifier(TIME);
         registerFunctionIdentifier(DATETIME);
+        registerFunctionIdentifier(EXTRACT);
     }
 
     @Override

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,11 +20,14 @@
 package org.eclipse.persistence.config;
 
 /**
- * Parser type property values.
+ * Parser validation type property values.
+ *
+ * <p>The values with a JPA version allow only the JPQL of this version. {@link #EclipseLink} allows the JPQL of the
+ * latest JPA version and the extensions of EclipseLink.
  *
  * <p>JPA persistence property usage:
  * {@snippet :
- *  properties.add(PersistenceUnitProperties.JPQL_VALIDATION, ParserValidationType.JPA21);
+ *  properties.add(PersistenceUnitProperties.JPQL_VALIDATION, ParserValidationType.JPA40);
  *}
  * <p>Property values are case-insensitive.
  *
@@ -38,6 +42,7 @@ public final class ParserValidationType {
     public static final String JPA30 = "JPA 3.0";
     public static final String JPA31 = "JPA 3.1";
     public static final String JPA32 = "JPA 3.2";
+    public static final String JPA40 = "JPA 4.0";
     public static final String None = "None";
 
     public static final String DEFAULT = EclipseLink;

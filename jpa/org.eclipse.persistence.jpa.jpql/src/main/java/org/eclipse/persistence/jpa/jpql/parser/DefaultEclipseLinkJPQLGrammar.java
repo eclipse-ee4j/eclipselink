@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -55,7 +56,7 @@ public final class DefaultEclipseLinkJPQLGrammar implements JPQLGrammar {
      * @return The latest {@link JPQLGrammar} that supports EclipseLink
      */
     public static JPQLGrammar instance() {
-        return EclipseLinkJPQLGrammar5_0.instance();
+        return EclipseLinkJPQLGrammar6_0.instance();
     }
 
     @Override

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -67,7 +68,12 @@ public enum JPAVersion {
     /**
      * The constant for the Jakarta Persistence specification 3.2.
      */
-    VERSION_3_2(3.2);
+    VERSION_3_2(3.2),
+
+    /**
+     * The constant for the Jakarta Persistence specification 4.0.
+     */
+    VERSION_4_0(4.0);
 
     /**
      * The real version number.
@@ -105,7 +111,7 @@ public enum JPAVersion {
      * @return The list of unique constants
      */
     public static JPAVersion[] versions() {
-        JPAVersion[] values = new JPAVersion[6];
+        JPAVersion[] values = new JPAVersion[8];
         values[0] = VERSION_1_0;
         values[1] = VERSION_2_0;
         values[2] = VERSION_2_1;
@@ -113,6 +119,7 @@ public enum JPAVersion {
         values[4] = VERSION_3_0;
         values[5] = VERSION_3_1;
         values[6] = VERSION_3_2;
+        values[7] = VERSION_4_0;
         return values;
     }
 

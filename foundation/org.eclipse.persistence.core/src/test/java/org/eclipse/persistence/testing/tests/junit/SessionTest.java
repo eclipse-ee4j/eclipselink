@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -16,6 +16,8 @@
 
 package org.eclipse.persistence.testing.tests.junit;
 
+import org.eclipse.persistence.config.ParserValidationType;
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.jpa.jpql.HermesParser;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
@@ -25,7 +27,9 @@ import org.eclipse.persistence.queries.JPAQueryBuilder;
 import org.eclipse.persistence.sessions.Project;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SessionTest {
@@ -81,4 +85,55 @@ public class SessionTest {
                 "builder is not an instance of CustomQueryBuilder class");
     }
 
+    // Verify that the parser named in the session properties is used, and not the one of the Project
+    @Test
+    public void testParserOfSessionProperties() {
+        AbstractSession session = new DatabaseSessionImpl();
+        session.setProject(new Project());
+        session.setProperty(PersistenceUnitProperties.JPQL_PARSER, RecordingQueryBuilder.class.getName());
+        session.setProperty(PersistenceUnitProperties.JPQL_VALIDATION, ParserValidationType.JPA32);
+        RecordingQueryBuilder builder = (RecordingQueryBuilder) session.getQueryBuilder();
+        assertEquals(ParserValidationType.JPA32, builder.level);
+    }
+
+    // Verify that the validation level of the session properties is set to the parser of the Project
+    @Test
+    public void testValidationLevelOfSessionProperties() {
+        Project project = new Project();
+        project.setQueryBuilderSupplier(RecordingQueryBuilder::new);
+        AbstractSession session = new DatabaseSessionImpl();
+        session.setProject(project);
+        session.setProperty(PersistenceUnitProperties.JPQL_VALIDATION, ParserValidationType.None);
+        RecordingQueryBuilder builder = (RecordingQueryBuilder) session.getQueryBuilder();
+        assertEquals(ParserValidationType.None, builder.level);
+    }
+
+    @Test
+    public void testUnknownParserOfSessionProperties() {
+        AbstractSession session = new DatabaseSessionImpl();
+        session.setProject(new Project());
+        session.setProperty(PersistenceUnitProperties.JPQL_PARSER, "no.such.Parser");
+        assertThrows(IllegalStateException.class, session::getQueryBuilder);
+    }
+
+    public static class RecordingQueryBuilder implements JPAQueryBuilder {
+        private String level;
+
+        @Override
+        public void setValidationLevel(String level) {
+            this.level = level;
+        }
+        @Override
+        public DatabaseQuery buildQuery(CharSequence jpqlQuery, AbstractSession session) {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public Expression buildSelectionCriteria(String entityName, String selectionCriteria, AbstractSession session) {
+            throw new UnsupportedOperationException();
+        }
+        @Override
+        public void populateQuery(CharSequence jpqlQuery, DatabaseQuery query, AbstractSession session) {
+            throw new UnsupportedOperationException();
+        }
+    }
 }

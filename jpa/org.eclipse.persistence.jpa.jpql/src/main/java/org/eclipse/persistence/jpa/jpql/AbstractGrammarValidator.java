@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -1749,6 +1750,16 @@ public abstract class AbstractGrammarValidator extends AbstractValidator {
      */
     protected boolean isJPA2_1() {
         return getJPAVersion().isNewerThanOrEqual(JPAVersion.VERSION_2_1);
+    }
+
+    /**
+     * Determines whether the JPA version defined by the JPQL grammar is 3.1 or more recent.
+     *
+     * @return <code>true</code> if the JPQL grammar was defined for JPA 3.1 or a more recent version;
+     * <code>false</code> if it was defined for an older version
+     */
+    protected boolean isJPA3_1() {
+        return getJPAVersion().isNewerThanOrEqual(JPAVersion.VERSION_3_1);
     }
 
     /**

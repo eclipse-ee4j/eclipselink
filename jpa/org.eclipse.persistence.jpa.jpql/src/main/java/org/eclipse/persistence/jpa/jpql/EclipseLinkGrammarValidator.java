@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -268,7 +269,7 @@ public class EclipseLinkGrammarValidator extends AbstractGrammarValidator
     public void visit(CastExpression expression) {
 
         // Wrong JPA version
-        if (!isEclipseLink()) {
+        if (!isEclipseLink() && !isJPA3_2()) {
             addProblem(expression, CastExpression_InvalidJPAVersion);
         }
         else {
@@ -313,7 +314,7 @@ public class EclipseLinkGrammarValidator extends AbstractGrammarValidator
     public void visit(ExtractExpression expression) {
 
         // Wrong JPA version
-        if (!isEclipseLink()) {
+        if (!isEclipseLink() && !isJPA3_1()) {
             addProblem(expression, ExtractExpression_InvalidJPAVersion);
         }
         else {
@@ -474,7 +475,7 @@ public class EclipseLinkGrammarValidator extends AbstractGrammarValidator
     public void visit(UnionClause expression) {
 
         // Wrong JPA version
-        if (!isEclipseLink()) {
+        if (!isEclipseLink() && !isJPA3_2()) {
             addProblem(expression, UnionClause_InvalidJPAVersion);
         }
         // Missing subquery

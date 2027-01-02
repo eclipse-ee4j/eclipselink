@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -33,6 +34,7 @@ import org.eclipse.persistence.jpa.jpql.JPAVersion;
  * <li>{@link JPQLGrammar3_0} defines the JPQL grammar based on JPA 3.0;</li>
  * <li>{@link JPQLGrammar3_1} defines the JPQL grammar based on JPA 3.1;</li>
  * <li>{@link JPQLGrammar3_2} defines the JPQL grammar based on JPA 3.2;</li>
+ * <li>{@link JPQLGrammar4_0} defines the JPQL grammar based on JPA 4.0;</li>
  * <li>{@link EclipseLinkJPQLGrammar1} defines the JPQL grammar based on JPA 1.0 and EclipseLink 1.x;</li>
  * <li>{@link EclipseLinkJPQLGrammar2_0} defines the JPQL grammar based on JPA 2.0 and the additional EclipseLink 2.0 support;</li>
  * <li>{@link EclipseLinkJPQLGrammar2_1} defines the JPQL grammar based on JPA 2.0 and the additional EclipseLink 2.1 support.</li>
@@ -43,6 +45,7 @@ import org.eclipse.persistence.jpa.jpql.JPAVersion;
  * <li>{@link EclipseLinkJPQLGrammar2_6} defines the JPQL grammar based on JPA 2.1 and the additional EclipseLink 2.6 support.</li>
  * <li>{@link EclipseLinkJPQLGrammar4_0} defines the JPQL grammar based on JPA 3.1 and the additional EclipseLink 4.0 support.</li>
  * <li>{@link EclipseLinkJPQLGrammar5_0} defines the JPQL grammar based on JPA 3.2 and the additional EclipseLink 5.0 support.</li>
+ * <li>{@link EclipseLinkJPQLGrammar6_0} defines the JPQL grammar based on JPA 4.0 and the additional EclipseLink 6.0 support.</li>
  * <li>{@link DefaultJPQLGrammar} defines the JPQL grammar based on the latest JPA version;</li>
  * <li>{@link DefaultEclipseLinkJPQLGrammar} defines the JPQL grammar based on the latest JPA and
  * the latest EclipseLink;</li>

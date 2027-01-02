@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -56,7 +57,7 @@ public final class DefaultJPQLGrammar implements JPQLGrammar {
      * @return The singleton instance of this {@link DefaultJPQLGrammar}
      */
     public static JPQLGrammar instance() {
-        return JPQLGrammar3_2.instance();
+        return JPQLGrammar4_0.instance();
     }
 
     @Override
