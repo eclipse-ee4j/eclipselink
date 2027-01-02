@@ -1,5 +1,6 @@
 /*
- * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -15,6 +16,8 @@
 package org.eclipse.persistence.internal.helper;
 
 import java.util.*;
+
+import org.eclipse.persistence.internal.identitymaps.CacheKey;
 
 /**
  * INTERNAL:
@@ -112,15 +115,60 @@ public class DeferredLockManager {
     }
 
     /**
-     * Release the active lock on the DLM
+     * Interceptors delegate release to their wrapped key, but inherit a separate depth.
+     */
+    private static ConcurrencyManager lockFor(ConcurrencyManager manager) {
+        while (manager instanceof CacheKey) {
+            CacheKey wrapped = ((CacheKey) manager).getWrappedCacheKey();
+            if (wrapped == manager) {
+                break;
+            }
+            manager = wrapped;
+        }
+        return manager;
+    }
+
+    /**
+     * Release each recorded hold once, even when error recovery resumes cleanup.
      */
     public void releaseActiveLocksOnThread() {
         Vector<ConcurrencyManager> activeLocks = getActiveLocks();
-        if (!activeLocks.isEmpty()) {
-            for (Enumeration<ConcurrencyManager> activeLocksEnum = activeLocks.elements();
-                     activeLocksEnum.hasMoreElements();) {
-                ConcurrencyManager manager = activeLocksEnum.nextElement();
-                manager.release();
+        if (activeLocks.size() > 1) {
+            // Limit duplicate listings before releasing anything. A later writer can
+            // acquire a key as soon as its last hold is released.
+            Map<ConcurrencyManager, Integer> listed = new IdentityHashMap<>();
+            activeLocks.removeIf(manager -> {
+                ConcurrencyManager key = lockFor(manager);
+                return listed.merge(key, 1, Integer::sum) > key.getDepth();
+            });
+        }
+
+        int completed = 0;
+        try {
+            for (Enumeration<ConcurrencyManager> locks = activeLocks.elements(); locks.hasMoreElements();) {
+                ConcurrencyManager manager = locks.nextElement();
+                ConcurrencyManager key = lockFor(manager);
+                int depth = key.getDepth();
+                if (depth > 0) {
+                    Thread owner = key.getActiveThread();
+                    try {
+                        manager.release();
+                    } catch (RuntimeException | Error failure) {
+                        // Another writer can acquire the key at the same depth before an interceptor fails.
+                        if (key.getDepth() < depth || key.getActiveThread() != owner) {
+                            completed++;
+                        }
+                        throw failure;
+                    }
+                }
+                completed++;
+            }
+        } finally {
+            // A retry must see only the unfinished entries.
+            if (completed == activeLocks.size()) {
+                activeLocks.clear();
+            } else if (completed > 0) {
+                activeLocks.subList(0, completed).clear();
             }
         }
         setIsThreadComplete(true);
