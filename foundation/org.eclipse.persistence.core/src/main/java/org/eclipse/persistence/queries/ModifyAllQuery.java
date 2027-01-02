@@ -22,9 +22,11 @@ import org.eclipse.persistence.exceptions.OptimisticLockException;
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
+import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.expressions.ExpressionIterator;
 import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.expressions.RelationExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.queries.DatabaseQueryMechanism;
 import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
@@ -32,7 +34,10 @@ import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.querykeys.DirectQueryKey;
 
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 /**
@@ -43,6 +48,16 @@ import java.util.Set;
  * @since August 18, 2005
  */
 public abstract class ModifyAllQuery extends ModifyQuery {
+
+    /**
+     * Owner ids read before the statement runs, while its bindings still name the rows it will change.
+     * Commit must not ask the cache again: the caller may have reused the parameter list, and a delete
+     * has already removed the rows.
+     */
+    private transient Expression invalidationById;
+    private transient Set<Object> affectedOwnerIds;
+    private transient String affectedOwnerAttribute;
+    private transient boolean affectedOwnersRead;
 
     /** Cache usage flags */
     public static final int NO_CACHE = 0;
@@ -215,6 +230,139 @@ public abstract class ModifyAllQuery extends ModifyQuery {
     }
 
     /**
+     * Read the owner ids after an update whose predicate still describes those rows.
+     * A select before the write can name different owners than the write when another
+     * transaction commits in between. Deletes keep the original invalidation.
+     * Leaves the ids unset when they cannot be established.
+     */
+    void readAffectedOwnerIds() {
+        if (affectedOwnersRead) {
+            return;
+        }
+        affectedOwnersRead = true;
+        if (!(getSession() instanceof UnitOfWorkImpl unitOfWork)) {
+            return;
+        }
+        AbstractRecord translationRow = getTranslationRow();
+        ClassDescriptor descriptor = unitOfWork.getDescriptor(getReferenceClass());
+        if (descriptor == null || descriptor.getPrimaryKeyFields() == null
+                || descriptor.getPrimaryKeyFields().size() != 1
+                || !(getSelectionCriteria() instanceof RelationExpression relation)
+                || !relation.getSecondChild().isValueExpression()) {
+            return;
+        }
+        int selector = relation.getOperator() == null ? 0 : relation.getOperator().getSelector();
+        if (selector != ExpressionOperator.Equal && selector != ExpressionOperator.In) {
+            return;
+        }
+        if (!canRecheckAfterExecute(relation, descriptor)) {
+            return;
+        }
+        if (this instanceof UpdateAllQuery update && !leavesPredicateUnchanged(update, descriptor, relation)) {
+            return;
+        }
+        DatabaseField primaryKey = descriptor.getPrimaryKeyFields().get(0);
+        DatabaseMapping id = descriptor.getObjectBuilder().getMappingForField(primaryKey);
+        if (id == null || !id.isAbstractDirectMapping()) {
+            return;
+        }
+        Class<?> idClass = id.getAttributeClassification();
+        if (idClass != null && idClass.isArray()) {
+            return;
+        }
+        try {
+            ReportQuery keys = new ReportQuery(getReferenceClass(), (Expression) getSelectionCriteria().clone());
+            keys.retrievePrimaryKeys();
+            keys.setShouldMaintainCache(false);
+            keys.dontCheckCache();
+            Object raw = unitOfWork.executeQuery(keys, translationRow);
+            if (!(raw instanceof List<?> rows)) {
+                return;
+            }
+            Set<Object> ids = new HashSet<>();
+            for (Object row : rows) {
+                if (!(row instanceof ReportQueryResult reportRow)) {
+                    return;
+                }
+                Object value = singleId(reportRow.getId());
+                if (value == null) {
+                    return;
+                }
+                ids.add(value);
+            }
+            affectedOwnerIds = ids;
+            affectedOwnerAttribute = id.getAttributeName();
+        } catch (RuntimeException notSafe) {
+            affectedOwnerIds = null;
+            affectedOwnerAttribute = null;
+        }
+    }
+
+    /**
+     * Keep the ids only when the statement changed exactly those owners.
+     */
+    void bindAffectedOwnerIds() {
+        if (affectedOwnerIds == null || affectedOwnerAttribute == null || result == null
+                || result.intValue() != affectedOwnerIds.size() || result.intValue() < 1) {
+            return;
+        }
+        invalidationById = new ExpressionBuilder(getReferenceClass()).get(affectedOwnerAttribute).in(affectedOwnerIds);
+    }
+
+    private static Object singleId(Object id) {
+        if (id instanceof org.eclipse.persistence.internal.identitymaps.CacheId cacheId
+                && cacheId.getPrimaryKey() != null && cacheId.getPrimaryKey().length == 1) {
+            return cacheId.getPrimaryKey()[0];
+        }
+        if (id instanceof List<?> values && values.size() == 1) {
+            return values.get(0);
+        }
+        return id;
+    }
+
+    /** A relationship or an entity membership cannot be rechecked after execute returns. */
+    private static boolean canRecheckAfterExecute(RelationExpression relation, ClassDescriptor descriptor) {
+        if (relation.getFirstChild().isExpressionBuilder()) {
+            return true;
+        }
+        if (!(relation.getFirstChild() instanceof QueryKeyExpression key)
+                || key.getBaseExpression() == null || !key.getBaseExpression().isExpressionBuilder()) {
+            return false;
+        }
+        if (descriptor.getQueryKeyNamed(key.getName()) instanceof DirectQueryKey direct
+                && descriptor.getForeignKeyValuesForCaching() != null
+                && descriptor.getForeignKeyValuesForCaching().contains(direct.getField())) {
+            return true;
+        }
+        DatabaseMapping mapping = mappingFor(key, descriptor);
+        return mapping != null && mapping.isForeignReferenceMapping();
+    }
+
+    private static boolean leavesPredicateUnchanged(UpdateAllQuery update, ClassDescriptor descriptor, RelationExpression relation) {
+        if (update.getUpdateClauses() == null) {
+            return false;
+        }
+        Set<DatabaseField> foreignKeys = descriptor.getForeignKeyValuesForCaching();
+        for (Object assignment : update.getUpdateClauses().keySet()) {
+            DatabaseMapping mapping = null;
+            if (assignment instanceof String name) {
+                mapping = descriptor.getObjectBuilder().getMappingForAttributeName(name);
+            } else if (assignment instanceof QueryKeyExpression attribute
+                    && attribute.getBaseExpression() != null && attribute.getBaseExpression().isExpressionBuilder()) {
+                mapping = mappingFor(attribute, descriptor);
+            }
+            if (mapping == null || mapping.isPrimaryKeyMapping()
+                    || (foreignKeys != null && mapping.getField() != null && foreignKeys.contains(mapping.getField()))) {
+                return false;
+            }
+            if (relation.getFirstChild() instanceof QueryKeyExpression key && key.getName().equals(mapping.getAttributeName())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * INTERNAL:
      * Invalid the cache, that is, those objects in the cache that were affected
      * by the query.
@@ -222,6 +370,13 @@ public abstract class ModifyAllQuery extends ModifyQuery {
     protected void invalidateCache() {
         if(result != null && result == 0) {
             // no rows modified in the db - nothing to invalidate
+            return;
+        }
+        // The execution pass still has the unit of work as its session. Commit points the same
+        // clone at the shared cache, which is the invalidation that must use the captured ids.
+        if (invalidationById != null && getSession() != null && !getSession().isUnitOfWork()) {
+            getSession().getIdentityMapAccessor().invalidateObjects(invalidationById, getReferenceClass(),
+                    new org.eclipse.persistence.sessions.DatabaseRecord(), true);
             return;
         }
         if (selectionCriteriaUsesUncachedRelationship()) {
@@ -261,14 +416,14 @@ public abstract class ModifyAllQuery extends ModifyQuery {
                         return;
                     }
                     if (each.isQueryKeyExpression()) {
-                        DatabaseMapping mapping = mappingFor((QueryKeyExpression) each, descriptor);
+                        QueryKeyExpression key = (QueryKeyExpression) each;
+                        DatabaseMapping mapping = mappingFor(key, descriptor);
                         if (mapping != null && mapping.isForeignReferenceMapping() && !mapping.isCacheable()) {
                             navigates[0] = true;
                         }
                     } else if (each.isFieldExpression() && foreignKeys != null) {
                         DatabaseField field = ((FieldExpression) each).getField();
                         if (field != null && foreignKeys.contains(field)) {
-                            // An uncached collection can use a directly mapped owner ID as its source key.
                             DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForField(field);
                             navigates[0] = mapping == null || !mapping.isAbstractDirectMapping();
                         }
