@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -417,7 +417,8 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
                     // A nested query must be built to pass to the descriptor that looks like the real query execution would.
                     nestedObjectQuery = (ObjectLevelReadQuery)nestedObjectQuery.clone();
                 }
-                FetchGroup targetFetchGroup = parentQueryFetchGroup.getGroup(getAttributeName());
+                // The key of a map has no attribute name, it is always read completely.
+                FetchGroup targetFetchGroup = getAttributeName() == null ? null : parentQueryFetchGroup.getGroup(getAttributeName());
                 if (targetFetchGroup != null && sourceQuery.getDescriptor().hasFetchGroupManager()) {
                     //if the parent object has a fetchgroup manager then aggregates can support a fetchgroup manager
                     nestedObjectQuery.setFetchGroup(targetFetchGroup);

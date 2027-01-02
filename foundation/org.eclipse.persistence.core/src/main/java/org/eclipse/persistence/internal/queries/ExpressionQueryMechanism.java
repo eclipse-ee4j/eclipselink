@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2025 IBM and/or its affiliates. All rights reserved.
  *
@@ -1178,8 +1178,8 @@ public class ExpressionQueryMechanism extends StatementQueryMechanism {
             }
             fieldExpressions.add(attributeExpression);
             if (item.hasJoining()){
-                fieldExpressions.addAll(item.getJoinedAttributeManager().getJoinedAttributeExpressions());
-                fieldExpressions.addAll(item.getJoinedAttributeManager().getJoinedMappingExpressions());
+                // Attributes outside the fetch group of a joined entity are not selected, the indexes do not count them.
+                ((ReportQuery)getQuery()).addJoinSelectionFields(fieldExpressions, item.getJoinedAttributeManager());
                 if (joinedOrderings != null) {
                     joinedOrderings.addAll(item.getJoinedAttributeManager().buildOrderingsOfJoinedCollections());
                 }
