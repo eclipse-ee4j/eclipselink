@@ -22,6 +22,7 @@ import jakarta.persistence.PersistenceException;
 import jakarta.persistence.TypedQuery;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.ParameterExpression;
 import jakarta.persistence.criteria.Root;
 
 import org.eclipse.persistence.config.HintValues;
@@ -169,6 +170,64 @@ public class TestPowerFunction {
     }
 
     @Test
+    public void testPowerParameterTypes() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<Integer> query = em.createQuery(
+                    "SELECT e.id FROM NumberEntity e WHERE POWER(:base, :exponent) = :result", Integer.class);
+            assertEquals(Number.class, query.getParameter("base").getParameterType());
+            assertEquals(Number.class, query.getParameter("exponent").getParameterType());
+            assertEquals(Double.class, query.getParameter("result").getParameterType());
+        }
+    }
+
+    @Test
+    public void testCastParameterInPower() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String target : List.of("INTEGER", "LONG", "FLOAT", "DOUBLE")) {
+                String cast = "CAST(:text AS " + target + ")";
+                assertPower(3, 2, em.createQuery("SELECT POWER(" + cast + ", 2) FROM NumberEntity e WHERE e.id = 0",
+                        Double.class).setParameter("text", "3").getSingleResult());
+                assertPower(2, 3, em.createQuery("SELECT POWER(e.doubleValue, " + cast + ") FROM NumberEntity e WHERE e.id = 0",
+                        Double.class).setParameter("text", "3").getSingleResult());
+            }
+        }
+    }
+
+    @Test
+    public void testCastParameterComparedWithPower() {
+        try (EntityManager em = emf.createEntityManager()) {
+            for (String target : List.of("INTEGER", "LONG", "FLOAT", "DOUBLE")) {
+                String cast = "CAST(:text AS " + target + ")";
+                String power = "POWER(e.doubleValue, 2)";
+                for (String comparison : List.of(power + " = " + cast, cast + " = " + power)) {
+                    assertEquals(comparison, List.of(0), em.createQuery(
+                            "SELECT e.id FROM NumberEntity e WHERE e.id = 0 AND " + comparison, Integer.class)
+                            .setParameter("text", "4").getResultList());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testCastOfNumericExpressionWithNullParameter() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<Integer> query = em.createQuery(
+                    "SELECT e.id FROM NumberEntity e WHERE e.id = CAST(SQRT(:n) AS INTEGER)", Integer.class);
+            assertEquals(List.of(), query.setParameter("n", null).getResultList());
+            assertEquals(List.of(2), query.setParameter("n", 4).getResultList());
+        }
+    }
+
+    @Test
+    public void testCastParameterInLike() {
+        try (EntityManager em = emf.createEntityManager()) {
+            TypedQuery<Integer> query = em.createQuery(
+                    "SELECT e.id FROM NumberEntity e WHERE e.id = 0 AND CAST(:text AS STRING) LIKE '3%'", Integer.class);
+            assertEquals(List.of(0), query.setParameter(query.getParameter("text", String.class), "3").getResultList());
+        }
+    }
+
+    @Test
     public void testNullParameter() {
         try (EntityManager em = emf.createEntityManager()) {
             assertEquals(List.of(), em.createQuery("SELECT e.id FROM NumberEntity e WHERE POWER(e.doubleValue, :exponent) >= 0",
@@ -238,8 +297,7 @@ public class TestPowerFunction {
                 unbound.setHint(QueryHints.BIND_PARAMETERS, HintValues.FALSE);
                 assertNullPower("unbound exponent " + exponent, unbound.setParameter("exponent", exponent));
             }
-            // PostgreSQL types a bound NULL as VARCHAR and then finds no POWER(VARCHAR, NUMERIC)
-            for (int id : isPostgreSQL() ? new int[0] : new int[] {NULL_BASE_HALF_ID, NULL_BASE_MINUS_ONE_AND_HALF_ID}) {
+            for (int id : new int[] {NULL_BASE_HALF_ID, NULL_BASE_MINUS_ONE_AND_HALF_ID}) {
                 assertNullPower("bound NULL base id " + id, em.createQuery(
                         "SELECT POWER(:base, e.bdValue) FROM NumberEntity e WHERE e.id = :id", Double.class)
                         .setParameter("base", (Double) null).setParameter("id", id));
@@ -267,11 +325,28 @@ public class TestPowerFunction {
                         "SELECT POWER(:base, e.bdValue) FROM NumberEntity e WHERE e.id = " + NULL_ID, Double.class)
                         .setParameter("base", base));
             }
-            for (int i = 0; !isPostgreSQL() && i < BASES.length; i++) {
+            for (int i = 0; i < BASES.length; i++) {
                 assertNullPower("bound NULL exponent " + BASES[i], em.createQuery(
                         "SELECT POWER(e.doubleValue, :exponent) FROM NumberEntity e WHERE e.id = :id", Double.class)
                         .setParameter("exponent", (Double) null).setParameter("id", i));
             }
+        }
+    }
+
+    @Test
+    public void testCriteriaBoundNull() {
+        try (EntityManager em = emf.createEntityManager()) {
+            CriteriaBuilder cb = em.getCriteriaBuilder();
+            CriteriaQuery<Double> query = cb.createQuery(Double.class);
+            Root<NumberEntity> root = query.from(NumberEntity.class);
+            ParameterExpression<Double> parameter = cb.parameter(Double.class);
+            query.select(cb.power(parameter, root.<BigDecimal>get("bdValue")))
+                    .where(cb.equal(root.get("id"), NULL_BASE_HALF_ID));
+            assertNullPower("criteria NULL base", em.createQuery(query).setParameter(parameter, null));
+
+            query.select(cb.power(root.<Double>get("doubleValue"), parameter))
+                    .where(cb.equal(root.get("id"), 0));
+            assertNullPower("criteria NULL exponent", em.createQuery(query).setParameter(parameter, null));
         }
     }
 
@@ -347,10 +422,6 @@ public class TestPowerFunction {
     private boolean isDefined(double base, double exponent) {
         // Db2 returns NaN for 0 to the power of 0
         return Double.isFinite(Math.pow(base, exponent)) && !(base == 0D && exponent == 0D && isDb2());
-    }
-
-    private boolean isPostgreSQL() {
-        return ((DatabasePlatform) emf.unwrap(Session.class).getPlatform()).isPostgreSQL();
     }
 
     private boolean isDb2() {

@@ -30,6 +30,7 @@ import org.eclipse.persistence.jpa.jpql.parser.ArithmeticFactor;
 import org.eclipse.persistence.jpa.jpql.parser.AvgFunction;
 import org.eclipse.persistence.jpa.jpql.parser.BetweenExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CaseExpression;
+import org.eclipse.persistence.jpa.jpql.parser.CastExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CoalesceExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CollectionMemberExpression;
 import org.eclipse.persistence.jpa.jpql.parser.CollectionValuedPathExpression;
@@ -59,6 +60,7 @@ import org.eclipse.persistence.jpa.jpql.parser.LengthExpression;
 import org.eclipse.persistence.jpa.jpql.parser.LikeExpression;
 import org.eclipse.persistence.jpa.jpql.parser.LocateExpression;
 import org.eclipse.persistence.jpa.jpql.parser.LowerExpression;
+import org.eclipse.persistence.jpa.jpql.parser.MathDoubleExpression;
 import org.eclipse.persistence.jpa.jpql.parser.MaxFunction;
 import org.eclipse.persistence.jpa.jpql.parser.MinFunction;
 import org.eclipse.persistence.jpa.jpql.parser.ModExpression;
@@ -75,6 +77,7 @@ import org.eclipse.persistence.jpa.jpql.parser.SizeExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SqrtExpression;
 import org.eclipse.persistence.jpa.jpql.parser.StateFieldPathExpression;
 import org.eclipse.persistence.jpa.jpql.parser.StringLiteral;
+import org.eclipse.persistence.jpa.jpql.parser.SubExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SubstringExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SubtractionExpression;
 import org.eclipse.persistence.jpa.jpql.parser.SumFunction;
@@ -479,6 +482,25 @@ public abstract class ParameterTypeVisitor extends AbstractTraverseParentVisitor
     public void visit(LowerExpression expression) {
         // The lower function always have a return type
         this.expression = expression;
+    }
+
+    @Override
+    public void visit(MathDoubleExpression.Power expression) {
+        // CAST converts its input before POWER or a comparison uses the result.
+        Expression parent = inputParameter.getParent();
+        while (parent instanceof SubExpression) {
+            parent = parent.getParent();
+        }
+        if (parent instanceof CastExpression) {
+            type = Object.class;
+        }
+        // Both arguments are numeric, but the base and exponent can have different types.
+        else if (expression.isAncestor(inputParameter)) {
+            type = Number.class;
+        }
+        else {
+            this.expression = expression;
+        }
     }
 
     @Override
