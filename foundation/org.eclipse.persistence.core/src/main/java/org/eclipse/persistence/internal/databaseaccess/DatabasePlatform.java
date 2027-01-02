@@ -3257,6 +3257,14 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
 
     /**
      * INTERNAL:
+     * Return if the ON clause of a join can have a subquery, also if there are outer joins in the FROM clause.
+     */
+    public boolean supportsSubqueryInOnClause() {
+        return true;
+    }
+
+    /**
+     * INTERNAL:
      * Return if brackets can be used in the ON clause for outer joins.
      */
     public boolean supportsOuterJoinsWithBrackets() {

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -46,6 +46,7 @@ import org.eclipse.persistence.internal.helper.FunctionField;
 import org.eclipse.persistence.internal.helper.Helper;
 import org.eclipse.persistence.internal.history.DecoratedDatabaseTable;
 import org.eclipse.persistence.internal.history.UniversalAsOfClause;
+import org.eclipse.persistence.internal.queries.StatementQueryMechanism;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.AggregateCollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
@@ -160,6 +161,9 @@ public class SQLSelectStatement extends SQLStatement {
 
     /** Used for subselects. */
     protected SQLSelectStatement parentStatement;
+
+    /** The classes whose additional criteria this subselect is a part of. They are not applied again in it. */
+    private transient Set<Class<?>> enclosingCriteria;
 
     /** Whether a sub-select nested in this statement, at any depth, has a set operation (UNION, INTERSECT, EXCEPT). */
     protected boolean hasNestedSetOperation;
@@ -374,6 +378,8 @@ public class SQLSelectStatement extends SQLStatement {
                     DatabaseTable relationTable = outerExpression.getRelationTable();
                     boolean hasAdditionalJoinExpressions = holder.hasAdditionalJoinExpressions();
                     boolean isMapKeyObject = holder.hasMapKeyHolder();
+                    boolean derivedTable = holder.usesDerivedTable(platform);
+                    Expression targetCriteria = derivedTable ? null : holder.targetCriteria;
                     Expression additionalOnExpression = outerExpression.getOnClause();
                     if (relationTable == null) {
                         if (outerExpression.isDirectCollection()) {
@@ -407,6 +413,9 @@ public class SQLSelectStatement extends SQLStatement {
                                 writer.write(" JOIN ");
                             }
                             Expression sourceToTargetJoin = holder.outerJoinedMappingCriteria;
+                            if (targetCriteria != null) {
+                                sourceToTargetJoin = sourceToTargetJoin.and(targetCriteria);
+                            }
                             if (additionalOnExpression != null) {
                                 if (sourceToTargetJoin == null) {
                                     sourceToTargetJoin = additionalOnExpression;
@@ -422,14 +431,8 @@ public class SQLSelectStatement extends SQLStatement {
                             if (hasAdditionalJoinExpressions && platform.supportsNestingOuterJoins()) {
                                 writer.write("(");
                             }
-                            targetTable.printSQL(printer);
-                            writer.write(" ");
-                            if (targetAlias.isDecorated()) {
-                                ((DecoratedDatabaseTable)targetAlias).getAsOfClause().printSQL(printer);
-                                writer.write(" ");
-                            }
+                            holder.printTarget(printer, derivedTable);
                             outerJoinedAliases.add(targetAlias);
-                            targetAlias.printSQL(printer);
                             printForUpdateClauseOnJoin(targetAlias, printer, shouldPrintUpdateClauseForAllTables, aliasesOfTablesToBeLocked, platform);
                             if (hasAdditionalJoinExpressions && platform.supportsNestingOuterJoins()) {
                                 holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
@@ -448,7 +451,8 @@ public class SQLSelectStatement extends SQLStatement {
                                 printOnClause(sourceToTargetJoin, printer, platform);
                             }
                             if (hasAdditionalJoinExpressions && !platform.supportsNestingOuterJoins()) {
-                                holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
+                                // An inner join would remove the sources whose target does not match the criteria.
+                                holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables, isOuterJoin && holder.targetCriteria != null);
                             }
                         }
                     } else {
@@ -501,12 +505,14 @@ public class SQLSelectStatement extends SQLStatement {
                         relationAlias.printSQL(printer);
                         printForUpdateClauseOnJoin(relationAlias, printer, shouldPrintUpdateClauseForAllTables, aliasesOfTablesToBeLocked, platform);
                         if (!platform.supportsNestingOuterJoins()) {
-                            printOnClause(sourceToRelationJoin.and(additionalOnExpression), printer, platform);
+                            printOnClause(sourceToRelationJoin.and(targetCriteria).and(additionalOnExpression), printer, platform);
                         }
+                        // Without nested joins an inner join would remove the sources whose targets do not match the criteria.
+                        boolean outerJoinAll = isOuterJoin && holder.targetCriteria != null && !platform.supportsNestingOuterJoins();
 
                         if (isMapKeyObject) {
                             // Append join to map key.
-                            if (isOuterJoin && !session.getPlatform().supportsANSIInnerJoinSyntax()) {
+                            if (outerJoinAll || (isOuterJoin && !session.getPlatform().supportsANSIInnerJoinSyntax())) {
                                 writer.write(" LEFT OUTER");
                             }
                             writer.write(" JOIN ");
@@ -522,11 +528,11 @@ public class SQLSelectStatement extends SQLStatement {
                             printOnClause(relationToKeyJoin.and(additionalOnExpression), printer, platform);
 
                             if (holder.mapKeyHolder.hasAdditionalJoinExpressions()) {
-                                holder.mapKeyHolder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
+                                holder.mapKeyHolder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables, outerJoinAll);
                             }
                         }
 
-                        if (isOuterJoin && !session.getPlatform().supportsANSIInnerJoinSyntax()) {
+                        if (outerJoinAll || (isOuterJoin && !session.getPlatform().supportsANSIInnerJoinSyntax())) {
                             // if the DB does not support 'JOIN', do a left outer
                             // join instead. This will give the same result because
                             // the left table is a join table and has therefore
@@ -534,23 +540,17 @@ public class SQLSelectStatement extends SQLStatement {
                             writer.write(" LEFT OUTER");
                         }
                         writer.write(" JOIN ");
-                        targetTable.printSQL(printer);
-                        writer.write(" ");
-                        if (targetAlias.isDecorated()) {
-                            ((DecoratedDatabaseTable)targetAlias).getAsOfClause().printSQL(printer);
-                            writer.write(" ");
-                        }
+                        holder.printTarget(printer, derivedTable);
                         outerJoinedAliases.add(targetAlias);
-                        targetAlias.printSQL(printer);
                         printForUpdateClauseOnJoin(targetAlias, printer, shouldPrintUpdateClauseForAllTables, aliasesOfTablesToBeLocked, platform);
                         printOnClause(relationToTargetJoin, printer, platform);
 
                         if (hasAdditionalJoinExpressions) {
-                            holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables);
+                            holder.printAdditionalJoins(printer, outerJoinedAliases, aliasesOfTablesToBeLocked, shouldPrintUpdateClauseForAllTables, outerJoinAll);
                         }
                         if (platform.supportsNestingOuterJoins()) {
                             writer.write(")");
-                            printOnClause(sourceToRelationJoin.and(additionalOnExpression), printer, platform);
+                            printOnClause(sourceToRelationJoin.and(targetCriteria).and(additionalOnExpression), printer, platform);
                         }
                     }
                 }
@@ -563,13 +563,28 @@ public class SQLSelectStatement extends SQLStatement {
     }
 
     /**
+     * Print the expression without brackets around it and around the parts of an AND.
+     */
+    private static void printWithoutBrackets(Expression expression, ExpressionSQLPrinter printer) {
+        if (expression.isRelationExpression()) {
+            ((RelationExpression)expression).printSQLNoParens(printer);
+        } else if (expression.isLogicalExpression() && expression.getOperator().getSelector() == ExpressionOperator.And) {
+            printWithoutBrackets(((LogicalExpression)expression).getFirstChild(), printer);
+            printer.printString(" AND ");
+            printWithoutBrackets(((LogicalExpression)expression).getSecondChild(), printer);
+        } else {
+            expression.printSQL(printer);
+        }
+    }
+
+    /**
      * Print the outer join ON clause.
      * Some databases do not allow brackets.
      */
     protected void printOnClause(Expression onClause, ExpressionSQLPrinter printer, DatabasePlatform platform) throws IOException {
         printer.getWriter().write(" ON ");
         if (!platform.supportsOuterJoinsWithBrackets()) {
-            ((RelationExpression)onClause).printSQLNoParens(printer);
+            printWithoutBrackets(onClause, printer);
         } else {
             onClause.printSQL(printer);
         }
@@ -1073,6 +1088,13 @@ public class SQLSelectStatement extends SQLStatement {
 
         // Always iterator on the builder, as the where clause may not contain the builder, i.e. value=value.
         iterator.iterateOn(getBuilder());
+
+        // A subquery in the criteria may refer to the relation table, and must not add it to its own FROM clause.
+        for (OuterJoinExpressionHolder holder : getOuterJoinExpressionsHolders()) {
+            if (holder.targetCriteria != null && holder.outerJoinedMappingCriteria != null) {
+                iterator.iterateOn(holder.outerJoinedMappingCriteria);
+            }
+        }
 
         Map<DatabaseTable, DatabaseTable> allTables = iterator.getResult();
         setTableAliases(allTables);
@@ -1602,6 +1624,10 @@ public class SQLSelectStatement extends SQLStatement {
                     }
                     allExpressions.add(expression);
                 }
+                if (holder.targetCriteria != null) {
+                    holder.targetCriteria = rebuildExpression(holder.targetCriteria, builder, clonedExpressions);
+                    allExpressions.add(holder.targetCriteria);
+                }
                 if (holder.outerJoinedAdditionalJoinCriteria != null) {
                     rebuildAndAddExpressions(holder.outerJoinedAdditionalJoinCriteria, allExpressions, builder, clonedExpressions);
                 }
@@ -1695,6 +1721,9 @@ public class SQLSelectStatement extends SQLStatement {
                 Expression criteria = holder.outerJoinedMappingCriteria;//
                 if (criteria != null) {
                     allExpressions.add(criteria);
+                }
+                if (holder.targetCriteria != null) {
+                    allExpressions.add(holder.targetCriteria);
                 }
 
                 Map<DatabaseTable, Expression> map = holder.outerJoinedAdditionalJoinCriteria;
@@ -2266,6 +2295,79 @@ public class SQLSelectStatement extends SQLStatement {
      */
     public void setParentStatement(SQLSelectStatement parentStatement) {
         this.parentStatement = parentStatement;
+    }
+
+    /**
+     * Add the columns of the aliased table that are used in this statement and its sub-selects.
+     */
+    void collectColumns(DatabaseTable alias, Set<DatabaseField> columns) {
+        ExpressionIterator<Void> iterator = new ExpressionIterator<>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isSubSelectExpression()) {
+                    if (((SubSelectExpression) each).getSubQuery().getQueryMechanism() instanceof StatementQueryMechanism mechanism
+                            && mechanism.getSQLStatement() instanceof SQLSelectStatement subSelect) {
+                        subSelect.collectColumns(alias, columns);
+                    }
+                } else if (each.isFieldExpression() || (each.isQueryKeyExpression() && ((QueryKeyExpression) each).isAttribute())) {
+                    DatabaseField field = ((DataExpression) each).getAliasedField();
+                    if (field != null && alias.equals(field.getTable())) {
+                        columns.add(field);
+                    }
+                }
+            }
+        };
+        List<Object> clauses = new ArrayList<>(getFields());
+        clauses.add(getWhereClause());
+        clauses.add(getHavingExpression());
+        clauses.add(getStartWithExpression());
+        clauses.add(getConnectByExpression());
+        if (hasNonSelectFields()) {
+            clauses.addAll(getNonSelectFields());
+        }
+        if (hasGroupByExpressions()) {
+            clauses.addAll(getGroupByExpressions());
+        }
+        if (hasOrderByExpressions()) {
+            clauses.addAll(getOrderByExpressions());
+        }
+        if (hasOrderSiblingsByExpressions()) {
+            clauses.addAll(getOrderSiblingsByExpressions());
+        }
+        if (hasUnionExpressions()) {
+            clauses.addAll(getUnionExpressions());
+        }
+        for (OuterJoinExpressionHolder holder : getOuterJoinExpressionsHolders()) {
+            clauses.add(holder.outerJoinedMappingCriteria);
+            clauses.add(holder.targetCriteria);
+            if (holder.joinExpression != null) {
+                clauses.add(holder.joinExpression.getOnClause());
+            }
+            if (holder.outerJoinedAdditionalJoinCriteria != null) {
+                clauses.addAll(holder.outerJoinedAdditionalJoinCriteria.values());
+            }
+        }
+        for (Object clause : clauses) {
+            if (clause instanceof Expression expression) {
+                iterator.iterateOn(expression);
+            }
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * Return the classes whose additional criteria this statement is a part of, directly or through enclosing statements.
+     */
+    public Set<Class<?>> getEnclosingCriteria() {
+        return enclosingCriteria == null ? Collections.emptySet() : enclosingCriteria;
+    }
+
+    /**
+     * INTERNAL:
+     * Set the classes whose additional criteria this statement is a part of.
+     */
+    public void setEnclosingCriteria(Set<Class<?>> enclosingCriteria) {
+        this.enclosingCriteria = enclosingCriteria;
     }
 
     /**

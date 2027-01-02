@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -37,15 +37,13 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
-import org.eclipse.persistence.internal.expressions.CompoundExpression;
-import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.CompleteExpressionIterator;
 import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.expressions.SubSelectExpression;
 import org.eclipse.persistence.internal.helper.ConcurrentFixedCache;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.Helper;
-import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.ChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
@@ -61,10 +59,10 @@ import org.eclipse.persistence.queries.QueryResultsCachePolicy;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReadObjectQuery;
 import org.eclipse.persistence.queries.ReadQuery;
-import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.UpdateObjectQuery;
 import org.eclipse.persistence.queries.WriteObjectQuery;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -72,6 +70,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.Vector;
 import java.util.concurrent.TimeUnit;
 
@@ -97,6 +96,10 @@ import java.util.concurrent.TimeUnit;
  * @see ClassDescriptor
  */
 public class DescriptorQueryManager implements Cloneable, Serializable {
+    /** The value computed for this class before it declared one, so that already serialized descriptors can be read. */
+    @Serial
+    private static final long serialVersionUID = -5419436247114129346L;
+
     protected InsertObjectQuery insertQuery;
     protected UpdateObjectQuery updateQuery;
     protected ReadObjectQuery readObjectQuery;
@@ -107,6 +110,12 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
     protected boolean hasCustomMultipleTableJoinExpression;
     protected String additionalCriteria;
     protected transient Expression additionalJoinExpression;
+    /** The additional criteria alone, without the other conditions of the additional join expression. */
+    private transient Expression additionalCriteriaExpression;
+    /** The additional join expression without the additional criteria. */
+    private transient Expression joinExpressionWithoutCriteria;
+    /** The restriction to the current tenant, only set if there are additional criteria. */
+    private transient Expression tenantCriteria;
     protected transient Expression multipleTableJoinExpression;
     protected Map<String, List<DatabaseQuery>> queries;
     protected transient Map<DatabaseTable, Expression> tablesJoinExpressions;
@@ -353,6 +362,51 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
      */
     public Expression getAdditionalJoinExpression() {
         return additionalJoinExpression;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the expression built from the additional criteria, or null if there are none.
+     * It is a part of the additional join expression, which also joins the tables of the descriptor.
+     */
+    public Expression getAdditionalCriteriaExpression() {
+        return additionalCriteriaExpression;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the additional join expression without the additional criteria, or null if there is none.
+     * It is only set if there are additional criteria.
+     */
+    public Expression getJoinExpressionWithoutCriteria() {
+        return joinExpressionWithoutCriteria;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the restriction to the current tenant, or null if there is none. It is only set if there are additional criteria.
+     */
+    public Expression getTenantCriteria() {
+        return tenantCriteria;
+    }
+
+    /**
+     * INTERNAL:
+     * Add the restriction to the current tenant to the additional join expression.
+     * It is kept where the additional criteria are not applied, because they would be applied within themselves.
+     */
+    public void addTenantCriteria(Expression criteria) {
+        additionalJoinExpression = additionalJoinExpression == null ? criteria : andTwisted(additionalJoinExpression, criteria);
+        if (hasAdditionalCriteria()) {
+            tenantCriteria = criteria;
+            joinExpressionWithoutCriteria = joinExpressionWithoutCriteria == null
+                    ? criteria : andTwisted(joinExpressionWithoutCriteria, criteria);
+        }
+    }
+
+    private static Expression andTwisted(Expression expression, Expression criteria) {
+        ExpressionBuilder builder = expression.getBuilder();
+        return expression.and(builder.twist(criteria, builder));
     }
 
     /**
@@ -966,6 +1020,11 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
             );
 
             updatePropertyParameterExpression(selectionCriteria);
+            SubSelectExpression.markAdditionalCriteria(selectionCriteria, getDescriptor().getJavaClass());
+            additionalCriteriaExpression = selectionCriteria.clone().rebuildOn(new ExpressionBuilder());
+            if (additionalJoinExpression != null) {
+                joinExpressionWithoutCriteria = additionalJoinExpression.rebuildOn(new ExpressionBuilder());
+            }
             additionalJoinExpression = selectionCriteria.and(additionalJoinExpression);
         }
 
@@ -987,23 +1046,14 @@ public class DescriptorQueryManager implements Cloneable, Serializable {
      * @see #postInitialize
      */
     protected void updatePropertyParameterExpression(Expression exp) {
-        if (exp.isCompoundExpression()) {
-            updatePropertyParameterExpression(((CompoundExpression) exp).getFirstChild());
-            updatePropertyParameterExpression(((CompoundExpression) exp).getSecondChild());
-        } else if (exp.isFunctionExpression()) {
-            for (Expression e : ((FunctionExpression) exp).getChildren()) {
-                updatePropertyParameterExpression(e);
+        new CompleteExpressionIterator() {
+            @Override
+            protected void visit(Expression each) {
+                if (each.isParameterExpression()) {
+                    ((ParameterExpression) each).setIsProperty(true);
+                }
             }
-        } else if (exp.isSubSelectExpression()) {
-            ReportQuery subSelectQuery = ((SubSelectExpression) exp).getSubQuery();
-            for (ReportItem item : subSelectQuery.getItems()) {
-                updatePropertyParameterExpression(item.getAttributeExpression());
-            }
-        }
-
-        if (exp.isParameterExpression()) {
-            ((ParameterExpression) exp).setIsProperty(true);
-        }
+        }.iterateOn(exp);
     }
 
     /**

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -20,16 +21,22 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 
 /**
  * Used for wrapping collection of values or expressions.
  */
 public class CollectionExpression extends ConstantExpression {
+    /** The value computed for this class before it declared one, so that already serialized queries can be read. */
+    @Serial
+    private static final long serialVersionUID = 7462781858157295982L;
+
     public CollectionExpression() {
     }
     public CollectionExpression(Object newValue, Expression baseExpression) {
@@ -83,6 +90,44 @@ public class CollectionExpression extends ConstantExpression {
                 }
             }
         }
+    }
+
+    @Override
+    public Expression rebuildOn(Expression newBase) {
+        return replaceElements((CollectionExpression) super.rebuildOn(newBase), element -> element.rebuildOn(newBase));
+    }
+
+    @Override
+    public Expression twistedForBaseAndContext(Expression newBase, Expression context, Expression oldBase) {
+        CollectionExpression result = (CollectionExpression) super.twistedForBaseAndContext(newBase, context, oldBase);
+        if (result == this && hasPathElement()) {
+            result = (CollectionExpression) clone();
+        }
+        return replaceElements(result, element -> element.twistedForBaseAndContext(newBase, context, oldBase));
+    }
+
+    /**
+     * Replace the elements that depend on the base. Values and parameters only have a local base, which is replaced already.
+     */
+    private CollectionExpression replaceElements(CollectionExpression result, UnaryOperator<Expression> replacement) {
+        if (hasPathElement()) {
+            List<Object> newValues = new ArrayList<>();
+            Iterator<?> copies = ((Collection<?>) result.value).iterator();
+            for (Object element : (Collection<?>) this.value) {
+                Object copy = copies.next();
+                newValues.add(isPath(element) ? replacement.apply((Expression) element) : copy);
+            }
+            result.setValue(newValues);
+        }
+        return result;
+    }
+
+    private boolean hasPathElement() {
+        return this.value instanceof Collection<?> values && values.stream().anyMatch(CollectionExpression::isPath);
+    }
+
+    private static boolean isPath(Object element) {
+        return element instanceof Expression expression && !expression.isParameterExpression() && !expression.isConstantExpression();
     }
 
     /**

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -252,7 +253,13 @@ public class ConstantExpression extends Expression {
      */
     @Override
     public Expression twistedForBaseAndContext(Expression newBase, Expression context, Expression oldBase) {
-        return this;
+        if (this.localBase == null) {
+            return this;
+        }
+        // The value is converted with the mapping of the local base, which needs the descriptor of the new base.
+        Expression result = clone();
+        result.setLocalBase(this.localBase.twistedForBaseAndContext(newBase, context, oldBase));
+        return result;
     }
 
     /**

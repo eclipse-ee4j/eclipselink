@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -28,14 +29,23 @@ import org.eclipse.persistence.queries.ReadQuery;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.UnaryOperator;
 
 /**
  * Superclass for any object type expressions.
  */
 public abstract class ObjectExpression extends DataExpression {
+    /**
+     * Pinned to the value computed for the class before issue 1563, so that serialized
+     * queries stay readable across versions when non-private members are added.
+     */
+    private static final long serialVersionUID = -7839389723205647809L;
+
     protected transient ClassDescriptor descriptor;
     public List<Expression> derivedExpressions;
 
@@ -361,6 +371,58 @@ public abstract class ObjectExpression extends DataExpression {
 
     public void doUseOuterJoin() {
         shouldUseOuterJoin = true;
+    }
+
+    /**
+     * INTERNAL:
+     * Build the additional criteria of the descriptor with this as the base.
+     * An outer join of the query must not become an inner one, and a join that is used in a sub-select is only visible there.
+     * In these cases the criteria do not share the joins of the query.
+     */
+    public Expression buildAdditionalCriteria(Expression criteria, UnaryOperator<Expression> builder) {
+        List<Expression> joinsOfQuery = this.derivedExpressions;
+        if (joinsOfQuery == null || !needsOwnJoins(criteria, joinsOfQuery)) {
+            return builder.apply(criteria);
+        }
+        this.derivedExpressions = null;
+        try {
+            return builder.apply(criteria);
+        } finally {
+            List<Expression> joinsOfCriteria = this.derivedExpressions;
+            this.derivedExpressions = joinsOfQuery;
+            if (joinsOfCriteria != null) {
+                joinsOfCriteria.forEach(this::addDerivedExpression);
+            }
+        }
+    }
+
+    private static boolean needsOwnJoins(Expression criteria, List<Expression> joinsOfQuery) {
+        boolean[] hasSubSelect = {false};
+        Set<String> names = new HashSet<>();
+        new ExpressionIterator<Void>() {
+            @Override
+            public void iterate(Expression each) {
+                if (each.isSubSelectExpression()) {
+                    hasSubSelect[0] = true;
+                } else if (each.isQueryKeyExpression()) {
+                    names.add(each.getName());
+                }
+            }
+        }.iterateOn(criteria);
+        return hasSubSelect[0] || hasOuterJoin(joinsOfQuery, names);
+    }
+
+    private static boolean hasOuterJoin(List<Expression> joins, Set<String> names) {
+        for (Expression join : joins) {
+            if (join.isQueryKeyExpression() && names.contains(join.getName())) {
+                QueryKeyExpression expression = (QueryKeyExpression) join;
+                if (expression.shouldUseOuterJoin()
+                        || (expression.derivedExpressions != null && hasOuterJoin(expression.derivedExpressions, names))) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public QueryKeyExpression existingDerivedExpressionNamed(String attributeName) {

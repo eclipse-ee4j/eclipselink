@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2013, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -17,6 +18,7 @@ package org.eclipse.persistence.internal.expressions;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.history.DecoratedDatabaseTable;
@@ -29,8 +31,10 @@ import java.io.Serializable;
 import java.io.Writer;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Holder class storing a QueryKeyExpression representing an outer join
@@ -62,6 +66,9 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
 
     Expression outerJoinedMappingCriteria;
 
+    /** The additional criteria of the target, part of the ON clause. */
+    Expression targetCriteria;
+
     // table join expressions keyed by the tables
     Map<DatabaseTable, Expression> outerJoinedAdditionalJoinCriteria;
     // used in case no corresponding outerJoinExpression is provided -
@@ -89,6 +96,74 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
         this.outerJoinedMappingCriteria = holder.outerJoinedMappingCriteria;
         this.outerJoinedAdditionalJoinCriteria = holder.outerJoinedAdditionalJoinCriteria;
         this.descriptor = holder.descriptor;
+    }
+
+    /**
+     * Must the target be replaced with a derived table that applies the criteria, because the ON clause cannot have their subquery?
+     */
+    boolean usesDerivedTable(DatabasePlatform platform) {
+        if (this.targetCriteria == null || platform.supportsSubqueryInOnClause()) {
+            return false;
+        }
+        boolean[] hasSubquery = {false};
+        new ExpressionIterator<Void>() {
+            @Override
+            public void iterate(Expression each) {
+                hasSubquery[0] |= each.isSubSelectExpression();
+            }
+        }.iterateOn(this.targetCriteria);
+        return hasSubquery[0];
+    }
+
+    /**
+     * Print the target table and its alias, or "(SELECT t1.ID, t1.NAME FROM target t1 WHERE criteria) t1".
+     * The alias is the same inside and outside, so the criteria can be printed as they are.
+     */
+    void printTarget(ExpressionSQLPrinter printer, boolean derivedTable) throws IOException {
+        Writer writer = printer.getWriter();
+        if (derivedTable) {
+            writer.write("(SELECT ");
+            String separator = "";
+            for (DatabaseField column : targetColumns()) {
+                writer.write(separator);
+                printer.printField(column);
+                separator = ", ";
+            }
+            writer.write(" FROM ");
+        }
+        this.targetTable.printSQL(printer);
+        writer.write(" ");
+        if (this.targetAlias.isDecorated()) {
+            ((DecoratedDatabaseTable) this.targetAlias).getAsOfClause().printSQL(printer);
+            writer.write(" ");
+        }
+        this.targetAlias.printSQL(printer);
+        if (derivedTable) {
+            writer.write(" WHERE ");
+            this.targetCriteria.printSQL(printer);
+            writer.write(") ");
+            this.targetAlias.printSQL(printer);
+        }
+    }
+
+    /**
+     * Return the columns of the target that are mapped or used in the statement. "t1.*" would not include hidden columns.
+     */
+    private Set<DatabaseField> targetColumns() {
+        Set<DatabaseField> columns = new LinkedHashSet<>();
+        DatabaseTable table = this.joinExpression.getDescriptor().getTables().get(0);
+        List<DatabaseField> mappedFields = new ArrayList<>(this.joinExpression.getDescriptor().getAllFields());
+        // These include columns of the relationship, such as the one for the order of a list.
+        mappedFields.addAll(this.joinExpression.getFields());
+        for (DatabaseField field : mappedFields) {
+            if (field.getTable().equals(table)) {
+                DatabaseField column = field.clone();
+                column.setTable(this.targetAlias);
+                columns.add(column);
+            }
+        }
+        this.statement.collectColumns(this.targetAlias, columns);
+        return columns;
     }
 
     protected void process(boolean usesHistory) {
