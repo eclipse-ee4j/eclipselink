@@ -1,7 +1,6 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -5636,6 +5635,35 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * @see RepeatableWriteUnitOfWork
      */
     public boolean shouldForceReadFromDB(ObjectBuildingQuery query, Object primaryKey){
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the commit has invalidated the class in the shared cache, because the changes of an earlier flush
+     * were dropped by clear().
+     * @see RepeatableWriteUnitOfWork
+     */
+    public boolean isInvalidatedOnCommit(ClassDescriptor descriptor) {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the object is not new and was changed by a flush before a clear().
+     * @see RepeatableWriteUnitOfWork
+     */
+    public boolean isWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the shared cache may not have the changes that this unit of work has written of the object, which is
+     * not registered any more, or of an object that is cloned together with it.
+     * @see RepeatableWriteUnitOfWork
+     */
+    public boolean shouldForceReadFromDB(ClassDescriptor descriptor, Object primaryKey) {
         return false;
     }
 

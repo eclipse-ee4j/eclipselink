@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -571,12 +571,13 @@ public class FetchGroupManager implements Cloneable, java.io.Serializable {
     }
 
     /**
+     * INTERNAL:
      * Copy one fetched value onto the backup clone.
      * Direct values, embedded values, and aggregate collections use the backup
      * operation so a non-mutable Date or Calendar stays the working instance.
      * An independent copy would make deferred change detection flush {@code setTime}.
      */
-    private static void copyToBackup(DatabaseMapping mapping, Object workingClone, Object backupClone, UnitOfWorkImpl uow) {
+    public static void copyToBackup(DatabaseMapping mapping, Object workingClone, Object backupClone, UnitOfWorkImpl uow) {
         if (mapping.isAbstractDirectMapping() || mapping.isAggregateObjectMapping()
                 || mapping.isAggregateCollectionMapping()) {
             mapping.buildBackupClone(workingClone, backupClone, uow);

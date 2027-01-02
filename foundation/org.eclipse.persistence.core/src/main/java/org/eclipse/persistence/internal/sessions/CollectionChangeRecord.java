@@ -1,6 +1,6 @@
 /*
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -543,10 +543,6 @@ public class CollectionChangeRecord extends DeferrableChangeRecord implements or
      * applied before additions.
      */
     private void mergeMapChanges(CollectionChangeRecord incoming, UnitOfWorkChangeSet mergeTo, UnitOfWorkChangeSet mergeFrom) {
-        if (incoming == this) {
-            // An object that is merged again after a flush can still use the change set of the first flush.
-            return;
-        }
         for (ObjectChangeSet change : incoming.getRemoveObjectList().keySet()) {
             ObjectChangeSet localChange = mergeTo.findOrIntegrateObjectChangeSet(change, mergeFrom);
             for (Object key : incoming.getRemoveObjectKeys(change)) {

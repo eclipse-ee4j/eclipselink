@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -896,6 +896,16 @@ public class MergeManager {
             } else if (objectChangeSet == null) {
                 // #6, 7 - referenced objects
                 // PERF: If we have no change set and it has an original, then no merging is required, just use the original object.
+            } else if (!objectChangeSet.isNew() && objectChangeSet.hasChanges() && unitOfWork.isWrittenBeforeClear(descriptor, objectChangeSet.getId())) {
+                // The original misses the changes of a flush before a clear(), later changes do not fit. The clone has them.
+                // Another transaction cannot have changed the row since. The original stays invalid, but some references
+                // to it do not check that. A detached clone can have changes that were never written.
+                if (unitOfWork.isObjectRegistered(clone)) {
+                    objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
+                    updateCacheKeyProperties(unitOfWork, cacheKey, original, clone, objectChangeSet, descriptor);
+                } else {
+                    objectBuilder.mergeChangesIntoObject(original, objectChangeSet, clone, this, targetSession, false, false);
+                }
             } else if (descriptor.getFullyMergeEntity() && objectChangeSet.hasChanges()){
                 objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
             } else {
@@ -1097,8 +1107,29 @@ public class MergeManager {
         // Must use the java class as this may be a bean that we are merging and it may not have the same class as the
         // objects in the cache.  As of EJB 2.0.
         Object objectFromCache = null;
-        if (primaryKey != null) {
-            objectFromCache = unitOfWork.getIdentityMapAccessorInstance().getFromIdentityMap(primaryKey, null, descriptor.getJavaClass(), false, descriptor);
+        // A refresh replaces the state of the object anyway.
+        boolean isWritten = primaryKey != null && !isForRefresh && unitOfWork.shouldForceReadFromDB(descriptor, primaryKey);
+        if (isWritten) {
+            // The shared cache does not have the changes of an earlier flush, merging into its state would write them again.
+            CacheKey cacheKey = unitOfWork.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+            objectFromCache = cacheKey == null ? null : cacheKey.getObject();
+            if (!descriptor.getJavaClass().isInstance(objectFromCache)) {
+                // Not registered, or an entity of another subclass has the primary key now.
+                objectFromCache = unitOfWork.readObject(clone);
+            }
+        }
+        if (objectFromCache == null && primaryKey != null) {
+            Object original = !isWritten ? null : unitOfWork.getParentIdentityMapSession(descriptor, false, false)
+                    .getIdentityMapAccessorInstance().getFromIdentityMap(primaryKey, descriptor.getJavaClass(), descriptor);
+            if (original == null || unitOfWork.wasDeleted(original)) {
+                objectFromCache = unitOfWork.getIdentityMapAccessorInstance().getFromIdentityMap(primaryKey, null, descriptor.getJavaClass(), false, descriptor);
+            } else {
+                // The row was deleted before a clear(), only the shared cache still has the object.
+                checkNewObjectLockVersion(clone, primaryKey, descriptor, unitOfWork);
+                Object object = unitOfWork.cloneAndRegisterNewObject(clone, shouldForceCascade);
+                this.mergedNewObjects.put(object, object);
+                return object;
+            }
         }
         if (objectFromCache == null) {
             // Ensure we return the working copy if this has already been registered.
@@ -1387,7 +1418,9 @@ public class MergeManager {
                         cacheKey.setWriteLockValue(unitOfWork.getIdentityMapAccessor().getWriteLockValue(clone));
                     }
                     cacheKey.setObject(original);
-                    if (descriptor.getCacheInvalidationPolicy().shouldUpdateReadTimeOnUpdate() || ((objectChangeSet != null) && objectChangeSet.isNew())) {
+                    boolean isNew = objectChangeSet != null && objectChangeSet.isNew();
+                    // A new read time would make an invalidated object valid again.
+                    if (isNew || (descriptor.getCacheInvalidationPolicy().shouldUpdateReadTimeOnUpdate() && !unitOfWork.isInvalidatedOnCommit(descriptor))) {
                         cacheKey.setReadTime(getSystemTime());
                     }
                     cacheKey.updateAccess();

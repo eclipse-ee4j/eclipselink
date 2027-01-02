@@ -1118,8 +1118,11 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
 
         // PERF: If a locking query, or isolated always, then cache is ignored, so no point checking.
         // An error should be thrown on prepare is checkCacheOnly is used with these.
-        if ((!unitOfWork.isNestedUnitOfWork()) && (this.descriptor.getCachePolicy().shouldIsolateObjectsInUnitOfWork()  || isLockQuery()) || unitOfWork.shouldForceReadFromDB(this, null)) {
+        if ((!unitOfWork.isNestedUnitOfWork()) && (this.descriptor.getCachePolicy().shouldIsolateObjectsInUnitOfWork()  || isLockQuery())) {
             return null;
+        }
+        if (unitOfWork.shouldForceReadFromDB(this, null)) {
+            return shouldCheckCacheOnly() ? InvalidObject.instance : null;
         }
 
         // follow the execution path in looking for the object.
@@ -1133,6 +1136,14 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             // treat this as cache hit but return null.  Bug 2782991.
             if (result == InvalidObject.instance) {
                 return result;
+            }
+            // The key of a query that selects by other means is only known now.
+            if (this instanceof ReadObjectQuery readQuery && readQuery.getSelectionId() == null && unitOfWork.wasTransactionBegunPrematurely()) {
+                Object implementation = this.descriptor.getObjectBuilder().unwrapObject(result, unitOfWork);
+                Object primaryKey = this.descriptor.getObjectBuilder().extractPrimaryKeyFromObject(implementation, unitOfWork, true);
+                if (primaryKey != null && unitOfWork.shouldForceReadFromDB(this.descriptor, primaryKey)) {
+                    return shouldCheckCacheOnly() ? InvalidObject.instance : null;
+                }
             }
             Object clone = registerResultInUnitOfWork(result, unitOfWork, translationRow, false);
             if (shouldConformResultsInUnitOfWork() && unitOfWork.isObjectDeleted(clone)) {
