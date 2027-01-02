@@ -65,6 +65,7 @@ import org.eclipse.persistence.sequencing.Sequence;
 import org.eclipse.persistence.sequencing.SequencingControl;
 import org.eclipse.persistence.sessions.DatasourceLogin;
 import org.eclipse.persistence.sessions.Login;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 import org.eclipse.persistence.sessions.SessionProfiler;
 import org.eclipse.persistence.tools.tuning.SessionTuner;
 
@@ -397,6 +398,7 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
         super();
         this.setServerPlatform(new NoServerPlatform(this));
         this.shouldOptimizeResultSetAccess = ObjectLevelReadQuery.isResultSetAccessOptimizedQueryDefault;
+        attachComponentRegistry();
     }
 
     /**
@@ -424,6 +426,11 @@ public class DatabaseSessionImpl extends AbstractSession implements org.eclipse.
         super(project);
         this.setServerPlatform(new NoServerPlatform(this));
         this.shouldOptimizeResultSetAccess = ObjectLevelReadQuery.isResultSetAccessOptimizedQueryDefault;
+        attachComponentRegistry();
+    }
+
+    private void attachComponentRegistry() {
+        SessionComponentRegistry.forSession(this);
     }
 
     /**

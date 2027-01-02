@@ -22,6 +22,7 @@
 //       - 515712: ServerSession numberOfNonPooledConnectionsUsed can become invalid when Exception is thrown connecting accessor
 package org.eclipse.persistence.sessions.server;
 
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.exceptions.ConcurrencyException;
 import org.eclipse.persistence.exceptions.DatabaseException;
@@ -41,8 +42,12 @@ import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
+import org.eclipse.persistence.sessions.ClientSessionFactory;
+import org.eclipse.persistence.sessions.ExclusiveIsolatedClientSessionFactory;
+import org.eclipse.persistence.sessions.IsolatedClientSessionFactory;
 import org.eclipse.persistence.sessions.Login;
 import org.eclipse.persistence.sessions.Project;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -505,19 +510,32 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
             connectionPolicy.setLogin(pool.getLogin());
         }
         ClientSession client = null;
+        SessionComponentRegistry registry = SessionComponentRegistry.forSession(this);
         if (getProject().hasIsolatedClasses()) {
             if (connectionPolicy.isExclusive()) {
-                client = new ExclusiveIsolatedClientSession(this, connectionPolicy, properties);
+                client = registry.get(ExclusiveIsolatedClientSessionFactory.class).create(this, connectionPolicy, properties);
+                logSessionComponentClass(client, ExclusiveIsolatedClientSession.class,
+                        ExclusiveIsolatedClientSessionFactory.class.getSimpleName(),
+                        PersistenceUnitProperties.SESSION_EXCLUSIVE_ISOLATED_CLIENT_CLASS);
             } else {
-                client = new IsolatedClientSession(this, connectionPolicy, properties);
+                client = registry.get(IsolatedClientSessionFactory.class).create(this, connectionPolicy, properties);
+                logSessionComponentClass(client, IsolatedClientSession.class,
+                        IsolatedClientSessionFactory.class.getSimpleName(),
+                        PersistenceUnitProperties.SESSION_ISOLATED_CLIENT_CLASS);
             }
         } else {
             if (connectionPolicy.isExclusiveIsolated()) {
                 throw ValidationException.clientSessionCanNotUseExclusiveConnection();
             } else if(connectionPolicy.isExclusiveAlways()) {
-                client = new ExclusiveIsolatedClientSession(this, connectionPolicy, properties);
+                client = registry.get(ExclusiveIsolatedClientSessionFactory.class).create(this, connectionPolicy, properties);
+                logSessionComponentClass(client, ExclusiveIsolatedClientSession.class,
+                        ExclusiveIsolatedClientSessionFactory.class.getSimpleName(),
+                        PersistenceUnitProperties.SESSION_EXCLUSIVE_ISOLATED_CLIENT_CLASS);
             } else {
-                client = new ClientSession(this, connectionPolicy, properties);
+                client = registry.get(ClientSessionFactory.class).create(this, connectionPolicy, properties);
+                logSessionComponentClass(client, ClientSession.class,
+                        ClientSessionFactory.class.getSimpleName(),
+                        PersistenceUnitProperties.SESSION_CLIENT_CLASS);
             }
         }
         if (isFinalizersEnabled()) {
@@ -531,6 +549,12 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
         }
 
         return client;
+    }
+
+    private void logSessionComponentClass(ClientSession client, Class<?> defaultClass, String role, String propertyKey) {
+        if (client != null && client.getClass() != defaultClass && shouldLog(SessionLog.FINE, SessionLog.PROPERTIES)) {
+            log(SessionLog.FINE, SessionLog.PROPERTIES, "session_component_class", role, propertyKey, client.getClass().getName());
+        }
     }
 
     /**

@@ -59,6 +59,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
+import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.ReferenceMode;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.VersionLockingPolicy;
@@ -483,7 +484,20 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         if (properties != null){
             deployProperties.putAll(properties);
         }
-        EntityManagerSetupImpl newSetupImpl = setupImpl.refreshMetadata(properties);
+        // The explicit name is on the factory. The session does not store it until deploy,
+        // so a refresh would otherwise build a generated name and drop the registered session.
+        Map<String, Object> setupProperties = properties;
+        if (properties == null || !properties.containsKey(PersistenceUnitProperties.SESSION_NAME)) {
+            Object currentName = existingProperties.get(PersistenceUnitProperties.SESSION_NAME);
+            if (currentName instanceof String explicitName && !explicitName.isEmpty()) {
+                // copyWithDefaults keeps the old-name log recorded on a Properties default.
+                setupProperties = properties == null
+                        ? new HashMap<>()
+                        : EntityManagerFactoryProvider.copyWithDefaults(properties);
+                setupProperties.put(PersistenceUnitProperties.SESSION_NAME, explicitName);
+            }
+        }
+        EntityManagerSetupImpl newSetupImpl = setupImpl.refreshMetadata(setupProperties);
         EntityManagerFactoryDelegate oldDelegate = delegate;
         delegate = new EntityManagerFactoryDelegate(newSetupImpl, deployProperties, this);
         // This code has been added to allow validation to occur without actually calling createEntityManager
@@ -506,6 +520,9 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
             }
             synchronized(EntityManagerFactoryProvider.emSetupImpls){
                 // bring back the old emSetupImpl and session
+                if (!sessionName.equals(newSetupImpl.getSessionName())) {
+                    EntityManagerFactoryProvider.emSetupImpls.remove(newSetupImpl.getSessionName());
+                }
                 EntityManagerFactoryProvider.emSetupImpls.put(sessionName, setupImpl);
                 SessionManager.getManager().getSessions().put(sessionName, setupImpl.getSession());
                 setupImpl.setIsMetadataExpired(false);

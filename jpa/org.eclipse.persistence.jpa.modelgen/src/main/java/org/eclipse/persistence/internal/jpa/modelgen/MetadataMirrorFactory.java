@@ -64,7 +64,8 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.Project;
-import org.eclipse.persistence.sessions.server.ServerSession;
+import org.eclipse.persistence.sessions.ServerSessionFactory;
+import org.eclipse.persistence.sessions.SessionComponentRegistry;
 
 /**
  * This metadata factory employs java mirrors to create MetadataClass and is
@@ -280,7 +281,9 @@ public class MetadataMirrorFactory extends MetadataFactory {
      */
     public MetadataProject getMetadataProject(SEPersistenceUnitInfo puInfo) {
         if (! metadataProjects.containsKey(puInfo.getPersistenceUnitName())) {
-            AbstractSession session = new ServerSession(new Project(new DatabaseLogin()));
+            AbstractSession session = SessionComponentRegistry.global()
+                    .get(ServerSessionFactory.class)
+                    .create(new Project(new DatabaseLogin()));
             session.setSessionLog(getLogger().getSession().getSessionLog());
             MetadataProject project = new MetadataProject(puInfo, session, false, false, false, false, false);
             metadataProjects.put(puInfo.getPersistenceUnitName(), project);

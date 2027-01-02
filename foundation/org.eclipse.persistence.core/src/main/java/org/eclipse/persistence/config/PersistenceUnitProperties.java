@@ -2534,6 +2534,85 @@ public final class PersistenceUnitProperties {
      */
     public static final String SESSION_CUSTOMIZER = "eclipselink.session.customizer";
 
+    /**
+     * The {@code eclipselink.session.server} property names a
+     * {@link org.eclipse.persistence.sessions.server.ServerSession} subclass used
+     * when a server session is constructed. Unset executes {@code new ServerSession}.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>the fully qualified name of a class that extends {@link org.eclipse.persistence.sessions.server.ServerSession}
+     * and declares public constructors {@code (Project)}, {@code (Project, int, int)},
+     * {@code (Project, int, int, int)}, and {@code (Project, ConnectionPolicy)}
+     * </ul>
+     *
+     * @see org.eclipse.persistence.sessions.SessionComponentRegistry
+     */
+    public static final String SESSION_SERVER_CLASS = "eclipselink.session.server";
+
+    /**
+     * The {@code eclipselink.session.broker} property names a
+     * {@link org.eclipse.persistence.sessions.broker.SessionBroker} subclass used
+     * when a session broker is constructed, including {@code copySessionBroker}.
+     * Unset executes {@code new SessionBroker}.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>the fully qualified name of a class that extends {@link org.eclipse.persistence.sessions.broker.SessionBroker}
+     * and declares public constructors {@code ()} and {@code (Map)}
+     * </ul>
+     *
+     * @see org.eclipse.persistence.sessions.SessionComponentRegistry
+     */
+    public static final String SESSION_BROKER_CLASS = "eclipselink.session.broker";
+
+    /**
+     * The {@code eclipselink.session.client} property names a
+     * {@link org.eclipse.persistence.sessions.server.ClientSession} subclass used
+     * for a non-isolated project. Unset executes {@code new ClientSession}.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>the fully qualified name of a class that extends {@link org.eclipse.persistence.sessions.server.ClientSession}
+     * and declares a public constructor {@code (ServerSession, ConnectionPolicy, Map)}
+     * </ul>
+     *
+     * @see org.eclipse.persistence.sessions.SessionComponentRegistry
+     */
+    public static final String SESSION_CLIENT_CLASS = "eclipselink.session.client";
+
+    /**
+     * The {@code eclipselink.session.isolated-client} property names an
+     * {@link org.eclipse.persistence.internal.sessions.IsolatedClientSession} subclass
+     * used when the project has isolated classes and the connection policy is not
+     * exclusive. Unset executes {@code new IsolatedClientSession}.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>the fully qualified name of a class that extends {@link org.eclipse.persistence.internal.sessions.IsolatedClientSession}
+     * and declares a public constructor {@code (ServerSession, ConnectionPolicy, Map)}
+     * </ul>
+     *
+     * @see org.eclipse.persistence.sessions.SessionComponentRegistry
+     */
+    public static final String SESSION_ISOLATED_CLIENT_CLASS = "eclipselink.session.isolated-client";
+
+    /**
+     * The {@code eclipselink.session.exclusive-isolated-client} property names an
+     * {@link org.eclipse.persistence.internal.sessions.ExclusiveIsolatedClientSession}
+     * subclass used when the connection policy is exclusive. Unset executes
+     * {@code new ExclusiveIsolatedClientSession}.
+     * <p>
+     * <b>Allowed Values:</b>
+     * <ul>
+     * <li>the fully qualified name of a class that extends {@link org.eclipse.persistence.internal.sessions.ExclusiveIsolatedClientSession}
+     * and declares a public constructor {@code (ServerSession, ConnectionPolicy, Map)}
+     * </ul>
+     *
+     * @see org.eclipse.persistence.sessions.SessionComponentRegistry
+     */
+    public static final String SESSION_EXCLUSIVE_ISOLATED_CLIENT_CLASS = "eclipselink.session.exclusive-isolated-client";
+
     // Under review public static final String RELATIONSHIPS_FETCH_DEFAULT =
     // "eclipselink.relationships-fetch-default";
 
