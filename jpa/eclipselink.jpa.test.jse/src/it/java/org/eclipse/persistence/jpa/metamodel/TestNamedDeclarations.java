@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -14,6 +14,11 @@ package org.eclipse.persistence.jpa.metamodel;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.RecordComponent;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -29,6 +34,7 @@ import jakarta.persistence.EntityHandler;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.NoResultException;
 import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.PersistenceConfiguration;
 import jakarta.persistence.PersistenceException;
@@ -78,6 +84,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 /** The fields for named queries, statements, entity graphs and result set mappings in canonical metamodel classes. */
 public class TestNamedDeclarations {
@@ -640,6 +647,80 @@ public class TestNamedDeclarations {
             assertEquals(2, manager.createStatement(Size_._nd_shrink_).execute());
         });
         assertEquals(Item.class, Size_._nd_sized_.getResultType());
+    }
+
+    /** A reference to a stored procedure query returns the rows of the procedure. */
+    @Test
+    public void referencesToStoredProcedures() {
+        inTransaction(manager -> {
+            createProcedures(manager);
+            assertEquals(List.of("first", "second"),
+                    manager.createQuery(Queries_._nd_procedureRows_).getResultList().stream().map(item -> item.name).toList());
+            assertEquals(List.of("first", "second"), manager.createQuery(Queries_._nd_procedureNames_).getResultList());
+            assertEquals(List.of("first", "second"),
+                    manager.createQuery(Queries_._nd_procedureArrays_).getResultList().stream().map(row -> row[0]).toList());
+            assertEquals(List.of("first", "second"),
+                    manager.createNamedStoredProcedureQuery("nd.procedureArrays").getResultList().stream().map(row -> ((Object[]) row)[0]).toList());
+        });
+        assertEquals(Item.class, Queries_._nd_procedureRows_.getResultType());
+        assertEquals(String.class, Queries_._nd_procedureNames_.getResultType());
+    }
+
+    /** A procedure which returns no rows has an empty result, and can be executed as an update. */
+    @Test
+    public void storedProcedureWithoutRows() {
+        inTransaction(manager -> {
+            createProcedures(manager);
+            // Whether a procedure returns rows is only known after the execution.
+            assertEquals(List.of(), manager.createNamedQuery("nd.procedureRename").getResultList());
+            assertEquals(List.of("renamed"),
+                    manager.createNativeQuery("SELECT NAME FROM JPA_ND_ITEM WHERE ID = 2").getResultList());
+            assertEquals(List.of(), manager.createNamedQuery("nd.procedureRename").setMaxResults(1).getResultList());
+            assertThrows(NoResultException.class, () -> manager.createNamedQuery("nd.procedureRename").getSingleResult());
+            manager.createNamedStoredProcedureQuery("nd.procedureRename").executeUpdate();
+            assertFalse(manager.createNamedStoredProcedureQuery("nd.procedureRename").execute());
+            assertEquals(List.of("renamed"),
+                    manager.createNativeQuery("SELECT NAME FROM JPA_ND_ITEM WHERE ID = 2").getResultList());
+            manager.getTransaction().setRollbackOnly();
+        });
+    }
+
+    /** The procedures are created in the transaction of the test, which is rolled back. */
+    private static void createProcedures(EntityManager manager) {
+        Connection connection = manager.unwrap(Connection.class);
+        try (Statement statement = connection.createStatement()) {
+            // A Derby server does not know the class of the procedures.
+            assumeTrue(connection.getMetaData().getURL().startsWith("jdbc:derby:memory:"));
+            String procedure = "CREATE PROCEDURE %s() LANGUAGE JAVA PARAMETER STYLE JAVA %s EXTERNAL NAME '"
+                    + TestNamedDeclarations.class.getName() + ".%s'";
+            statement.execute(procedure.formatted("JPA_ND_ROWS", "READS SQL DATA DYNAMIC RESULT SETS 1", "rows"));
+            statement.execute(procedure.formatted("JPA_ND_NAMES", "READS SQL DATA DYNAMIC RESULT SETS 1", "names"));
+            statement.execute(procedure.formatted("JPA_ND_RENAME", "MODIFIES SQL DATA", "rename"));
+        } catch (SQLException exception) {
+            throw new AssertionError(exception);
+        }
+        manager.getTransaction().setRollbackOnly();
+    }
+
+    /** The body of the procedure JPA_ND_ROWS. */
+    public static void rows(ResultSet[] result) throws SQLException {
+        result[0] = select("SELECT * FROM JPA_ND_ITEM ORDER BY ID");
+    }
+
+    /** The body of the procedure JPA_ND_NAMES. */
+    public static void names(ResultSet[] result) throws SQLException {
+        result[0] = select("SELECT NAME FROM JPA_ND_ITEM ORDER BY ID");
+    }
+
+    /** The body of the procedure JPA_ND_RENAME. */
+    public static void rename() throws SQLException {
+        try (Statement statement = DriverManager.getConnection("jdbc:default:connection").createStatement()) {
+            statement.executeUpdate("UPDATE JPA_ND_ITEM SET NAME = 'renamed' WHERE ID = 2");
+        }
+    }
+
+    private static ResultSet select(String sql) throws SQLException {
+        return DriverManager.getConnection("jdbc:default:connection").createStatement().executeQuery(sql);
     }
 
     /** A factory which was closed does not matter as long as there is another one. */

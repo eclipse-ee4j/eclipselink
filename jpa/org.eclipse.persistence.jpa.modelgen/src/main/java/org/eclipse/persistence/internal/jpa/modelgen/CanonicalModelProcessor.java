@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -41,7 +41,6 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -62,7 +61,6 @@ import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.ArrayType;
 import javax.lang.model.type.DeclaredType;
 import javax.lang.model.type.PrimitiveType;
-import javax.lang.model.type.TypeKind;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.ElementFilter;
 import javax.lang.model.util.Elements;
@@ -86,9 +84,6 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.mappings.MappingA
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotatedElement;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.graphs.NamedEntityGraphMetadata;
-import org.eclipse.persistence.internal.jpa.metadata.queries.ColumnResultMetadata;
-import org.eclipse.persistence.internal.jpa.metadata.queries.ConstructorResultMetadata;
-import org.eclipse.persistence.internal.jpa.metadata.queries.EntityResultMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.NamedQueryMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
 import org.eclipse.persistence.internal.jpa.modelgen.objects.PersistenceUnit;
@@ -113,6 +108,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     protected MetadataMirrorFactory nonStaticFactory;
     protected static MetadataMirrorFactory staticFactory;
     private SessionLog log;
+    private QueryResultTypes queryResultTypes;
     private boolean useStaticFactory;
     private boolean generateComments;
     private boolean generateTimestamp;
@@ -130,7 +126,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
     private static final Pattern IMPORT = Pattern.compile("\\G(?:[\\s;]++|//.*|/\\*(?s:.*?)\\*/)*+(?:package|(import)(?:\\s+static)?)\\s+([^;]+);");
 
     //shortcut to enable FINER logging
-    private static final Set<String> SUPPORTED_OPTIONS = Set.of(CanonicalModelProperties.CANONICAL_MODEL_PREFIX, CanonicalModelProperties.CANONICAL_MODEL_SUFFIX, CanonicalModelProperties.CANONICAL_MODEL_SUB_PACKAGE, CanonicalModelProperties.CANONICAL_MODEL_LOAD_XML, CanonicalModelProperties.CANONICAL_MODEL_USE_STATIC_FACTORY, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_GENERATED, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_TIMESTAMP, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_COMMENTS, CanonicalModelProperties.CANONICAL_MODEL_PROCESSOR_LOG_LEVEL, CanonicalModelProperties.CANONICAL_MODEL_GLOBAL_LOG_LEVEL, PersistenceUnitProperties.ECLIPSELINK_PERSISTENCE_XML, "verbose");
+    private static final Set<String> SUPPORTED_OPTIONS = Set.of(CanonicalModelProperties.CANONICAL_MODEL_PREFIX, CanonicalModelProperties.CANONICAL_MODEL_SUFFIX, CanonicalModelProperties.CANONICAL_MODEL_SUB_PACKAGE, CanonicalModelProperties.CANONICAL_MODEL_LOAD_XML, CanonicalModelProperties.CANONICAL_MODEL_USE_STATIC_FACTORY, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_GENERATED, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_TIMESTAMP, CanonicalModelProperties.CANONICAL_MODEL_GENERATE_COMMENTS, CanonicalModelProperties.CANONICAL_MODEL_PROCESSOR_LOG_LEVEL, CanonicalModelProperties.CANONICAL_MODEL_GLOBAL_LOG_LEVEL, PersistenceUnitProperties.ECLIPSELINK_PERSISTENCE_XML, PersistenceUnitProperties.JPQL_PARSER, "verbose");
 
     /**
      * Default constructor.
@@ -164,6 +160,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
             log.setLevel(SessionLog.FINER);
         }
         AbstractSessionLog.setLog(log);
+        queryResultTypes = new QueryResultTypes(processingEnv, (message, args) -> log(SessionLog.INFO, message, args));
 
         // Log processing environment options
         for (Map.Entry<String, String> option : options.entrySet()) {
@@ -473,7 +470,7 @@ public class CanonicalModelProcessor extends AbstractProcessor {
                 members.add(processAccessorType(managed, className, imports));
             }
             MetadataAccessor queries = persistenceUnit.getQueryAccessor(accessor);
-            members.add(processNamedQueries(queries.getProject(), queries, constants, fields, element, imports, canonicalpackage));
+            members.add(processNamedQueries(persistenceUnit, queries, constants, fields, element, imports, canonicalpackage));
             if (managed != null) {
                 members.add(processNamedGraphs(project, managed, className, constants, fields, element, imports));
             }
@@ -1039,20 +1036,24 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         return attributes;
     }
 
-    private Collection<String> processNamedQueries(MetadataProject project, MetadataAccessor accessor, Map<String, String> constants,
+    private Collection<String> processNamedQueries(PersistenceUnit persistenceUnit, MetadataAccessor accessor, Map<String, String> constants,
             Map<String, String> fields, Element element, Map<String, String> imports, String canonicalpackage) {
         Set<String> attributes = new TreeSet<>();
-        for (NamedQueryMetadata query : sort(project.getNamedQueries(accessor), NamedQueryMetadata::getName)) {
+        for (NamedQueryMetadata query : sort(accessor.getProject().getNamedQueries(accessor), NamedQueryMetadata::getName)) {
             String name = query.getName();
             String field = "_" + toJavaIdentifier(name) + "_";
             if (query.isStatement()) {
                 // The specification defines no constant for the name of a statement.
                 addField(attributes, importType("jakarta.persistence.StatementReference", imports), field,
                         "named statement [" + name + "]", fields, element);
-            } else if (addNameConstant(attributes, "QUERY_", name, constants, fields, element) && !query.getResultClass().isVoid()) {
-                addField(attributes, importType("jakarta.persistence.TypedQueryReference", imports)
-                        + "<" + getResultType(query.getResultClass(), imports, canonicalpackage, element) + ">", field,
-                        "named query [" + name + "]", fields, element);
+            } else if (addNameConstant(attributes, "QUERY_", name, constants, fields, element)) {
+                String type = queryResultTypes.getResultType(query, persistenceUnit,
+                        mapping -> persistenceUnit.getSQLResultSetMapping(mapping, accessor.getProject()));
+                if (type != null) {
+                    String reference = importType("jakarta.persistence.TypedQueryReference", imports);
+                    addField(attributes, reference + "<" + getUnqualifiedType(type, imports, canonicalpackage, element) + ">", field,
+                            "named query [" + name + "]", fields, element);
+                }
             }
         }
         return attributes;
@@ -1064,8 +1065,9 @@ public class CanonicalModelProcessor extends AbstractProcessor {
         for (SQLResultSetMappingMetadata mapping : sort(project.getNamedSQLResultSetMappings(accessor), SQLResultSetMappingMetadata::getName)) {
             String name = mapping.getName();
             if (addNameConstant(attributes, "MAPPING_", name, constants, fields, element)) {
-                addField(attributes, importType("jakarta.persistence.sql.ResultSetMapping", imports)
-                        + "<" + getResultType(mapping, imports, canonicalpackage, element) + ">", "_" + toJavaIdentifier(name),
+                String reference = importType("jakarta.persistence.sql.ResultSetMapping", imports);
+                addField(attributes, reference + "<" + getUnqualifiedType(queryResultTypes.getResultType(mapping), imports, canonicalpackage, element) + ">",
+                        "_" + toJavaIdentifier(name),
                         "result set mapping [" + name + "]", fields, element);
             }
         }
@@ -1074,34 +1076,6 @@ public class CanonicalModelProcessor extends AbstractProcessor {
 
     private static <T> List<T> sort(Collection<T> elements, Function<T, String> name) {
         return elements.stream().sorted(Comparator.comparing(name)).toList();
-    }
-
-    /**
-     * Return the type of the only result of the mapping, or Object[] if there are several.
-     */
-    private String getResultType(SQLResultSetMappingMetadata mapping, Map<String, String> imports, String canonicalpackage, Element element) {
-        List<MetadataClass> types = Stream.of(
-                mapping.getEntityResults().stream().map(EntityResultMetadata::getEntityClass),
-                mapping.getConstructorResults().stream().map(ConstructorResultMetadata::getTargetClass),
-                mapping.getColumnResults().stream().map(ColumnResultMetadata::getType)).flatMap(Function.identity()).toList();
-        if (types.size() > 1) {
-            return "Object[]";
-        }
-        // The type of a column is optional.
-        return types.isEmpty() || types.get(0).isVoid() ? "Object" : getResultType(types.get(0), imports, canonicalpackage, element);
-    }
-
-    /**
-     * Return the name to use for a class given in an annotation, which may be primitive or an array.
-     */
-    private String getResultType(MetadataClass type, Map<String, String> imports, String canonicalpackage, Element element) {
-        for (TypeKind kind : TypeKind.values()) {
-            if (kind.isPrimitive() && kind.name().toLowerCase(Locale.ROOT).equals(type.getName())) {
-                PrimitiveType primitive = processingEnv.getTypeUtils().getPrimitiveType(kind);
-                return importType(processingEnv.getTypeUtils().boxedClass(primitive).getQualifiedName().toString(), imports);
-            }
-        }
-        return getUnqualifiedType(type.getName(), imports, canonicalpackage, element);
     }
 
     private void logMissingClasses(MetadataMirrorFactory factory) {

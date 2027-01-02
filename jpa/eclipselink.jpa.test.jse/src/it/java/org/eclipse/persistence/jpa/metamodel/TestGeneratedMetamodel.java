@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -15,11 +15,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -511,7 +514,7 @@ public class TestGeneratedMetamodel {
                 public class %1$s { @Id int id; }
                 """;
         open("""
-                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
                     <entity class="sample.Second"/>
                 </entity-mappings>
                 """, Map.of("sample.Item", source.formatted("Item"), "sample.Second", source.formatted("Second")), (factory, metamodelClass) -> {
@@ -591,14 +594,33 @@ public class TestGeneratedMetamodel {
         return expression instanceof QueryKeyExpression key ? getPath(key.getBaseExpression()) + "." + key.getName() : "";
     }
 
-    /** Only the statements have fields. */
+    /** The procedures of EclipseLink's own annotation don't return rows unless they say so, so they get no reference. */
+    @Test
+    public void procedureOfEclipseLinkAnnotation() throws Exception {
+        open("""
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0"/>
+                """, Map.of("sample.Item", """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity
+                @org.eclipse.persistence.annotations.NamedStoredProcedureQuery(name = "own", procedureName = "P")
+                @NamedStoredProcedureQuery(name = "standard", procedureName = "P")
+                public class Item { @Id int id; }
+                """), (factory, metamodelClass) -> {
+            assertEquals("own", metamodelClass.getDeclaredField("QUERY_OWN").get(null));
+            assertThrows(NoSuchFieldException.class, () -> metamodelClass.getDeclaredField("_own_"));
+            assertEquals("standard", ((TypedQueryReference<?>) metamodelClass.getDeclaredField("_standard_").get(null)).getName());
+            return null;
+        });
+    }
+
+    /** Only the statements have fields, a query which deletes can't have a reference. */
     @Test
     public void statementsNextToQueriesInXml() throws Exception {
         open("""
                 <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
                     <entity class="sample.Item">
-                        <named-query name="a.b"><query>SELECT i FROM Item i</query></named-query>
-                        <named-native-query name="a.c"><query>SELECT ID FROM ITEM</query></named-native-query>
+                        <named-query name="a.b"><query>DELETE FROM Item i</query></named-query>
                         <named-statement name="a-b"><statement>DELETE FROM Item i</statement></named-statement>
                         <named-native-statement name="a-c"><statement>DELETE FROM ITEM</statement></named-native-statement>
                     </entity>
@@ -674,6 +696,264 @@ public class TestGeneratedMetamodel {
         }
         manager.flush();
         manager.clear();
+    }
+
+    /** A query reference returns what the type of its field says. */
+    @Test
+    public void inferredResultTypes() throws Exception {
+        String item = """
+                package sample;
+                import jakarta.persistence.*;
+                @Entity @Table(name = "JPA_GM_TYPED") @Inheritance
+                @NamedQuery(name = "entity", query = "SELECT i FROM Item i")
+                @NamedQuery(name = "id", query = "SELECT i.id FROM Item i")
+                @NamedQuery(name = "name", query = "SELECT i.name FROM Item i")
+                @NamedQuery(name = "bytes", query = "SELECT i.data FROM Item i")
+                @NamedQuery(name = "flag", query = "SELECT i.active FROM Item i")
+                @NamedQuery(name = "embedded", query = "SELECT i.size FROM Item i")
+                @NamedQuery(name = "nested", query = "SELECT i.size.width FROM Item i")
+                @NamedQuery(name = "toOne", query = "SELECT i.parent FROM Item i")
+                @NamedQuery(name = "join", query = "SELECT p FROM Item i JOIN i.children p")
+                @NamedQuery(name = "element", query = "SELECT t FROM Item i JOIN i.tags t")
+                @NamedQuery(name = "mapValue", query = "SELECT VALUE(a) FROM Item i JOIN i.attributes a")
+                @NamedQuery(name = "mapKey", query = "SELECT KEY(a) FROM Item i JOIN i.attributes a")
+                @NamedQuery(name = "count", query = "SELECT COUNT(i) FROM Item i")
+                @NamedQuery(name = "countName", query = "SELECT COUNT(DISTINCT i.name) FROM Item i")
+                @NamedQuery(name = "sum", query = "SELECT SUM(i.id) FROM Item i")
+                @NamedQuery(name = "sumShort", query = "SELECT SUM(i.small) FROM Item i")
+                @NamedQuery(name = "sumLong", query = "SELECT SUM(i.size.width) FROM Item i")
+                @NamedQuery(name = "sumFloat", query = "SELECT SUM(i.ratio) FROM Item i")
+                @NamedQuery(name = "sumDecimal", query = "SELECT SUM(i.price) FROM Item i")
+                @NamedQuery(name = "average", query = "SELECT AVG(i.id) FROM Item i")
+                @NamedQuery(name = "max", query = "SELECT MAX(i.size.width) FROM Item i")
+                @NamedQuery(name = "min", query = "SELECT MIN(i.name) FROM Item i")
+                @NamedQuery(name = "add", query = "SELECT i.id + 1 FROM Item i")
+                @NamedQuery(name = "addLong", query = "SELECT i.size.width + i.id FROM Item i")
+                @NamedQuery(name = "divide", query = "SELECT i.id / 2 FROM Item i")
+                @NamedQuery(name = "multiply", query = "SELECT i.price * 2 FROM Item i")
+                @NamedQuery(name = "addShort", query = "SELECT i.small + i.small FROM Item i")
+                @NamedQuery(name = "mixed", query = "SELECT i.ratio + i.id FROM Item i")
+                @NamedQuery(name = "abs", query = "SELECT ABS(i.price) FROM Item i")
+                @NamedQuery(name = "sqrt", query = "SELECT SQRT(i.id) FROM Item i")
+                @NamedQuery(name = "mod", query = "SELECT MOD(i.id, 2) FROM Item i")
+                @NamedQuery(name = "length", query = "SELECT LENGTH(i.name) FROM Item i")
+                @NamedQuery(name = "locate", query = "SELECT LOCATE('i', i.name) FROM Item i")
+                @NamedQuery(name = "concat", query = "SELECT CONCAT(i.name, 'x') FROM Item i")
+                @NamedQuery(name = "upper", query = "SELECT UPPER(i.name) FROM Item i")
+                @NamedQuery(name = "substring", query = "SELECT SUBSTRING(i.name, 1) FROM Item i")
+                @NamedQuery(name = "literal", query = "SELECT 'x' FROM Item i")
+                @NamedQuery(name = "number", query = "SELECT 1 FROM Item i")
+                @NamedQuery(name = "longNumber", query = "SELECT 1L FROM Item i")
+                @NamedQuery(name = "decimalNumber", query = "SELECT 1.5 FROM Item i")
+                @NamedQuery(name = "truth", query = "SELECT TRUE FROM Item i")
+                @NamedQuery(name = "coalesce", query = "SELECT COALESCE(i.name, 'x') FROM Item i")
+                @NamedQuery(name = "coalesceNumbers", query = "SELECT COALESCE(i.size.width, i.id) FROM Item i")
+                @NamedQuery(name = "nullif", query = "SELECT NULLIF(i.name, 'x') FROM Item i")
+                @NamedQuery(name = "choose", query = "SELECT CASE WHEN i.id > 0 THEN i.name ELSE 'x' END FROM Item i")
+                @NamedQuery(name = "chooseNumbers", query = "SELECT CASE WHEN i.id > 0 THEN i.id ELSE i.size.width END FROM Item i")
+                @NamedQuery(name = "date", query = "SELECT CURRENT_DATE FROM Item i")
+                @NamedQuery(name = "time", query = "SELECT CURRENT_TIMESTAMP FROM Item i")
+                @NamedQuery(name = "year", query = "SELECT EXTRACT(YEAR FROM i.day) FROM Item i")
+                @NamedQuery(name = "subquery", query = "SELECT (SELECT COUNT(c) FROM Item c) FROM Item i")
+                @NamedQuery(name = "cast", query = "SELECT CAST(i.id AS STRING) FROM Item i")
+                @NamedQuery(name = "left", query = "SELECT LEFT(i.name, 1) FROM Item i")
+                @NamedQuery(name = "ceiling", query = "SELECT CEILING(i.price) FROM Item i")
+                @NamedQuery(name = "exp", query = "SELECT EXP(i.id) FROM Item i")
+                @NamedQuery(name = "sql", query = "SELECT SQL('1') FROM Item i")
+                @NamedQuery(name = "func", query = "SELECT FUNCTION('ABS', i.id) FROM Item i")
+                @NamedQuery(name = "caseMixed", query = "SELECT CASE WHEN i.id > 0 THEN i.small ELSE i.size.width END FROM Item i")
+                @NamedQuery(name = "coalesceShort", query = "SELECT COALESCE(i.small, i.small) FROM Item i")
+                @NamedQuery(name = "nullifNumber", query = "SELECT NULLIF(i.size.width, i.id) FROM Item i")
+                @NamedQuery(name = "absShort", query = "SELECT ABS(i.small) FROM Item i")
+                @NamedQuery(name = "roundDecimal", query = "SELECT ROUND(i.price, 1) FROM Item i")
+                @NamedQuery(name = "floor", query = "SELECT FLOOR(i.ratio) FROM Item i")
+                @NamedQuery(name = "maxShort", query = "SELECT MAX(i.small) FROM Item i")
+                @NamedQuery(name = "sumArithmetic", query = "SELECT SUM(i.small * 2) FROM Item i")
+                @NamedQuery(name = "power", query = "SELECT POWER(i.id, 2) FROM Item i")
+                @NamedQuery(name = "ln", query = "SELECT LN(i.id) FROM Item i")
+                @NamedQuery(name = "sign", query = "SELECT SIGN(i.price) FROM Item i")
+                @NamedQuery(name = "right", query = "SELECT RIGHT(i.name, 1) FROM Item i")
+                @NamedQuery(name = "pipes", query = "SELECT i.name || 'x' FROM Item i")
+                @NamedQuery(name = "trim", query = "SELECT TRIM(i.name) FROM Item i")
+                @NamedQuery(name = "month", query = "SELECT EXTRACT(MONTH FROM i.day) FROM Item i")
+                @NamedQuery(name = "second", query = "SELECT EXTRACT(SECOND FROM CURRENT_TIMESTAMP) FROM Item i")
+                @NamedQuery(name = "currentTime", query = "SELECT CURRENT_TIME FROM Item i")
+                @NamedQuery(name = "castString", query = "SELECT CAST(i.price AS STRING) FROM Item i")
+                @NamedQuery(name = "castDouble", query = "SELECT CAST(i.id AS DOUBLE) FROM Item i")
+                @NamedQuery(name = "noSelect", query = "FROM Item")
+                @NamedQuery(name = "several", query = "SELECT i.id, i.name FROM Item i")
+                @NamedQuery(name = "literalSum", query = "SELECT i.size.width + 1.5 FROM Item i")
+                @NamedQuery(name = "cPath", query = "SELECT i.money FROM Item i")
+                @NamedQuery(name = "cAuto", query = "SELECT i.auto FROM Item i")
+                @NamedQuery(name = "cElement", query = "SELECT m FROM Item i JOIN i.monies m")
+                @NamedQuery(name = "cMax", query = "SELECT MAX(i.money) FROM Item i")
+                @NamedQuery(name = "cMin", query = "SELECT MIN(i.money) FROM Item i")
+                @NamedQuery(name = "cSum", query = "SELECT SUM(i.money) FROM Item i")
+                @NamedQuery(name = "cAvg", query = "SELECT AVG(i.money) FROM Item i")
+                @NamedQuery(name = "cCount", query = "SELECT COUNT(i.money) FROM Item i")
+                @NamedQuery(name = "cUpper", query = "SELECT UPPER(i.auto) FROM Item i")
+                @NamedQuery(name = "cEnum", query = "SELECT i.color FROM Item i")
+                @NamedQuery(name = "cEnumMax", query = "SELECT MAX(i.color) FROM Item i")
+                @NamedQuery(name = "cObjectType", query = "SELECT i.sex FROM Item i")
+                @NamedQuery(name = "cObjectTypeMax", query = "SELECT MAX(i.sex) FROM Item i")
+                @NamedQuery(name = "cBool", query = "SELECT i.yes FROM Item i")
+                @NamedQuery(name = "cBoolMax", query = "SELECT MAX(i.yes) FROM Item i")
+                @NamedQuery(name = "cNullif", query = "SELECT NULLIF(i.auto, i.auto) FROM Item i")
+                @NamedQuery(name = "coalesceTruth", query = "SELECT COALESCE(i.active, TRUE) FROM Item i")
+                @NamedQuery(name = "coalesceDate", query = "SELECT COALESCE(i.day, i.day) FROM Item i")
+                @NamedQuery(name = "coalesceUuid", query = "SELECT COALESCE(i.uuid, i.uuid) FROM Item i")
+                @NamedQuery(name = "coalesceInstant", query = "SELECT COALESCE(i.instant, i.instant) FROM Item i")
+                @NamedQuery(name = "coalesceLetter", query = "SELECT COALESCE(i.letter, i.letter) FROM Item i")
+                @NamedQuery(name = "nullifShort", query = "SELECT NULLIF(i.small, 5) FROM Item i")
+                @NamedQuery(name = "parentheses", query = "SELECT (i.name) FROM Item i")
+                @NamedQuery(name = "idOf", query = "SELECT ID(i) FROM Item i")
+                @NamedQuery(name = "versionOf", query = "SELECT VERSION(i) FROM Item i")
+                @NamedQuery(name = "typeOf", query = "SELECT TYPE(i) FROM Item i")
+                @NamedQuery(name = "union", query = "SELECT i.name FROM Item i UNION SELECT j.name FROM Item j")
+                @NamedQuery(name = "joinEntity", query = "SELECT j.name FROM Item i JOIN Item j ON j.id = i.id")
+                public class Item {
+                    @Id public int id;
+                    @Convert(converter = MoneyConverter.class) public Money money;
+                    @Convert(converter = CodeConverter.class) public Code auto;
+                    @ElementCollection @Convert(converter = MoneyConverter.class) public java.util.Set<Money> monies;
+                    @Enumerated(EnumType.STRING) public java.time.DayOfWeek color;
+                    @org.eclipse.persistence.annotations.ObjectTypeConverter(name = "sex", objectType = String.class, dataType = String.class,
+                            conversionValues = @org.eclipse.persistence.annotations.ConversionValue(objectValue = "female", dataValue = "F"))
+                    @org.eclipse.persistence.annotations.Convert("sex") public String sex;
+                    @Convert(converter = YesNoConverter.class) public Boolean yes;
+                    @Version public long version;
+                    public java.util.UUID uuid;
+                    public java.time.Instant instant;
+                    public char letter;
+                    public String name;
+                    public byte[] data;
+                    public boolean active;
+                    public short small;
+                    public float ratio;
+                    public java.math.BigDecimal price;
+                    @Column(name = "C_DAY") public java.time.LocalDate day;
+                    @Embedded public Size size;
+                    @ManyToOne public Item parent;
+                    @OneToMany(mappedBy = "parent") public java.util.List<Item> children;
+                    @ElementCollection public java.util.Set<String> tags;
+                    @ElementCollection public java.util.Map<String, Integer> attributes;
+                }
+                """;
+        String size = """
+                package sample;
+                @jakarta.persistence.Embeddable
+                public class Size { public long width; }
+                """;
+        String money = """
+                package sample;
+                public class Money implements Comparable<Money> {
+                    public final long amount;
+                    public Money(long amount) { this.amount = amount; }
+                    public int compareTo(Money other) { return Long.compare(amount, other.amount); }
+                }
+                """;
+        String toLong = """
+                package sample;
+                @jakarta.persistence.Converter
+                public class MoneyConverter implements jakarta.persistence.AttributeConverter<Money, Long> {
+                    public Long convertToDatabaseColumn(Money value) { return value == null ? null : value.amount; }
+                    public Money convertToEntityAttribute(Long value) { return value == null ? null : new Money(value); }
+                }
+                """;
+        String toCode = """
+                package sample;
+                @jakarta.persistence.Converter
+                public class CodeConverter implements jakarta.persistence.AttributeConverter<Code, String> {
+                    public String convertToDatabaseColumn(Code value) { return value == null ? null : value.text; }
+                    public Code convertToEntityAttribute(String value) { return value == null ? null : new Code(value); }
+                }
+                """;
+        String yesNo = """
+                package sample;
+                @jakarta.persistence.Converter
+                public class YesNoConverter implements jakarta.persistence.AttributeConverter<Boolean, String> {
+                    public String convertToDatabaseColumn(Boolean value) { return value == null ? null : value ? "Y" : "N"; }
+                    public Boolean convertToEntityAttribute(String value) { return value == null ? null : "Y".equals(value); }
+                }
+                """;
+        String code = """
+                package sample;
+                public class Code { public final String text; public Code(String text) { this.text = text; } }
+                """;
+        open(null, Map.of("sample.Item", item, "sample.Size", size, "sample.Money", money, "sample.Code", code,
+                "sample.MoneyConverter", toLong, "sample.CodeConverter", toCode, "sample.YesNoConverter", yesNo),
+                Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, "drop-and-create"), (factory, metamodelClass) -> {
+            Class<?> itemClass = metamodelClass.getClassLoader().loadClass("sample.Item");
+            Class<?> sizeClass = metamodelClass.getClassLoader().loadClass("sample.Size");
+            List<String> wrong = new ArrayList<>();
+            List<String> unknown = new ArrayList<>();
+            try (EntityManager manager = factory.createEntityManager()) {
+                manager.getTransaction().begin();
+                Object first = newItem(itemClass, sizeClass, 1, null);
+                manager.persist(first);
+                manager.persist(newItem(itemClass, sizeClass, 2, first));
+                manager.flush();
+                for (Field field : metamodelClass.getDeclaredFields()) {
+                    if (field.getType() != TypedQueryReference.class) {
+                        continue;
+                    }
+                    Type type = ((ParameterizedType) field.getGenericType()).getActualTypeArguments()[0];
+                    Class<?> expected = type instanceof ParameterizedType generic ? (Class<?>) generic.getRawType() : (Class<?>) type;
+                    if (expected == Object.class) {
+                        unknown.add(field.getName());
+                    }
+                    try {
+                        List<?> results = manager.createQuery((TypedQueryReference<?>) field.get(null)).getResultList();
+                        // The runtime declares a type too, unless the database determines it.
+                        Class<?> declared = ((TypedQueryReference<?>) field.get(null)).getResultType();
+                        if (expected != Object.class && declared != null && declared != Object.class && declared != expected) {
+                            wrong.add(field.getName() + " " + expected.getSimpleName() + " declared " + declared.getSimpleName());
+                        }
+                        for (Object result : results) {
+                            if (result != null && !expected.isInstance(result)) {
+                                wrong.add(field.getName() + " " + expected.getSimpleName() + " but " + result.getClass().getSimpleName());
+                            }
+                        }
+                    } catch (RuntimeException e) {
+                        wrong.add(field.getName() + " " + expected.getSimpleName() + " fails " + e.getMessage().lines().limit(3).toList());
+                    }
+                }
+                manager.getTransaction().rollback();
+            }
+            assertEquals("", String.join("\n", wrong));
+            // The type of the other ones depends on the database, or there is none for the sum of an attribute which is no number.
+            Collections.sort(unknown);
+            assertEquals(List.of("_cSum_", "_decimalNumber_", "_func_", "_longNumber_", "_number_", "_sql_", "_subquery_", "_truth_"), unknown);
+            return null;
+        });
+    }
+
+    private static Object newItem(Class<?> itemClass, Class<?> sizeClass, int id, Object parent) throws Exception {
+        Object item = itemClass.getConstructor().newInstance();
+        itemClass.getField("id").setInt(item, id);
+        Object money = itemClass.getField("money").getType().getConstructor(long.class).newInstance(id);
+        itemClass.getField("money").set(item, money);
+        itemClass.getField("monies").set(item, new java.util.HashSet<>(List.of(money)));
+        itemClass.getField("auto").set(item, itemClass.getField("auto").getType().getConstructor(String.class).newInstance("c" + id));
+        itemClass.getField("color").set(item, java.time.DayOfWeek.MONDAY);
+        itemClass.getField("sex").set(item, "female");
+        itemClass.getField("yes").set(item, true);
+        itemClass.getField("uuid").set(item, new java.util.UUID(1, id));
+        itemClass.getField("instant").set(item, java.time.Instant.parse("2027-01-01T12:00:00Z"));
+        itemClass.getField("letter").setChar(item, 'x');
+        itemClass.getField("name").set(item, "item" + id);
+        itemClass.getField("data").set(item, new byte[] {1});
+        itemClass.getField("small").setShort(item, (short) id);
+        itemClass.getField("ratio").setFloat(item, 1.5f);
+        itemClass.getField("price").set(item, new java.math.BigDecimal("2"));
+        itemClass.getField("day").set(item, java.time.LocalDate.of(2027, 1, 1));
+        Object size = sizeClass.getConstructor().newInstance();
+        sizeClass.getField("width").setLong(size, id);
+        itemClass.getField("size").set(item, size);
+        itemClass.getField("parent").set(item, parent);
+        itemClass.getField("tags").set(item, new java.util.HashSet<>(List.of("tag")));
+        itemClass.getField("attributes").set(item, new HashMap<>(Map.of("key", id)));
+        return item;
     }
 
     /** The queries and statements of the added mapping file read and delete other rows. */
@@ -789,7 +1069,7 @@ public class TestGeneratedMetamodel {
     @Test
     public void resultSetMappingWithEntityOfOneFactory() throws Exception {
         open("""
-                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
                     <entity class="sample.Second"/>
                 </entity-mappings>
                 """, Map.of("sample.Item", ITEM.formatted("""
@@ -993,7 +1273,7 @@ public class TestGeneratedMetamodel {
     @Test
     public void typesOfResultSetMappingBeforeDeployment() throws Exception {
         String mappings = """
-                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
                     <entity class="sample.Parent"/>
                     <entity class="sample.Owner"/>
                 </entity-mappings>
@@ -1135,7 +1415,7 @@ public class TestGeneratedMetamodel {
     @Test
     public void graphWithSubgraphOfOtherEntity() throws Exception {
         open("""
-                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="3.2">
+                <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm" version="4.0">
                     <entity class="sample.Second"/>
                 </entity-mappings>
                 """, Map.of("sample.Item", """
@@ -1230,7 +1510,7 @@ public class TestGeneratedMetamodel {
         // Only the generator reads it.
         Files.writeString(metaInf.resolve("persistence.xml"), """
                 <persistence xmlns="https://jakarta.ee/xml/ns/persistence" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-                    xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_2.xsd" version="3.2">
+                    xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_4_0.xsd" version="4.0">
                     <persistence-unit name="generator"><exclude-unlisted-classes>false</exclude-unlisted-classes></persistence-unit>
                 </persistence>
                 """);
@@ -1256,6 +1536,11 @@ public class TestGeneratedMetamodel {
             PersistenceConfiguration configuration = configure("generated-metamodel-" + root.getFileName(), loader, properties);
             for (Class<?> managed : List.of(loader.loadClass("sample.Item"), loader.loadClass("sample.Converters$ToString"))) {
                 configuration.managedClass(managed);
+            }
+            for (String source : sources.keySet()) {
+                if (source.endsWith("Converter")) {
+                    configuration.managedClass(loader.loadClass(source));
+                }
             }
             if (deployedMappings != null) {
                 configuration.mappingFile("META-INF/orm.xml");

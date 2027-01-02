@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -690,20 +690,26 @@ public class DatabaseAccessor extends DatasourceAccessor {
                 result = session.getPlatform().executeStoredProcedure(dbCall, (PreparedStatement)statement, this, session);
                 this.storedProcedureStatementsCount++;
             } else {
-                resultSet = executeSelect(dbCall, statement, session);
+                boolean optionalResultSet = dbCall.isStoredProcedureCall() && !dbCall.isCursorReturned() && !dbCall.hasMultipleResultSets();
+                resultSet = optionalResultSet ? executeStoredProcedureSelect(dbCall, statement, session) : executeSelect(dbCall, statement, session);
                 this.readStatementsCount++;
-                if (!dbCall.shouldIgnoreFirstRowSetting() && dbCall.getFirstResult() != 0) {
-                    resultSet.absolute(dbCall.getFirstResult());
-                }
-                dbCall.matchFieldOrder(resultSet, this, session);
+                if (resultSet == null) {
+                    // The procedure returned no result set, which is the same as no rows.
+                    result = dbCall.areManyRowsReturned() ? new Vector<>() : null;
+                } else {
+                    if (!dbCall.shouldIgnoreFirstRowSetting() && dbCall.getFirstResult() != 0) {
+                        resultSet.absolute(dbCall.getFirstResult());
+                    }
+                    dbCall.matchFieldOrder(resultSet, this, session);
 
-                if (dbCall.isCursorReturned()) {
-                    dbCall.setStatement(statement);
-                    dbCall.setResult(resultSet);
-                    this.possibleFailure = false;
-                    return dbCall;
+                    if (dbCall.isCursorReturned()) {
+                        dbCall.setStatement(statement);
+                        dbCall.setResult(resultSet);
+                        this.possibleFailure = false;
+                        return dbCall;
+                    }
+                    result = processResultSet(resultSet, dbCall, statement, session);
                 }
-                result = processResultSet(resultSet, dbCall, statement, session);
             }
             if (result instanceof ThreadCursoredList) {
                 this.possibleFailure = false;
@@ -1048,6 +1054,26 @@ public class DatabaseAccessor extends DatasourceAccessor {
         }
 
         return result;
+    }
+
+    /**
+     * INTERNAL:
+     * Execute a stored procedure which is expected to return a result set. Whether it does is only known after the
+     * execution, and the result set may follow update counts.
+     * @return the first result set, or null if there is none.
+     */
+    private ResultSet executeStoredProcedureSelect(DatabaseCall call, Statement statement, AbstractSession session) throws SQLException {
+        session.startOperationProfile(SessionProfiler.StatementExecute, call.getQuery(), SessionProfiler.ALL);
+        try {
+            boolean hasResultSet = call.isDynamicCall(session)
+                    ? statement.execute(call.getSQLString()) : ((PreparedStatement)statement).execute();
+            while (!hasResultSet && statement.getUpdateCount() != -1) {
+                hasResultSet = statement.getMoreResults();
+            }
+            return hasResultSet ? statement.getResultSet() : null;
+        } finally {
+            session.endOperationProfile(SessionProfiler.StatementExecute, call.getQuery(), SessionProfiler.ALL);
+        }
     }
 
     /**

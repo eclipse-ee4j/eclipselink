@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -32,6 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.eclipse.persistence.internal.jpa.JPAQuery;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataConstants;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
@@ -100,7 +102,9 @@ public class NamedStoredProcedureQueryMetadata extends NamedNativeQueryMetadata 
         m_procedureName = namedStoredProcedureQuery.getAttributeString("procedureName");
 
         // Don't default these booleans as we want to know if the user has actually set them.
-        m_returnsResultSet = namedStoredProcedureQuery.getAttributeBooleanDefaultFalse("returnsResultSet");
+        // The Jakarta annotation has no such element, so it depends on the parameters, as for orm.xml.
+        m_returnsResultSet = namedStoredProcedureQuery.getAttributeBoolean("returnsResultSet",
+                MetadataConstants.JPA_NAMED_STORED_PROCEDURE_QUERY.equals(namedStoredProcedureQuery.getName()) ? null : Boolean.FALSE);
         m_multipleResultSets = namedStoredProcedureQuery.getAttributeBooleanDefaultFalse("multipleResultSets");
 
         m_callByIndex = namedStoredProcedureQuery.getAttributeBooleanDefaultFalse("callByIndex");
@@ -201,6 +205,14 @@ public class NamedStoredProcedureQueryMetadata extends NamedNativeQueryMetadata 
      */
     public String getProcedureName() {
         return m_procedureName;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the result classes of an annotation, or of orm.xml after {@code initXMLObject}.
+     */
+    public List<MetadataClass> getResultClasses() {
+        return m_resultClasses;
     }
 
     /**
