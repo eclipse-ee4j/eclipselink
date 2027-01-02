@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  * Copyright (c) 2020 Payara Services Ltd. All rights reserved.
@@ -930,14 +930,20 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
         return buildField(field, null);
     }
 
+    /**
+     * INTERNAL:
+     * The same as {@link #buildField(DatabaseField)}, but a field without a table belongs to the relation table.
+     */
     public DatabaseField buildField(DatabaseField field, DatabaseTable relationTable) {
+        if (relationTable != null && !field.hasTableName()) {
+            // Without its table the field would be equal to any field with this name, also to one of another table.
+            field.setTable(relationTable);
+        }
         DatabaseField builtField = getObjectBuilder().getFieldsMap().get(field);
         if (builtField == null) {
             builtField = field;
             DatabaseTable table;
             if (relationTable != null && field.hasTableName() && field.getTableName().equals(relationTable.getName())){
-                table = relationTable;
-            } else if (relationTable != null && !field.hasTableName()) {
                 table = relationTable;
             } else if (field.hasTableName()) {
                 table = getTable(field.getTableName());
