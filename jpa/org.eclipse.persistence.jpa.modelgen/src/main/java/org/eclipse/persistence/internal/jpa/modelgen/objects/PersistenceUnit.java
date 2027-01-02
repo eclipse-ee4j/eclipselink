@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -42,8 +42,10 @@ import static org.eclipse.persistence.internal.jpa.modelgen.CanonicalModelProper
 
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Stream;
 
 import javax.annotation.processing.ProcessingEnvironment;
@@ -65,6 +67,7 @@ import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAcc
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.MappedSuperclassAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
+import org.eclipse.persistence.internal.jpa.metadata.queries.SQLResultSetMappingMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappingsReader;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLPersistenceUnitMetadata;
@@ -438,10 +441,53 @@ public class PersistenceUnit {
         return mapped || !excludeUnlistedClasses(metadataClass);
     }
 
+    /**
+     * INTERNAL:
+     * Return the result set mapping with the name, or null. The class which refers to it may have a project of its own,
+     * which only knows its own mappings, then the ones of the persistence units are asked.
+     */
+    public SQLResultSetMappingMetadata getSQLResultSetMapping(String name, MetadataProject own) {
+        return Stream.concat(Stream.of(own, project), factory.getPersistenceUnits().stream().map(unit -> unit.project))
+                .map(candidate -> candidate.getSQLResultSetMapping(name))
+                .filter(Objects::nonNull)
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public MetadataProject getProject() {
+        return project;
+    }
+
     private NamedQueryAccessor newQueryAccessor(MetadataClass metadataClass) {
         // The project of the persistence unit may still have the names from the last compilation.
-        return new NamedQueryAccessor(metadataClass,
-                new MetadataProject(persistenceUnitInfo, project.getSession(), false, false, false, false, false));
+        return new NamedQueryAccessor(metadataClass, newProject());
+    }
+
+    /**
+     * INTERNAL:
+     * Return an empty project with the settings of this persistence unit, for classes which must not be added to the one
+     * of the unit.
+     */
+    public MetadataProject newProject() {
+        return new MetadataProject(persistenceUnitInfo, project.getSession(), false, false, false, false, false);
+    }
+
+    /**
+     * INTERNAL:
+     * Return the metadata of the class if it can belong to this persistence unit, or null.
+     */
+    public MetadataClass getIncludedClass(TypeElement element) {
+        MetadataClass metadataClass = factory.getMetadataClass(element);
+        return excludeUnlistedClasses(metadataClass) ? null : metadataClass;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    public Collection<String> getManagedClassNames() {
+        return persistenceUnitInfo.getManagedClassNames();
     }
 
     /**

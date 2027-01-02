@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -149,6 +149,10 @@ public final class NamedDeclarationModels {
     @NamedQuery(name = "nd.unmanaged", query = "SELECT i FROM NdItem i ORDER BY i.id", resultClass = Item.class)
     @NamedStatement(name = "nd.unmanagedDelete", statement = "DELETE FROM NdItem i WHERE i.id = 2")
     @NamedStoredProcedureQuery(name = "nd.unmanagedProcedure", procedureName = "JPA_ND_PROCEDURE")
+    @NamedStoredProcedureQuery(name = "nd.procedureRows", procedureName = "JPA_ND_ROWS", resultClasses = Item.class)
+    @NamedStoredProcedureQuery(name = "nd.procedureNames", procedureName = "JPA_ND_NAMES", resultSetMappings = "nd.unmanagedName")
+    @NamedStoredProcedureQuery(name = "nd.procedureArrays", procedureName = "JPA_ND_NAMES")
+    @NamedStoredProcedureQuery(name = "nd.procedureRename", procedureName = "JPA_ND_RENAME")
     @SqlResultSetMapping(name = "nd.unmanagedName", columns = @ColumnResult(name = "NAME", type = String.class))
     public interface Queries {
     }
@@ -199,6 +203,9 @@ public final class NamedDeclarationModels {
     public abstract static class Queries_ {
         public static final String QUERY_ND_UNMANAGED = "nd.unmanaged";
         public static volatile TypedQueryReference<Item> _nd_unmanaged_;
+        public static volatile TypedQueryReference<Item> _nd_procedureRows_;
+        public static volatile TypedQueryReference<String> _nd_procedureNames_;
+        public static volatile TypedQueryReference<Object[]> _nd_procedureArrays_;
         public static volatile StatementReference _nd_unmanagedDelete_;
         public static volatile ResultSetMapping<String> _nd_unmanagedName;
     }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2024, 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2024, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -53,6 +53,7 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.DatabaseQuery.ParameterType;
 import org.eclipse.persistence.queries.DeleteAllQuery;
 import org.eclipse.persistence.queries.JPAQueryBuilder;
+import org.eclipse.persistence.queries.JPQLTypeModel;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.queries.ReportQuery;
@@ -203,6 +204,11 @@ public final class HermesParser implements JPAQueryBuilder {
     @Override
     public DatabaseQuery buildQuery(CharSequence jpqlQuery, AbstractSession session) {
         return populateQueryImp(jpqlQuery, null, session);
+    }
+
+    @Override
+    public String getResultTypeName(CharSequence jpqlQuery, JPQLTypeModel model) {
+        return ResultTypeResolver.resolve(jpqlQuery, jpqlGrammar(), model);
     }
 
     @Override

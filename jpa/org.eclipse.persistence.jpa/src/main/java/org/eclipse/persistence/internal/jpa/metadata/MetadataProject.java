@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -1544,6 +1544,13 @@ public class MetadataProject {
                 .stream()
                 .filter(v -> v.getAccessibleObject() == accessor.getAccessibleObject())
                 .collect(Collectors.toSet());
+    }
+
+    /**
+     * INTERNAL: Return the {@code SQLResultSetMapping} with the given name, or null.
+     */
+    public SQLResultSetMappingMetadata getSQLResultSetMapping(String name) {
+        return m_sqlResultSetMappings.get(name);
     }
 
     /**

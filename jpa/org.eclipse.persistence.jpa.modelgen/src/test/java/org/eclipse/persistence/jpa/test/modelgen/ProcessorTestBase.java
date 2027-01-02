@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2018, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -66,6 +66,9 @@ public abstract class ProcessorTestBase {
 
     /** A test can use another compiler. */
     JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+
+    /** Folders with classes which were compiled before. */
+    final List<File> compiledClasses = new ArrayList<>();
 
     /** The folder of the current test, no other test uses it. */
     File workDir;
@@ -145,7 +148,9 @@ public abstract class ProcessorTestBase {
         StandardJavaFileManager sfm = compiler.getStandardFileManager(diagnostics, null, null);
         URL apiUrl = Entity.class.getProtectionDomain().getCodeSource().getLocation();
         URL generatedUrl = Generated.class.getProtectionDomain().getCodeSource().getLocation();
-        sfm.setLocation(StandardLocation.CLASS_PATH, Arrays.asList(new File(apiUrl.getFile()), new File(generatedUrl.getFile()), cpDir));
+        List<File> classPath = new ArrayList<>(List.of(new File(apiUrl.getFile()), new File(generatedUrl.getFile()), cpDir));
+        classPath.addAll(compiledClasses);
+        sfm.setLocation(StandardLocation.CLASS_PATH, classPath);
         sfm.setLocation(StandardLocation.SOURCE_OUTPUT, Collections.singleton(srcOut));
         sfm.setLocation(StandardLocation.CLASS_OUTPUT, Arrays.asList(cpDir));
 
@@ -221,6 +226,26 @@ public abstract class ProcessorTestBase {
                          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
                          xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence/orm https://jakarta.ee/xml/ns/persistence/orm/orm_3_2.xsd"
                          version="3.2"></entity-mappings>""";
+
+    static final String PXML40 = """
+            <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+              xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence
+                https://jakarta.ee/xml/ns/persistence/persistence_4_0.xsd"
+              version="4.0">
+                 <persistence-unit name="sample-pu" transaction-type="RESOURCE_LOCAL">
+                      <provider>org.eclipse.persistence.jpa.PersistenceProvider</provider>
+                      <exclude-unlisted-classes>false</exclude-unlisted-classes>
+                      <properties>
+                      </properties>
+                 </persistence-unit>
+            </persistence>""";
+
+    static final String OXML40 = """
+            <entity-mappings xmlns="https://jakarta.ee/xml/ns/persistence/orm"
+                         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                         xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence/orm https://jakarta.ee/xml/ns/persistence/orm/orm_4_0.xsd"
+                         version="4.0"></entity-mappings>""";
 
     static void delete(File dir) throws IOException {
         Files.walkFileTree(dir.toPath(), new SimpleFileVisitor<>() {

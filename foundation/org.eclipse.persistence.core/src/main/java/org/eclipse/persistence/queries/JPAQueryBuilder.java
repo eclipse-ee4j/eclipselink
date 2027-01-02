@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2020 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -76,6 +77,19 @@ public interface JPAQueryBuilder {
    Expression buildSelectionCriteria(String entityName,
                                      String selectionCriteria,
                                      AbstractSession session);
+
+    /**
+     * Returns the name of the class of the results of the given JPQL query. Unlike the other methods, it needs no
+     * session, so that it can be used while the classes of the persistence unit are compiled.
+     *
+     * @param jpqlQuery A non-<code>null</code> string representation of the query
+     * @param model The classes and attributes of the persistence unit
+     * @return The name of the class, which is <code>java.lang.Object[]</code> if the query selects several items,
+     * <code>void</code> for an <b>UPDATE</b> or <b>DELETE</b> query, or <code>null</code> if it is not known
+     */
+    default String getResultTypeName(CharSequence jpqlQuery, JPQLTypeModel model) {
+        return null;
+    }
 
     /**
      * Populates the given {@link DatabaseQuery} by parsing the given JPQL
