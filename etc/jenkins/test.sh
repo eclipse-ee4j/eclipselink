@@ -1,5 +1,6 @@
 #!/bin/bash -e
 #
+# Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
 # Copyright (c) 2019, 2023 Oracle and/or its affiliates. All rights reserved.
 #
 # This program and the accompanying materials are made available under the
@@ -16,13 +17,13 @@ echo '-[ EclipseLink Tests LRG ]------------------------------------------------
 
 if [ ${CONTINUOUS_BUILD} = "true" ]; then
     echo '-[ EclipseLink SRG Tests ]-----------------------------------------------------------'
-    mvn -B -V verify -Pstaging
+    mvn -B -V verify -Pstaged
 else
     echo '-[ EclipseLink LRG Tests ]-----------------------------------------------------------'
     env
     /opt/bin/mysql-start.sh
     mysql -e 'status;' -uroot -proot
-    mvn -B -V verify -Pstaging,mysql,test-lrg
+    mvn -B -V verify -Pstaged,mysql,test-lrg
     /opt/bin/mysql-stop.sh
 fi
 

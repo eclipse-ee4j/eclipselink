@@ -17,7 +17,7 @@ scripted, update this file in the same pull request.
 
 ## 2. Maven Central (`release.sh`)
 
-`release.sh` builds with `-Poss-release,staging,central-release` and deploys every module that sets
+`release.sh` builds with `-Poss-release,staged,central-release` and deploys every module that sets
 the `deploy` property. Each module's SBOM is attached and deployed with it, so there is no manual step,
 only checks:
 
