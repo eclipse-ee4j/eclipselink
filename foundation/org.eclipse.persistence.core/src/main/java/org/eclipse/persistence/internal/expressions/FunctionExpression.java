@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, 2024 IBM Corporation. All rights reserved.
  *
@@ -901,7 +901,7 @@ public class FunctionExpression extends BaseExpression {
         }
     }
 
-    private static Expression localBaseOf(Expression value) {
+    static Expression localBaseOf(Expression value) {
         if (value instanceof ConstantExpression constant) {
             return constant.getLocalBase();
         }
@@ -1057,7 +1057,7 @@ public class FunctionExpression extends BaseExpression {
         };
     }
 
-    private boolean isResultArgument(int index) {
+    boolean isResultArgument(int index) {
         int last = this.children.size() - 1;
         return switch (this.operator.getSelector()) {
             // CASE operand WHEN value THEN result ... ELSE result
@@ -1447,6 +1447,10 @@ public class FunctionExpression extends BaseExpression {
         //MAX and MIN functions require mappings for their result value. See JPA 2.1; section 4.8.5
         if (this.baseExpression != null && ((selector == ExpressionOperator.Maximum) || (selector == ExpressionOperator.Minimum))) {
             return this.baseExpression.getLeafMapping(query, rootDescriptor, session);
+        }
+        // CASE, COALESCE and NULLIF return the column value of an attribute, which is converted as if it was selected itself
+        if (returnsArgument()) {
+            return ResultArgumentMapping.find(this, query, rootDescriptor, session);
         }
         return super.getLeafMapping(query, rootDescriptor, session);
     }
