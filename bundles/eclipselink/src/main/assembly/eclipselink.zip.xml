@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
-    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+    Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2019, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -40,6 +40,15 @@
                 <include>org.ow2.asm:asm-commons</include>
                 <include>org.ow2.asm:asm-tree</include>
                 <include>org.ow2.asm:asm-util</include>
+            </includes>
+        </dependencySet>
+        <!--In its own folder: Java SE 21 does not start with it on the module path, and it replaces ASM if it is there-->
+        <dependencySet>
+            <useProjectArtifact>false</useProjectArtifact>
+            <outputDirectory>eclipselink/jlib/classfile/</outputDirectory>
+            <outputFileNameMapping>${artifact.artifactId}${dashClassifier?}.${artifact.extension}</outputFileNameMapping>
+            <includes>
+                <include>${project.groupId}:org.eclipse.persistence.classfile</include>
             </includes>
         </dependencySet>
         <dependencySet>

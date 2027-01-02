@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2023, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -29,15 +29,15 @@ import java.util.List;
  * Creates the bytecode visitors, readers and writers. They use the ASM library or, on Java SE 24 and newer, the
  * ClassFile API of the JVM, which needs the library {@code org.eclipse.persistence.classfile}.
  * <p>
- * The library which is available is used. If both are, it is ASM, unless the system property {@value #ASM_SERVICE}
- * selects the other one. The choice is made once and is valid for the whole JVM.
+ * ASM is the default. The ClassFile API is used if its library is there too, unless the system property
+ * {@value #ASM_SERVICE} selects ASM. The choice is made once and is valid for the whole JVM.
  */
 public class ASMFactory {
 
     /** Name of the system property which selects the library if both are available, see the constants below. */
     public final static String ASM_SERVICE = "eclipselink.asm.service";
 
-    /** The ASM library from OW2, used by default. */
+    /** The ASM library from OW2, used if the other library is not there. */
     public final static String ASM_SERVICE_OW2 = "ow2";
     /** The {@code java.lang.classfile} API, which needs Java SE 24 or newer and the library {@code org.eclipse.persistence.classfile}. */
     public final static String ASM_SERVICE_CLASSFILE = "classfile";
@@ -192,8 +192,7 @@ public class ASMFactory {
     /**
      * Find the provider for the requested library, or for the other one if only that is available.
      * <p>
-     * Other libraries often bring just {@code asm} or an old version of it. Without a request, such an ASM is only used
-     * if the other library is missing.
+     * ASM comes with EclipseLink, the other library is only there if somebody added it. So it is used without a request.
      *
      * @param requested name of the library, {@code null} for the default. An unknown name is ignored.
      * @throws NoClassDefFoundError if no library is available. It is not an exception, because some callers catch those
@@ -206,7 +205,7 @@ public class ASMFactory {
                     + ASM_SERVICE + "] is ignored. Use [ow2] or [classfile].");
             requested = null;
         }
-        boolean classFileFirst = ASM_SERVICE_CLASSFILE.equals(requested) || (requested == null && !isOW2Complete());
+        boolean classFileFirst = !ASM_SERVICE_OW2.equals(requested);
         List<Throwable> failures = new ArrayList<>();
         ASMProvider provider = classFileFirst ? createClassFileProvider(failures) : createOW2Provider(failures);
         if (provider != null) {
@@ -225,7 +224,7 @@ public class ASMFactory {
             throw e;
         }
         if (requested == null && failures.get(0) instanceof IllegalStateException e) {
-            log().log(Level.WARNING, e.getMessage() + " ASM is used, although it is not complete.");
+            log().log(Level.WARNING, e.getMessage() + " ASM is used instead.");
         } else if (requested != null) {
             log().log(Level.WARNING, "The bytecode library [" + requested + "], selected by the system property ["
                     + ASM_SERVICE + "], is not available. [" + getName(provider) + "] is used instead.", failures.get(0));
@@ -250,18 +249,6 @@ public class ASMFactory {
 
     static String getName(ASMProvider provider) {
         return provider instanceof OW2Provider ? ASM_SERVICE_OW2 : ASM_SERVICE_CLASSFILE;
-    }
-
-    /** Weaving needs {@code asm-commons} too, and a version of ASM which knows the API level in use. */
-    private static boolean isOW2Complete() {
-        ClassLoader loader = ASMFactory.class.getClassLoader();
-        try {
-            Class<?> adder = Class.forName("org.objectweb.asm.commons.SerialVersionUIDAdder", false, loader);
-            Class.forName("org.objectweb.asm.Opcodes", false, loader).getField("ASM9");
-            return isReadable(adder);
-        } catch (ReflectiveOperationException | LinkageError | SecurityException e) {
-            return false;
-        }
     }
 
     /** A named module finds the classes on the class path, but must not use them. */

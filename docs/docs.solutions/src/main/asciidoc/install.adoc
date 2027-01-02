@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -27,6 +28,7 @@ a variety of ways, as described in the following sections:
 * xref:{relativedir}/install002.adoc#INSTALL002[Installing EclipseLink for Java SE and Jakarta EE Development]
 * xref:{relativedir}/install003.adoc#INSTALL003[Installing EclipseLink NoSQL Support]
 * xref:{relativedir}/install004.adoc#INSTALL004[Installing EclipseLink with OSGi Support]
+* xref:{relativedir}/install005.adoc#INSTALL005[Using the ClassFile API Instead of ASM]
 
 //Prerequisites
 include::{rootdir}/install001.adoc[]
@@ -39,3 +41,6 @@ include::{rootdir}/install003.adoc[]
 
 //Installing EclipseLink with OSGi Support
 include::{rootdir}/install004.adoc[]
+
+//Using the ClassFile API Instead of ASM
+include::{rootdir}/install005.adoc[]

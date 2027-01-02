@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+# Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
 # Copyright (c) 2020, 2021 Oracle and/or its affiliates. All rights reserved.
 #
 # This program and the accompanying materials are made available under the
@@ -22,7 +22,14 @@ JVM_ARGS="-Xmx256m"
 
 # Please do not change any of the following lines:
 MODULEPATH=`dirname $0`/../jlib
+# ASM is the default. Without it, the ClassFile API of Java SE 24 or newer is used.
+if [ -f "`dirname $0`/../jlib/asm.jar" ]; then
+    ADD_MODULES="--add-modules org.objectweb.asm,org.objectweb.asm.commons"
+else
+    MODULEPATH="${MODULEPATH}:`dirname $0`/../jlib/classfile/org.eclipse.persistence.classfile.jar"
+    ADD_MODULES=
+fi
 MAIN_CLASS=org.eclipse.persistence.jaxb.xjc.MOXyXJC
 JAVA_ARGS="$@"
 
-${JAVA_HOME}/bin/java ${JVM_ARGS} --add-modules org.objectweb.asm,org.objectweb.asm.commons -p "${MODULEPATH}" -m org.eclipse.persistence.moxy.xjc ${JAVA_ARGS}
+${JAVA_HOME}/bin/java ${JVM_ARGS} ${ADD_MODULES} -p "${MODULEPATH}" -m org.eclipse.persistence.moxy.xjc ${JAVA_ARGS}

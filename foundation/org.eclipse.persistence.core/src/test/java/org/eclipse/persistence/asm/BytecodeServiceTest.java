@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -49,15 +49,15 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 
 /**
  * Reads and generates classes. This runs here with ASM, and in the build of the library
- * {@code org.eclipse.persistence.classfile} with the ClassFile API, without ASM, with a part of it and next to it.
+ * {@code org.eclipse.persistence.classfile} with the ClassFile API, without ASM and next to it, and with ASM selected.
  */
 public class BytecodeServiceTest {
 
     @Test
     void usesTheAvailableService() {
         String expected = System.getProperty(SystemProperties.ASM_SERVICE,
-                isAvailable("org/objectweb/asm/commons/SerialVersionUIDAdder")
-                        ? ASMFactory.ASM_SERVICE_OW2 : ASMFactory.ASM_SERVICE_CLASSFILE);
+                isAvailable("org/eclipse/persistence/classfile/ClassFileProvider")
+                        ? ASMFactory.ASM_SERVICE_CLASSFILE : ASMFactory.ASM_SERVICE_OW2);
         assertEquals(expected, ASMFactory.getAsmService());
     }
 

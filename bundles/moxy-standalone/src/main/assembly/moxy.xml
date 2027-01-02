@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
+    Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2020, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -26,6 +27,18 @@
             <useProjectArtifact>false</useProjectArtifact>
             <outputDirectory>moxy/jlib/</outputDirectory>
             <outputFileNameMapping>${artifact.artifactId}.${artifact.extension}</outputFileNameMapping>
+            <excludes>
+                <exclude>${project.groupId}:org.eclipse.persistence.classfile</exclude>
+            </excludes>
+        </dependencySet>
+        <!--Not in jlib, which is the module path of jaxb-compiler. Java SE 21 cannot read its module-info.-->
+        <dependencySet>
+            <useProjectArtifact>false</useProjectArtifact>
+            <outputDirectory>moxy/jlib/classfile/</outputDirectory>
+            <outputFileNameMapping>${artifact.artifactId}.${artifact.extension}</outputFileNameMapping>
+            <includes>
+                <include>${project.groupId}:org.eclipse.persistence.classfile</include>
+            </includes>
         </dependencySet>
     </dependencySets>
     <fileSets>
