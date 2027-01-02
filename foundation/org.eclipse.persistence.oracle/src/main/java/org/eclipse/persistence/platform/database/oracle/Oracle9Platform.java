@@ -21,6 +21,7 @@
 package org.eclipse.persistence.platform.database.oracle;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.Writer;
 import java.lang.reflect.Constructor;
 import java.security.AccessController;
@@ -87,6 +88,12 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * <p> Supports Oracle JDBC TIMESTAMP, TIMESTAMPTZ, TIMESTAMPLTZ types.
  */
 public class Oracle9Platform extends Oracle8Platform {
+
+    /**
+     * Computed before executeBatch returned BatchResult, so a serialized Oracle login still reads.
+     */
+    @Serial
+    private static final long serialVersionUID = -2784929587572531308L;
 
     public static final Class<NCharacter> NCHAR = NCharacter.class;
     public static final Class<NString> NSTRING = NString.class;
@@ -857,19 +864,18 @@ public class Oracle9Platform extends Oracle8Platform {
      * the call uses optimistic locking).
      *
      * @param isStatementPrepared - flag is set to true if this statement is prepared
-     * @return - number of rows modified/deleted by this statement
+     * @return the aggregate row count and this call's per-statement counts
      */
     @Override
-    public int executeBatch(Statement statement,  boolean isStatementPrepared) throws SQLException {
+    public DatabasePlatform.BatchResult executeBatch(Statement statement, boolean isStatementPrepared) throws SQLException {
         if (usesNativeBatchWriting() && isStatementPrepared) {
             int rowCount = 0;
             try {
-                rowCount = ((OraclePreparedStatement)statement).sendBatch();
-                setExecuteBatchRowCounts(new int[]{rowCount});
+                rowCount = ((OraclePreparedStatement) statement).sendBatch();
+                return new DatabasePlatform.BatchResult(rowCount, new int[] {rowCount});
             } finally {
                 ((OraclePreparedStatement) statement).setExecuteBatch(1);
             }
-            return rowCount;
         } else {
             return super.executeBatch(statement, isStatementPrepared);
         }

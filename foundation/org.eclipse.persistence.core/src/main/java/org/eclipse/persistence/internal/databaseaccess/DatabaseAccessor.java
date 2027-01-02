@@ -970,11 +970,11 @@ public class DatabaseAccessor extends DatasourceAccessor {
     /**
      * Execute the batched statement through the JDBC2 API.
      */
-    protected int executeJDK12BatchStatement(Statement statement, DatabaseCall dbCall, AbstractSession session, boolean isStatementPrepared) throws DatabaseException {
-        int returnValue =0;
+    protected DatabasePlatform.BatchResult executeJDK12BatchStatement(Statement statement, DatabaseCall dbCall, AbstractSession session, boolean isStatementPrepared) throws DatabaseException {
+        DatabasePlatform.BatchResult result;
         try {
             //bug 4241441: executeBatch moved to the platform, and result returned to batch mechanism
-            returnValue = this.getPlatform().executeBatch(statement, isStatementPrepared);
+            result = this.getPlatform().executeBatch(statement, isStatementPrepared);
         } catch (SQLException exception) {
             //If this is a connection from an external pool then closeStatement will close the connection.
             //we must test the connection before that happens.
@@ -1009,7 +1009,7 @@ public class DatabaseAccessor extends DatasourceAccessor {
             if (commException != null) throw commException;
             throw DatabaseException.sqlException(exception, this, session, false);
         }
-        return returnValue;
+        return result;
     }
 
     /**

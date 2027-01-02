@@ -14,10 +14,12 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.platform.database.oracle;
 
+import java.io.Serial;
 import java.sql.Statement;
 import java.util.Map;
 
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
+import org.eclipse.persistence.internal.databaseaccess.DatabasePlatform;
 
 import oracle.jdbc.OraclePreparedStatement;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
@@ -27,6 +29,12 @@ import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
  * Supports usage of certain Oracle JDBC specific APIs.
  */
 public class Oracle10Platform extends Oracle9Platform  {
+
+    /**
+     * Computed before executeBatch returned BatchResult, so a serialized Oracle login still reads.
+     */
+    @Serial
+    private static final long serialVersionUID = 4885955248574018366L;
 
     public Oracle10Platform(){
         super();
@@ -65,24 +73,21 @@ public class Oracle10Platform extends Oracle9Platform  {
      * the call uses optimistic locking).
      *
      * @param isStatementPrepared - flag is set to true if this statement is prepared
-     * @return - number of rows modified/deleted by this statement
+     * @return the aggregate row count and this call's per-statement counts
      */
     @Override
-    public int executeBatch(Statement statement, boolean isStatementPrepared) throws java.sql.SQLException {
+    public DatabasePlatform.BatchResult executeBatch(Statement statement, boolean isStatementPrepared) throws java.sql.SQLException {
         if (usesNativeBatchWriting() && isStatementPrepared) {
             int rowCount = 0;
             try {
-                rowCount = ((OraclePreparedStatement)statement).sendBatch();
-                setExecuteBatchRowCounts(new int[]{rowCount});
+                rowCount = ((OraclePreparedStatement) statement).sendBatch();
+                return new DatabasePlatform.BatchResult(rowCount, new int[] {rowCount});
             } finally {
                 ((OraclePreparedStatement) statement).setExecuteBatch(1);
             }
-            return rowCount;
         } else {
-            @SuppressWarnings("unused")
             int[] results = statement.executeBatch();
-            setExecuteBatchRowCounts(results);
-            return statement.getUpdateCount();
+            return new DatabasePlatform.BatchResult(statement.getUpdateCount(), results);
         }
     }
 

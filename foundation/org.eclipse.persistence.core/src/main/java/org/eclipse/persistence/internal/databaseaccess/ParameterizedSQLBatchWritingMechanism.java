@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -40,6 +40,12 @@ import java.util.List;
  * @since OracleAS TopLink 10<i>g</i> (9.0.4)
  */
 public class ParameterizedSQLBatchWritingMechanism extends BatchWritingMechanism {
+
+    /**
+     * Logins serialized before the row-count helpers reference this class.
+     */
+    @java.io.Serial
+    private static final long serialVersionUID = 2918544106112608286L;
 
     /**
      * This member variable is used to keep track of the last SQL string that was executed
@@ -192,17 +198,12 @@ public class ParameterizedSQLBatchWritingMechanism extends BatchWritingMechanism
             //bug 4241441: need to keep track of rows modified and throw opti lock exception if needed
             PreparedStatement statement = prepareBatchStatements(session);
             // += is used as native batch writing can return a row count before execution.
-            this.executionCount += this.databaseAccessor.executeJDK12BatchStatement(statement, this.lastCallAppended, session, true);
+            DatabasePlatform.BatchResult result = this.databaseAccessor.executeJDK12BatchStatement(statement, this.lastCallAppended, session, true);
+            this.executionCount += result.returnedCount();
             this.databaseAccessor.writeStatementsCount++;
 
             if (this.previousCall.hasOptimisticLock() && (this.executionCount != this.statementCount)) {
-                int[] rowCounts = this.databaseAccessor.getPlatform().getExecuteBatchRowCounts();
-                List<List> failureParametersList = new ArrayList();
-                for (int i = 0; i < rowCounts.length; i++) {
-                    if (rowCounts[i] != 1 ) {
-                        failureParametersList.add(parameters.get(i));
-                    }
-                }
+                List<List> failureParametersList = failedParameterLists(result.rowCounts(), this.parameters);
                 Object object = null;
                 DatabaseQuery query = this.previousCall.getQuery();
                 if (query.isUpdateObjectQuery()) {
@@ -285,6 +286,17 @@ public class ParameterizedSQLBatchWritingMechanism extends BatchWritingMechanism
             throw exception;
         }
         return statement;
+    }
+
+    /** Bind lists whose count is not 1. A longer driver array is not truncated. */
+    static List<List> failedParameterLists(int[] rowCounts, List<List> parameters) {
+        List<List> failureParametersList = new ArrayList<>();
+        for (int i = 0; i < rowCounts.length; i++) {
+            if (rowCounts[i] != 1) {
+                failureParametersList.add(parameters.get(i));
+            }
+        }
+        return failureParametersList;
     }
 
     public DatabaseCall getPreviousCall() {

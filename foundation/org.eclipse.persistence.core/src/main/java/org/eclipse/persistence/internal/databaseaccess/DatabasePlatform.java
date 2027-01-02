@@ -290,8 +290,6 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     /** JSON support for ResultSet data retrieval. */
     private transient volatile DatabaseJsonPlatform jsonPlatform;
 
-    /** This attribute will store the results from the batch execution */
-    private int[] executeBatchRowCounts;
     /**
      * Creates an instance of default database platform.
      */
@@ -321,7 +319,6 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
         this.useJDBCStoredProcedureSyntax = null;
         this.storedProcedureTerminationToken = ";";
         this.jsonPlatform = null;
-        this.executeBatchRowCounts = new int[0];
     }
 
     /**
@@ -1186,20 +1183,6 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     }
 
     /**
-     * Returns the attribute containing the results from the batch execution
-     */
-    public int[] getExecuteBatchRowCounts() {
-        return executeBatchRowCounts;
-    }
-
-    /**
-     * Sets the attribute containing the results from the batch execution
-     */
-    public void setExecuteBatchRowCounts(int[] rowCounts) {
-        executeBatchRowCounts = rowCounts;
-    }
-
-    /**
      * Builds a table of maximum numeric values keyed on java class. This is used for type testing but
      * might also be useful to end users attempting to sanitize values.
      * <p><b>NOTE</b>: BigInteger &amp; BigDecimal maximums are dependent upon their precision &amp; Scale
@@ -1822,30 +1805,61 @@ public class DatabasePlatform extends DatasourcePlatform implements DDLPlatform 
     }
 
     /**
-     * Internal: This gets called on each batch statement execution
+     * Counts from one {@link Statement#executeBatch()} call.
+     * The array is not retained on this platform.
+     */
+    public static final class BatchResult {
+        private final int returnedCount;
+        private final int[] rowCounts;
+
+        public BatchResult(int returnedCount, int[] rowCounts) {
+            this.returnedCount = returnedCount;
+            this.rowCounts = rowCounts == null ? null : rowCounts.clone();
+        }
+
+        /** The aggregate int mechanisms compare with statementCount. */
+        public int returnedCount() {
+            return returnedCount;
+        }
+
+        /**
+         * Per-statement counts for this execution only.
+         * A clone of the driver array, taken before executeBatch returns.
+         */
+        public int[] rowCounts() {
+            return rowCounts;
+        }
+    }
+
+    /**
+     * Internal: This gets called on each batch statement execution.
      * Needs to be implemented so that it returns the number of rows successfully modified
      * by this statement for optimistic locking purposes.
+     * The per-statement counts belong to the returned object and are not retained on the platform.
+     * <p>
+     * The return type changed from {@code int} to {@link BatchResult}. A custom platform that
+     * still overrides {@code int executeBatch(Statement, boolean)} is not called. Override this
+     * method, return {@link BatchResult}, and recompile that platform.
      *
      * @param isStatementPrepared - flag is set to true if this statement is prepared
-     * @return - number of rows modified/deleted by this statement
+     * @return the aggregate row count and this call's per-statement counts
      */
-    public int executeBatch(Statement statement, boolean isStatementPrepared) throws java.sql.SQLException {
-       int[] rowCounts = statement.executeBatch();
-       setExecuteBatchRowCounts(rowCounts);
-       int rowCount = 0;
-       // Otherwise check if the row counts were returned.
-       for (int count : rowCounts) {
-           if (count > 0) {
-               // The row count will be matched with the statement count.
-               rowCount ++;
-           } else {
-               // The row counts were not known, check for a total row count.
-               // If the total count is not known, then the update should fail,
-               // and the platform must override canBatchWriteWithOptimisticLocking() to return false.
-               return statement.getUpdateCount();
-           }
-       }
-       return rowCount;
+    public BatchResult executeBatch(Statement statement, boolean isStatementPrepared) throws java.sql.SQLException {
+        int[] rowCounts = statement.executeBatch();
+        int returned = 0;
+        // Otherwise check if the row counts were returned.
+        for (int count : rowCounts) {
+            if (count > 0) {
+                // The row count will be matched with the statement count.
+                returned++;
+            } else {
+                // The row counts were not known, check for a total row count.
+                // If the total count is not known, then the update should fail,
+                // and the platform must override canBatchWriteWithOptimisticLocking() to return false.
+                return new BatchResult(statement.getUpdateCount(), rowCounts);
+            }
+        }
+        return new BatchResult(returned, rowCounts);
     }
 
     /**
