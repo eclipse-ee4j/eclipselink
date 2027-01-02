@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -24,6 +25,15 @@ public class BatchFetchCacheTableCreator extends TableCreator {
 
         addTableDefinition(buildParentTable());
         addTableDefinition(buildChildTable());
+        addTableDefinition(buildPlaceTable());
+        addTableDefinition(buildTicketTable());
+        addTableDefinition(buildTopicTable());
+        addTableDefinition(buildTopicVisitsTable("BATCH_IN_CACHE_TOPIC_LIST"));
+        addTableDefinition(buildTopicVisitsTable("BATCH_IN_CACHE_TOPIC_SET"));
+        addTableDefinition(buildTokenTable());
+        addTableDefinition(buildBadgeTable());
+        addTableDefinition(buildDeskTable());
+        addTableDefinition(buildVisitTable());
     }
 
     public TableDefinition buildParentTable() {
@@ -71,6 +81,80 @@ public class BatchFetchCacheTableCreator extends TableCreator {
 
         return table;
 
+    }
+
+    public TableDefinition buildPlaceTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_PLACE");
+        table.addPrimaryKeyField("COUNTRY", String.class, 10);
+        table.addPrimaryKeyField("NUM", Long.class);
+        return table;
+    }
+
+    public TableDefinition buildTicketTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_TICKET");
+        table.addPrimaryKeyField("PARENT_ID", Long.class);
+        table.addField("CODE", String.class, 10);
+        table.addField("TOPIC_ID", Long.class);
+        return table;
+    }
+
+    public TableDefinition buildTopicTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_TOPIC");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("NAME", String.class, 10);
+        table.addField("MAIN_TOPIC_NAME", String.class, 10);
+        return table;
+    }
+
+    public TableDefinition buildTopicVisitsTable(String name) {
+        TableDefinition table = new TableDefinition();
+        table.setName(name);
+        table.addField("TOPIC_ID", Long.class);
+        table.addField("VISIT_ID", Long.class);
+        return table;
+    }
+
+    public TableDefinition buildTokenTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_TOKEN");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("CODE", String.class, 10);
+        return table;
+    }
+
+    public TableDefinition buildBadgeTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_BADGE");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("OWNER_ID", Long.class);
+        return table;
+    }
+
+    public TableDefinition buildDeskTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_DESK");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("BADGE_OWNER_ID", Long.class);
+        return table;
+    }
+
+    public TableDefinition buildVisitTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_VISIT");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("PARENT_ID", Long.class);
+        table.addField("HOST_ID", Long.class);
+        table.addField("PLACE_COUNTRY", String.class, 10);
+        table.addField("PLACE_NUM", Long.class);
+        table.addField("TICKET_ID", Long.class);
+        table.addField("TICKET_CODE", String.class, 10);
+        table.addField("TOPIC_ID", Long.class);
+        table.addField("TOKEN_CODE", String.class, 10);
+        table.addField("DESK_BADGE_OWNER_ID", Long.class);
+        return table;
     }
 
 }

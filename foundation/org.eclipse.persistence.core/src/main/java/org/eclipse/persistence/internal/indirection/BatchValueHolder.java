@@ -53,7 +53,7 @@ public class BatchValueHolder<T> extends QueryBasedValueHolder<T> {
     public BatchValueHolder(ReadQuery query, AbstractRecord row, ForeignReferenceMapping mapping, ObjectLevelReadQuery originalQuery, CacheKey parentCacheKey) {
         super(query, row, originalQuery.getSession());
         this.mapping = mapping;
-        this.originalQuery = originalQuery;
+        this.originalQuery = originalQuery.getBatchFetchPolicy().getValueHolderQuery(originalQuery);
         this.parentCacheKey = parentCacheKey;
     }
 

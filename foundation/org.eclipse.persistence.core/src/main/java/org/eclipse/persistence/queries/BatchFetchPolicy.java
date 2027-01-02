@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -22,12 +22,14 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.queries.DetachedArguments;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.io.Serializable;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -62,6 +64,10 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
     private transient Map<ReportItem, ReportItemRows> reportItemRows;
     /** Stores temporary map of batched objects (this queries results). */
     protected transient Map<Object, Object> batchObjects;
+    /** The part of the executed query which its batch value holders need, without the session of the query. */
+    private transient ObjectLevelReadQuery valueHolderQuery;
+    /** The arguments of the executed query, weak because entities among them reference the unit of work. */
+    private transient WeakReference<AbstractRecord> valueHolderArguments;
     /** The fetch joins which the query left out of its statement, and reads in batches instead. */
     private List<Expression> separatedJoins;
     /** The type to restore when the fetch joins return to the statement. */
@@ -94,10 +100,36 @@ public class BatchFetchPolicy implements Serializable, Cloneable {
             dataResults.put(clone, list);
         }
         clone.setDataResults(dataResults);
+        clone.valueHolderQuery = null;
+        clone.valueHolderArguments = null;
         if(this.attributeExpressions != null) {
             clone.attributeExpressions = new ArrayList<>(this.attributeExpressions);
         }
         return clone;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the query for the batch value holders created by an execution of the given query, which uses this policy.
+     * The value holders can be stored in the shared cache, so they must not reference the executed query:
+     * it references the unit of work or client session that executed it, and so do entities given as arguments.
+     * All value holders of an execution share the returned query, and it shares this policy with the executed query,
+     * because a cursor adds rows to the policy while it is read.
+     */
+    public ObjectLevelReadQuery getValueHolderQuery(ObjectLevelReadQuery query) {
+        ObjectLevelReadQuery result = this.valueHolderQuery;
+        AbstractRecord arguments = query.getTranslationRow();
+        if (result == null || (this.valueHolderArguments == null ? null : this.valueHolderArguments.get()) != arguments) {
+            result = new ReadAllQuery(query.getReferenceClass());
+            result.setDescriptor(query.getDescriptor());
+            result.setQueryId(query.getQueryId());
+            result.setTranslationRow(DetachedArguments.detach(arguments, query.getSelectionCriteria(), query.getSession()));
+            result.setBatchFetchPolicy(this);
+            this.valueHolderArguments = arguments == null ? null : new WeakReference<>(arguments);
+            this.valueHolderQuery = result;
+        }
+        result.inheritRefreshSource(query);
+        return result;
     }
 
     /**

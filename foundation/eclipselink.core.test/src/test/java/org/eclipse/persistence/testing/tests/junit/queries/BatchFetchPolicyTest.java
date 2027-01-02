@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -16,10 +17,15 @@ import org.eclipse.persistence.internal.indirection.BatchValueHolder;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.ReportItemRows;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
+import org.eclipse.persistence.internal.sessions.DatabaseSessionImpl;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.DirectToFieldMapping;
 import org.eclipse.persistence.queries.BatchFetchPolicy;
+import org.eclipse.persistence.queries.ObjectLevelReadQuery;
+import org.eclipse.persistence.queries.ReadAllQuery;
+import org.eclipse.persistence.sessions.DatabaseLogin;
 import org.eclipse.persistence.sessions.DatabaseRecord;
+import org.eclipse.persistence.sessions.Project;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -159,6 +165,32 @@ public class BatchFetchPolicyTest {
         policy.setReportItemRows(item, rows);
         policy.setDataResults(new HashMap<>());
         assertNull(policy.getReportItemRows(item));
+    }
+
+    @Test
+    public void valueHolderQueryHasNoSession() {
+        ReadAllQuery query = new ReadAllQuery(Object.class);
+        BatchFetchPolicy policy = new BatchFetchPolicy(BatchFetchType.IN);
+        query.setBatchFetchPolicy(policy);
+        query.setTranslationRow(row("ARGUMENT", 1));
+        query.setQueryId(7);
+        query.setSession(new DatabaseSessionImpl(new Project(new DatabaseLogin())));
+
+        ObjectLevelReadQuery valueHolderQuery = policy.getValueHolderQuery(query);
+        assertNull(valueHolderQuery.getSession());
+        assertSame(policy, valueHolderQuery.getBatchFetchPolicy());
+        assertSame(query.getTranslationRow(), valueHolderQuery.getTranslationRow());
+        assertEquals("The id tells which objects were read later", 7, valueHolderQuery.getQueryId());
+        assertSame("One query for all value holders", valueHolderQuery, policy.getValueHolderQuery(query));
+
+        ReadAllQuery nextExecution = (ReadAllQuery) query.clone();
+        ObjectLevelReadQuery nextValueHolderQuery = nextExecution.getBatchFetchPolicy().getValueHolderQuery(nextExecution);
+        assertNotSame(valueHolderQuery, nextValueHolderQuery);
+        assertSame(nextExecution.getBatchFetchPolicy(), nextValueHolderQuery.getBatchFetchPolicy());
+
+        nextExecution.setTranslationRow(row("ARGUMENT", 2));
+        assertSame(nextExecution.getTranslationRow(),
+                nextExecution.getBatchFetchPolicy().getValueHolderQuery(nextExecution).getTranslationRow());
     }
 
     @Test
