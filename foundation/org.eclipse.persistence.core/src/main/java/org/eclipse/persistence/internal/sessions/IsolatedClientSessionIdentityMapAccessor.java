@@ -284,7 +284,7 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
         if (objectToClone != null && objectToClone instanceof PersistenceEntity){
             cacheKey = ((PersistenceEntity)objectToClone)._persistence_getCacheKey();
         }
-        if (cacheKey == null || cacheKey.isIsolated() || cacheKey.getOwningMap() == null){
+        if (!CacheKey.caches(cacheKey) || cacheKey.isIsolated() || cacheKey.getOwningMap() == null){
             org.eclipse.persistence.internal.sessions.IdentityMapAccessor parentIdentityMapAccessor = session.getParent().getIdentityMapAccessorInstance();
             cacheKey = parentIdentityMapAccessor.getCacheKeyForObject(primaryKey, theClass, descriptor, false);
         }
@@ -292,7 +292,7 @@ public class IsolatedClientSessionIdentityMapAccessor extends org.eclipse.persis
         // this check could be simplified to one line but would create a window
         // in which GC could remove the object and we would end up with a null pointer
         // as well we must inspect the cacheKey without locking on it.
-        if ((cacheKey != null) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
+        if (CacheKey.caches(cacheKey) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
             cacheKey.getInstanceLock().lock();
             try {
                 // A key can be acquired before its object is built. Release the state lock

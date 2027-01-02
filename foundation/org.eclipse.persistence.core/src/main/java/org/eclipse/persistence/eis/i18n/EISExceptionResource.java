@@ -12,6 +12,10 @@
 
 // Contributors:
 //     Oracle - initial API and implementation from Oracle TopLink
+//     12/30/2026 - Doug Clarke
+//       - #3577: add the 17002 message, escape the apostrophe in 17026 and 17027,
+//         17027 names the descriptor,
+//         developed with assistance from Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 package org.eclipse.persistence.eis.i18n;
 
 import java.util.ListResourceBundle;
@@ -25,6 +29,7 @@ import java.util.ListResourceBundle;
  */
 public final class EISExceptionResource extends ListResourceBundle {
     static final Object[][] contents = {
+                                           { "17002", "Incorrect login instance provided. A {0} must be provided." },
                                            { "17007", "{0} property must be set." },
                                            { "17008", "Invalid {0} property encountered." },
                                            { "17009", "{0} or {1} property must be set." },
@@ -44,8 +49,8 @@ public final class EISExceptionResource extends ListResourceBundle {
                                            { "17023", "An exception occurred setting MQQueueConnectionFactory attributes." },
                                            { "17024", "Could not delete file: {0}" },
                                            { "17025", "This mapping requires a foreign key grouping element, as multiple foreign keys exist." },
-                                           { "17026", "Operation property must be set on the query's interaction." },
-                                           { "17027", "Target table name is not set. It must be set on the query's interaction." },
+                                           { "17026", "Operation property must be set on the query''s interaction." },
+                                           { "17027", "Target table name is not set. It must be set on the query''s descriptor." },
                                            { "17028", "Invalid consistency property value: {0}" },
                                            { "17029", "Invalid durability property value: {0}" },
                                            { "17030", "XMLInteraction is only valid for object queries, use MappedInteraction for native queries: {0}" },

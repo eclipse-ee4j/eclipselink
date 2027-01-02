@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -1383,9 +1383,13 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             throw QueryException.refreshNotPossibleWithCheckCacheOnly(this);
         }
 
-        try (FetchedLockContext.Scope scope = FetchedLockContext.open(this)) {
-            return super.execute(session, translationRow);
+        Object result;
+        FetchedLockContext.Scope scope = FetchedLockContext.open(this);
+        try (scope) {
+            result = super.execute(session, translationRow);
         }
+        loadSelectedObjects(scope, session);
+        return result;
     }
 
     /**
@@ -1523,14 +1527,26 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      */
     @Override
     public Object executeInUnitOfWork(UnitOfWorkImpl unitOfWork, AbstractRecord translationRow) throws DatabaseException, OptimisticLockException {
-        try (FetchedLockContext.Scope scope = FetchedLockContext.open(this)) {
-            Object result = executeInUnitOfWorkWithFetchedContext(unitOfWork, translationRow);
+        Object result;
+        FetchedLockContext.Scope scope = FetchedLockContext.open(this);
+        try (scope) {
+            result = executeInUnitOfWorkWithFetchedContext(unitOfWork, translationRow);
             // Only the root FETCHED operation drains its callback queue here.
             // Other reads preserve the enclosing session's original scheduling.
             if (scope.ownsContext()) {
                 unitOfWork.executeDeferredEvents();
             }
-            return result;
+        }
+        loadSelectedObjects(scope, unitOfWork);
+        return result;
+    }
+
+    /** Locking the relationships can refresh a selected object after the load group was applied to it, so apply it again. */
+    private void loadSelectedObjects(FetchedLockContext.Scope scope, AbstractSession session) {
+        if (scope.ownsContext()) {
+            for (Object object : scope.selectedObjects()) {
+                session.load(object, getLoadGroup(), session.getClassDescriptor(object.getClass()), false);
+            }
         }
     }
 
@@ -2283,7 +2299,8 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         if (hasJoining() && getJoinedAttributeManager().isAttributeJoined(mapping.getDescriptor(), mapping)) {
             return true;
         }
-        if (getLoadGroup() != null && getLoadGroup().containsAttribute(attribute)) {
+        LoadGroup group = getLoadGroup(mapping.getDescriptor());
+        if (group != null && group.containsAttribute(attribute)) {
             return true;
         }
         FetchGroup fetched = getExecutionFetchGroup(mapping.getDescriptor());
@@ -3471,6 +3488,23 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     @Override
     public LoadGroup getLoadGroup() {
         return this.loadGroup;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the load group of this query, if it is for objects of the given descriptor.
+     * A report query also selects objects its group is not for, and they can have attributes of the same name.
+     */
+    public LoadGroup getLoadGroup(ClassDescriptor owner) {
+        LoadGroup group = getLoadGroup();
+        Class<?> type = group == null ? null : getLoadGroupType();
+        boolean matches = type == null || type.isAssignableFrom(owner.getJavaClass()) || owner.getJavaClass().isAssignableFrom(type);
+        return matches ? group : null;
+    }
+
+    /** The class the load group is for, null if it is not known. */
+    Class<?> getLoadGroupType() {
+        return getLoadGroup().getType();
     }
 
     /**

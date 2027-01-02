@@ -1277,6 +1277,9 @@ public abstract class AbstractSession extends CoreAbstractSession<ClassDescripto
         boolean identityMapLocked = this.shouldCheckWriteLock && getParent().getIdentityMapAccessorInstance().acquireWriteLock();
         boolean rootOfCloneRecursion = false;
         CacheKey cacheKey = getParent().getIdentityMapAccessorInstance().getCacheKeyForObject(cached);
+        if (!CacheKey.caches(cacheKey)) {
+            cacheKey = null;
+        }
         Throwable failure = null;
         try{
             Object key = null;

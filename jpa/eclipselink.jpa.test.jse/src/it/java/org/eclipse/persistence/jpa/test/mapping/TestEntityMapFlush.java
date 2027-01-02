@@ -950,6 +950,65 @@ public class TestEntityMapFlush {
         checkOlderViews(false);
     }
 
+    /** An iterator can predate the use of the map in a second attribute. */
+    @Test
+    public void testSetValueWithOlderIteratorOfSharedMap() {
+        checkSharedEntryReplacement("iterator");
+    }
+
+    @Test
+    public void testSetValueWithOlderViewForEach() {
+        checkSharedEntryReplacement("forEach");
+    }
+
+    @Test
+    public void testSetValueWithOlderViewArray() {
+        checkSharedEntryReplacement("array");
+    }
+
+    private void checkSharedEntryReplacement(String view) {
+        long base = nextIds();
+        emf.runInTransaction(em -> {
+            TwoMapsOwner owner = new TwoMapsOwner();
+            owner.id = base;
+            em.persist(new Item(base));
+            em.persist(new Item(base + 1));
+            owner.first.put("a", em.find(Item.class, base));
+            em.persist(owner);
+        });
+        emf.runInTransaction(em -> {
+            TwoMapsOwner owner = em.find(TwoMapsOwner.class, base);
+            Set<Map.Entry<String, Item>> entries = owner.first.entrySet();
+            Iterator<Map.Entry<String, Item>> iterator = entries.iterator();
+            owner.shareFirst();
+            em.flush();
+            Item replacement = em.find(Item.class, base + 1);
+            switch (view) {
+                case "iterator" -> iterator.next().setValue(replacement);
+                case "forEach" -> entries.forEach(entry -> entry.setValue(replacement));
+                case "array" -> {
+                    @SuppressWarnings("unchecked")
+                    Map.Entry<String, Item> entry = (Map.Entry<String, Item>) entries.toArray()[0];
+                    entry.setValue(replacement);
+                }
+                default -> throw new AssertionError(view);
+            }
+            assertEquals(base + 1, owner.first.get("a").id);
+            assertEquals(base + 1, owner.second.get("a").id);
+        });
+        List<Long> actual = new ArrayList<>();
+        for (int i = 0; i < 2; i++) {
+            emf.runInTransaction(em -> {
+                TwoMapsOwner owner = em.find(TwoMapsOwner.class, base);
+                actual.add(owner.first.get("a").id);
+                actual.add(owner.second.get("a").id);
+            });
+            emf.getCache().evictAll();
+        }
+        assertEquals("first and second from cache, then first and second from database",
+                List.of(base + 1, base + 1, base + 1, base + 1), actual);
+    }
+
     private void checkOlderViews(boolean share) {
         List<Function<Map<String, Item>, Collection<?>>> views = List.of(Map::entrySet, Map::keySet, Map::values);
         List<BiPredicate<Collection<?>, Iterator<?>>> removals = List.of(

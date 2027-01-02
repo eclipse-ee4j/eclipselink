@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -374,9 +375,12 @@ public class EntityListener<T> extends DescriptorEventAdapter {
     void invokeMethod(String event, DescriptorEvent descriptorEvent) {
         List<Method> eventMethods = getEventMethods(event);
         if (eventMethods != null) {
+            Object source = descriptorEvent.getSource();
             for (Method method : eventMethods) {
-                Object[] objectList = { descriptorEvent.getSource() };
-                invokeMethod(method, getListener(), objectList);
+                // The listener can have callback methods for other entities, also for subclasses of this one.
+                if (method.getParameterTypes()[0].isInstance(source)) {
+                    invokeMethod(method, getListener(), new Object[] { source });
+                }
             }
         }
     }
@@ -696,7 +700,7 @@ public class EntityListener<T> extends DescriptorEventAdapter {
     protected void validateMethod(Method method) {
         int numberOfParameters = method.getParameterTypes().length;
 
-        if (numberOfParameters == 1 && method.getParameterTypes()[0].isAssignableFrom(m_entityClass)) {
+        if (numberOfParameters == 1 && !method.getParameterTypes()[0].isPrimitive()) {
             // So far so good, now check the method modifiers.
             validateMethodModifiers(method);
         } else {

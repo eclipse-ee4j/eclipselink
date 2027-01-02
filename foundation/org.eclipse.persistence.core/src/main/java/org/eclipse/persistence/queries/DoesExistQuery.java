@@ -168,14 +168,14 @@ public class DoesExistQuery extends DatabaseQuery {
             AbstractSession tempSession = session;
             if (tempSession.isUnitOfWork()){
                 cacheKey = tempSession.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, objectClass, descriptor);
-                if (cacheKey != null) {
+                if (CacheKey.caches(cacheKey)) {
                     // If in the UOW cache it can't be invalid.
                     return Boolean.TRUE;
                 }
                 while (((UnitOfWorkImpl)tempSession).isNestedUnitOfWork() ){ //could be nested lets check all UOWs
                     tempSession = tempSession.getParent();
                     cacheKey = tempSession.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, objectClass, descriptor);
-                    if (cacheKey != null) {
+                    if (CacheKey.caches(cacheKey)) {
                         // If in the UOW cache it can't be invalid.
                         return Boolean.TRUE;
                     }
@@ -185,7 +185,7 @@ public class DoesExistQuery extends DatabaseQuery {
             // Did not find it registered in UOW so check main cache and check for invalidation.
             cacheKey = tempSession.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey,objectClass, descriptor, false);
 
-            if ((cacheKey != null)) {
+            if (CacheKey.caches(cacheKey)) {
                 // Assume that if there is a cachekey, object exists.
                 if (this.checkDatabaseIfInvalid) {
                     checkDescriptor(object, session);

@@ -76,6 +76,20 @@ public class SQLServerPlatformTest {
     }
 
     @Test
+    public void testMaxParameterCountMatchesStatementLimit() {
+        Assert.assertEquals(2100, new SQLServerPlatform().getMaxParameterCount());
+    }
+
+    @Test
+    public void testReservedParameterCountLeavesRoomForTheDriver() {
+        SQLServerPlatform platform = new SQLServerPlatform();
+        Assert.assertEquals(2100, platform.getMaxParameterCount());
+        Assert.assertEquals(2, platform.getReservedParameterCount());
+        Assert.assertEquals(2098, platform.maximumStatementParameters(0));
+        Assert.assertEquals(2097, platform.maximumStatementParameters(1));
+    }
+
+    @Test
     public void testNullOffsetTemporalUsesTimestamp() {
         SQLServerPlatform platform = new SQLServerPlatform();
         platform.setDriverSupportsOffsetDateTime(false);

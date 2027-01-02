@@ -52,6 +52,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Implementation of Server
@@ -85,6 +86,7 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
     protected ConnectionPolicy defaultConnectionPolicy;
     protected int numberOfNonPooledConnectionsUsed;
     protected int maxNumberOfNonPooledConnections;
+    protected int nonPooledConnectionWaitTimeout = ConnectionPool.WAIT_TIMEOUT;
 
     /** Initializes the table per tenant descriptors that this session leaves to its clients. */
     private transient volatile TenantDescriptorSession tenantDescriptorSession;
@@ -307,6 +309,8 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
     /**
      * INTERNAL:
      * Allocate the client's connection resource.
+     *
+     * @throws ConcurrencyException if no connection becomes available within the wait timeout
      */
     public void acquireClientConnection(ClientSession clientSession) throws DatabaseException, ConcurrencyException {
         if (clientSession.getConnectionPolicy().isPooled()) {
@@ -314,18 +318,7 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
             Accessor accessor = pool.acquireConnection();
             clientSession.addWriteConnection(pool.getName(), accessor);
         } else {
-            if (this.maxNumberOfNonPooledConnections != NO_MAX) {
-                synchronized (this) {
-                    while (this.numberOfNonPooledConnectionsUsed >= this.maxNumberOfNonPooledConnections) {
-                        try {
-                            wait();// Notify is called when connections are released.
-                        } catch (InterruptedException exception) {
-                            throw ConcurrencyException.waitFailureOnServerSession(exception);
-                        }
-                    }
-                    this.numberOfNonPooledConnectionsUsed++;
-                }
-            }
+            acquireNonPooledConnectionSlot();
             Accessor accessor;
             try {
                 accessor = clientSession.getLogin().buildAccessor();
@@ -359,13 +352,41 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
         return releaseWriteConnections(clientSession, poolName, failure);
     }
 
-    private void releaseNonPooledConnectionSlot() {
-        if (this.maxNumberOfNonPooledConnections != NO_MAX) {
-            synchronized (this) {
-                this.numberOfNonPooledConnectionsUsed--;
-                notify();
+    /**
+     * Count a connection outside the pools. Wait if the maximum number is in use.
+     */
+    private synchronized void acquireNonPooledConnectionSlot() {
+        // A new timeout is for later requests only.
+        int waitTimeout = this.nonPooledConnectionWaitTimeout;
+        Long waitEnd = null;
+        // The maximum may be changed or removed during the wait.
+        while (this.maxNumberOfNonPooledConnections != NO_MAX && this.numberOfNonPooledConnectionsUsed >= this.maxNumberOfNonPooledConnections) {
+            try {
+                // Notify is called when connections are released.
+                if (waitTimeout == 0) {
+                    wait();
+                } else {
+                    // Another thread may take the released connection first, then only wait for the rest of the time.
+                    long now = System.nanoTime();
+                    if (waitEnd == null) {
+                        waitEnd = now + TimeUnit.MILLISECONDS.toNanos(waitTimeout);
+                    }
+                    if (waitEnd - now <= 0) {
+                        throw ConcurrencyException.waitTimeoutOnNonPooledConnection(waitTimeout, this.maxNumberOfNonPooledConnections);
+                    }
+                    TimeUnit.NANOSECONDS.timedWait(this, waitEnd - now);
+                }
+            } catch (InterruptedException exception) {
+                throw ConcurrencyException.waitFailureOnServerSession(exception);
             }
         }
+        // Also without a maximum, one may be set before the connection is released.
+        this.numberOfNonPooledConnectionsUsed++;
+    }
+
+    private synchronized void releaseNonPooledConnectionSlot() {
+        this.numberOfNonPooledConnectionsUsed--;
+        notify();
     }
 
     /**
@@ -848,6 +869,17 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
     }
 
     /**
+     * PUBLIC:
+     * Return the time in milliseconds to wait for a non-pooled connection if the maximum number is in use.
+     * An exception is thrown if none becomes available in this time.
+     * The default is 180000 or 3 minutes.
+     * A value of 0 means wait forever.
+     */
+    public int getNonPooledConnectionWaitTimeout() {
+        return nonPooledConnectionWaitTimeout;
+    }
+
+    /**
      * INTERNAL:
      * Return the current number of non-pooled connections in use.
      */
@@ -1156,7 +1188,31 @@ public class ServerSession extends DatabaseSessionImpl implements Server {
      */
     @Override
     public void setMaxNumberOfNonPooledConnections(int maxNumberOfNonPooledConnections) {
-        this.maxNumberOfNonPooledConnections = maxNumberOfNonPooledConnections;
+        synchronized (this) {
+            this.maxNumberOfNonPooledConnections = maxNumberOfNonPooledConnections;
+            // Threads that wait may get a connection now.
+            notifyAll();
+        }
+    }
+
+    /**
+     * PUBLIC:
+     * Set the time in milliseconds to wait for a non-pooled connection if the maximum number is in use.
+     * An exception is thrown if none becomes available in this time.
+     * The default is 180000 or 3 minutes.
+     * A value of 0 means wait forever.
+     * Requests that already wait keep their timeout.
+     *
+     * @throws IllegalArgumentException if the value is negative
+     * @see #setMaxNumberOfNonPooledConnections(int)
+     */
+    public void setNonPooledConnectionWaitTimeout(int nonPooledConnectionWaitTimeout) {
+        if (nonPooledConnectionWaitTimeout < 0) {
+            throw new IllegalArgumentException("wait timeout is negative: " + nonPooledConnectionWaitTimeout);
+        }
+        synchronized (this) {
+            this.nonPooledConnectionWaitTimeout = nonPooledConnectionWaitTimeout;
+        }
     }
 
     /**

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019, 2026 IBM Corporation. All rights reserved.
  *
@@ -435,6 +435,14 @@ public class ReportQueryResult implements Serializable, Map {
         }
         if (value != null && item.getLoadGroup() != null) {
             query.getSession().load(value, item.getLoadGroup(), descriptor, false);
+        }
+        if (query.getLoadGroup() != null) {
+            if (value instanceof Association entry) {
+                query.loadSelectedObject(entry.getKey(), query.getSession());
+                query.loadSelectedObject(entry.getValue(), query.getSession());
+            } else {
+                query.loadSelectedObject(value, query.getSession());
+            }
         }
         return value;
     }

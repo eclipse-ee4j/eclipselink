@@ -1788,4 +1788,40 @@ public class TestEntityGraphFetchOptions {
         table.setName(name);
         return schema.checkTableExists(table);
     }
+
+    @Test
+    public void multipleHonorsLazyOptionsOnSharedCacheHit() throws Exception {
+        try (EntityManagerFactory factory = configuration("full-cache", true).createEntityManagerFactory()) {
+            try (EntityManager warm = factory.createEntityManager()) {
+                assertLoaded(factory, warm.find(GraphFetchRoot.class, 1), "many");
+            }
+            assertTrue(factory.getCache().contains(GraphFetchRoot.class, 1));
+            try (EntityManager manager = factory.createEntityManager()) {
+                GraphFetchRoot root = manager.findMultiple(lazyGraph(factory, "many", "members"), List.of(1)).getFirst();
+                assertDeferred(factory, root, "many");
+                assertDeferred(factory, root, "members");
+                assertEquals("child-1", root.getMany().getLabel());
+                assertEquals("child-4", root.getMembers().getFirst().getLabel());
+                assertUnlistedEager(factory, root);
+            }
+        }
+    }
+
+    @Test
+    public void managedMixedGraph() throws Exception {
+        try (EntityManagerFactory factory = configuration("mixed-graph", true).createEntityManagerFactory()) {
+            try (EntityManager warm = factory.createEntityManager()) {
+                assertNotNull(warm.find(GraphFetchRoot.class, 1));
+            }
+            try (EntityManager manager = factory.createEntityManager()) {
+                EntityGraph<GraphFetchRoot> graph = emptyGraph(factory);
+                graph.addAttributeNode("many").addOption(FetchType.LAZY);
+                graph.addAttributeNode("lazy").addOption(FetchType.EAGER);
+                GraphFetchRoot root = manager.findMultiple(graph, List.of(1)).get(0);
+                assertSame(root, manager.find(GraphFetchRoot.class, 1));
+                assertTrue(factory.getPersistenceUnitUtil().isLoaded(root, "lazy"));
+                assertFalse(factory.getPersistenceUnitUtil().isLoaded(root, "many"));
+            }
+        }
+    }
 }

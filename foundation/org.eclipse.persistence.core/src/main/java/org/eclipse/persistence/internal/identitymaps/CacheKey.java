@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -51,7 +52,8 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
 
     //These constants are used in extended cache logging to compare cache item creation thread and thread which picking item from the cache
     public final long CREATION_THREAD_ID = Thread.currentThread().getId();
-    public final String CREATION_THREAD_NAME = String.copyValueOf(Thread.currentThread().getName().toCharArray());
+    // PERF: not a copy, the keys share the name of the thread.
+    public final String CREATION_THREAD_NAME = Thread.currentThread().getName();
     public final long CREATION_THREAD_HASHCODE = Thread.currentThread().hashCode();
 
     /** The key holds the vector of primary key values for the object. */
@@ -152,7 +154,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquire() {
         if (this.isIsolated) {
-            this.depth.incrementAndGet();
+            incrementDepth();
             return;
         }
         super.acquire(false);
@@ -165,7 +167,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquire(boolean forMerge) {
         if (this.isIsolated) {
-            this.depth.incrementAndGet();
+            incrementDepth();
             return;
         }
         super.acquire(forMerge);
@@ -178,7 +180,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireNoWait() {
         if (this.isIsolated) {
-            this.depth.incrementAndGet();
+            incrementDepth();
             return true;
         }
         return super.acquireNoWait(false);
@@ -192,10 +194,10 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
 
     public boolean acquireIfUnownedNoWait() {
         if (this.isIsolated) {
-            if (this.depth.get() > 0) {
+            if (this.depth > 0) {
                 return false;
             }
-            this.depth.incrementAndGet();
+            incrementDepth();
             return true;
         }
         return super.acquireIfUnownedNoWait(false);
@@ -209,7 +211,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireNoWait(boolean forMerge) {
         if (this.isIsolated) {
-            this.depth.incrementAndGet();
+            incrementDepth();
             return true;
         }
         return super.acquireNoWait(forMerge);
@@ -223,7 +225,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public boolean acquireWithWait(boolean forMerge, int wait) {
         if (this.isIsolated) {
-            this.depth.incrementAndGet();
+            incrementDepth();
             return true;
         }
         return super.acquireWithWait(forMerge, wait);
@@ -235,7 +237,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void acquireDeferredLock() {
         if (this.isIsolated) {
-            this.depth.incrementAndGet();
+            incrementDepth();
             return;
         }
         super.acquireDeferredLock();
@@ -334,15 +336,19 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
      */
     @Override
     public Object clone() {
-        Object object = null;
-
         try {
-            object = super.clone();
-        } catch (Exception exception) {
-            throw new InternalError(exception.toString());
+            CacheKey copy = (CacheKey) super.clone();
+            // The holders and waiters belong to the original key. None will release the copy.
+            copy.numberOfReaders = 0;
+            copy.numberOfWritersWaiting = 0;
+            copy.depth = 0;
+            copy.activeThread = null;
+            copy.lockedByMergeManager = false;
+            copy.stack = null;
+            return copy;
+        } catch (CloneNotSupportedException exception) {
+            throw new InternalError(exception);
         }
-
-        return object;
     }
 
     /**
@@ -394,7 +400,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public Thread getActiveThread() {
         if (this.isIsolated) {
-            if (this.depth.get() > 0) {
+            if (this.depth > 0) {
                 return Thread.currentThread();
             } else {
                 return null;
@@ -496,7 +502,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void release() {
         if (this.isIsolated) {
-            this.depth.decrementAndGet();
+            decrementDepth();
             return;
         }
         super.release();
@@ -508,7 +514,7 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
     @Override
     public void releaseDeferredLock() {
         if (this.isIsolated) {
-            this.depth.decrementAndGet();
+            decrementDepth();
             return;
         }
         super.releaseDeferredLock();
@@ -687,7 +693,23 @@ public class CacheKey extends ConcurrencyManager implements Cloneable {
         }
     }
 
-    @Override
+    /**
+     * True only for the {@link NoIdentityMap} miss key.
+     * Temporary lock keys return false.
+     */
+    public boolean isUncached() {
+        CacheKey wrapped = getWrappedCacheKey();
+        return wrapped != this && !caches(wrapped);
+    }
+
+    /**
+     * False for null and for {@link #isUncached()}.
+     * True for a normal key and for a NoIdentityMap temporary lock key.
+     */
+    public static boolean caches(CacheKey candidate) {
+        return candidate != null && !candidate.isUncached();
+    }
+
     public boolean isCacheKey() {
         return true;
     }

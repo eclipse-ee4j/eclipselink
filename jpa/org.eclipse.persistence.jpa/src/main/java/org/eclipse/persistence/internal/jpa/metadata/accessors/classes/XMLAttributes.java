@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -68,7 +69,6 @@ import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
  */
 public class XMLAttributes extends ORMetadata {
     private EmbeddedIdAccessor m_embeddedId;
-    private List<String> m_excludedFromVersioning = new ArrayList<>();
 
     private List<BasicAccessor> m_basics;
     private List<BasicCollectionAccessor> m_basicCollections;
@@ -100,10 +100,6 @@ public class XMLAttributes extends ORMetadata {
     @Override
     public boolean equals(Object objectToCompare) {
         if (objectToCompare instanceof XMLAttributes attributes) {
-
-            if (! valuesMatch(m_excludedFromVersioning, attributes.getExcludedFromVersioning())) {
-                return false;
-            }
 
             if (! valuesMatch(m_embeddedId, attributes.getEmbeddedId())) {
                 return false;
@@ -178,7 +174,6 @@ public class XMLAttributes extends ORMetadata {
     @Override
     public int hashCode() {
         int result = super.hashCode();
-        result = 31 * result + m_excludedFromVersioning.hashCode();
         result = 31 * result + (m_embeddedId != null ? m_embeddedId.hashCode() : 0);
         result = 31 * result + (m_basics != null ? m_basics.hashCode() : 0);
         result = 31 * result + (m_basicCollections != null ? m_basicCollections.hashCode() : 0);
@@ -286,21 +281,6 @@ public class XMLAttributes extends ORMetadata {
      */
     public List<EmbeddedAccessor> getEmbeddeds() {
         return m_embeddeds;
-    }
-
-    /**
-     * INTERNAL:
-     * Used for OX mapping.
-     */
-    public List<String> getExcludedFromVersioning() {
-        return m_excludedFromVersioning;
-    }
-
-    /**
-     * INTERNAL: Used for XML loading.
-     */
-    public void setExcludedFromVersioning(List<String> attributes) {
-        m_excludedFromVersioning = attributes;
     }
 
     public List<IdAccessor> getIds() {
@@ -423,12 +403,6 @@ public class XMLAttributes extends ORMetadata {
     public void merge(ORMetadata metadata) {
         if (metadata != null) {
             XMLAttributes attributes = (XMLAttributes) metadata;
-            for (String name : attributes.getExcludedFromVersioning()) {
-                if (!m_excludedFromVersioning.contains(name)) {
-                    m_excludedFromVersioning.add(name);
-                }
-            }
-
             // ORMetadata object merging
             m_embeddedId = (EmbeddedIdAccessor) mergeORObjects(getEmbeddedId(), attributes.getEmbeddedId());
 

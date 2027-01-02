@@ -219,7 +219,7 @@ public class MergeManager {
         if (shouldMergeWorkingCopyIntoOriginal()){
             Object original = null;
             CacheKey cacheKey = targetSession.getCacheKeyFromTargetSessionForMerge(source, descriptor.getObjectBuilder(), descriptor, this);
-            if (cacheKey != null){
+            if (CacheKey.caches(cacheKey)){
                 original = cacheKey.getObject();
             }
             if (original == null){
@@ -424,7 +424,7 @@ public class MergeManager {
             CacheKey key = this.session.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, clientSideDomainObject.getClass(), descriptor);
 
             // Check for null because when there is NoIdentityMap, CacheKey will be null
-            if (key != null) {
+            if (CacheKey.caches(key)) {
                 key.setReadTime(objectDescriptor.getReadTime());
             }
             if (descriptor.usesOptimisticLocking()) {
@@ -642,11 +642,11 @@ public class MergeManager {
                 descriptor.getObjectChangePolicy().revertChanges(registeredObject, descriptor, (UnitOfWorkImpl)this.session, ((UnitOfWorkImpl)this.session).getCloneMapping(), true);
                 CacheKey uowCacheKey = this.session.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, registeredObject.getClass(), descriptor);
                 CacheKey parentCacheKey = session.getParentIdentityMapSession(descriptor, false, false).getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, registeredObject.getClass(), descriptor, false);
-                if (descriptor.usesOptimisticLocking()) {
-                    descriptor.getOptimisticLockingPolicy().mergeIntoParentCache(uowCacheKey, parentCacheKey);
-                }
-                // Check for null because when there is NoIdentityMap, CacheKey will be null
-                if ((parentCacheKey != null) && (uowCacheKey != null)) {
+                // A miss has neither a version nor a read time to copy into the unit of work.
+                if (CacheKey.caches(parentCacheKey) && CacheKey.caches(uowCacheKey)) {
+                    if (descriptor.usesOptimisticLocking()) {
+                        descriptor.getOptimisticLockingPolicy().mergeIntoParentCache(uowCacheKey, parentCacheKey);
+                    }
                     uowCacheKey.setReadTime(parentCacheKey.getReadTime());
                 }
             }
@@ -675,7 +675,7 @@ public class MergeManager {
             parentCacheKey = this.session.getParentIdentityMapSession(descriptor, false, false).getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, clone.getClass(), descriptor);
         }
         Object original = null;
-        if (parentCacheKey != null){
+        if (CacheKey.caches(parentCacheKey)){
             original = parentCacheKey.getObject();
         }else{
             if (descriptor.getCachePolicy().isProtectedIsolation()  && descriptor.hasNoncacheableMappings()){
@@ -711,7 +711,7 @@ public class MergeManager {
         CacheKey uowCacheKey = this.session.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKey, clone.getClass(), descriptor);
 
         // Check for null because when there is NoIdentityMap, CacheKey will be null
-        if ((parentCacheKey != null) && (uowCacheKey != null)) {
+        if (CacheKey.caches(parentCacheKey) && CacheKey.caches(uowCacheKey)) {
             uowCacheKey.setReadTime(parentCacheKey.getReadTime());
         }
 
@@ -799,7 +799,7 @@ public class MergeManager {
         if ((!targetSession.isClientSession() || !descriptor.getCachePolicy().isProtectedIsolation()) && (objectChangeSet != null)) {
             // #1 - Normal case, cache key is already locked.
             cacheKey = objectChangeSet.getActiveCacheKey();
-            if (cacheKey != null) {
+            if (CacheKey.caches(cacheKey)) {
                 original =  cacheKey.getObject();
             }
         }
@@ -807,11 +807,14 @@ public class MergeManager {
         Object implementation = builder.unwrapObject(clone, unitOfWork);
         // If the cache key was missing check the cache.
         // This occurs in the old merge, or if a new or changed object references an existing object that needs to be merged.
-        if (cacheKey == null) {
+        // A NoIdentityMap miss key is not a stored entry.
+        if (!CacheKey.caches(cacheKey)) {
             // #2 - old merge, #3 - nested, #6 referenced objects, #7 detached objects, #8 protected cache
             cacheKey = targetSession.getCacheKeyFromTargetSessionForMerge(implementation, builder, descriptor, this);
-            if (cacheKey != null){
+            if (CacheKey.caches(cacheKey)){
                 original = cacheKey.getObject();
+            } else {
+                cacheKey = null;
             }
         }
         // FullyMergeEntity is a special grid cache flag.
@@ -821,7 +824,7 @@ public class MergeManager {
             original = unitOfWork.getOriginalVersionOfObjectOrNull(clone, objectChangeSet, descriptor, targetSession);
             // Original was not in cache.  Make sure it is placed in the cache.
             if (original != null) {
-                if (cacheKey == null) {
+                if (!CacheKey.caches(cacheKey)) {
                     // #2, 4, 6, 7 - This occurs if the object was removed from the cache, or No/CacheIdentityMap, and using old merge, or a referenced object.
                     cacheKey = targetSession.getIdentityMapAccessorInstance().getWriteLockManager().appendLock(descriptor.getObjectBuilder().extractPrimaryKeyFromObject(clone, targetSession), original, descriptor, this, targetSession);
                 } else {
@@ -861,7 +864,7 @@ public class MergeManager {
                     }
                 } else {
                     // #1, 2, 3, new objects, #9 grid
-                    if (cacheKey == null) {
+                    if (!CacheKey.caches(cacheKey)) {
                         // #2 - The cache key should only be null for the old merge.
                         cacheKey = targetSession.getIdentityMapAccessorInstance().getWriteLockManager().appendLock(objectChangeSet.getId(), original, descriptor, this, targetSession);
                     }
@@ -916,7 +919,7 @@ public class MergeManager {
                         // PERF: If PersistenceEntity is caching the primary key this must be cleared as the primary key may have changed in new objects.
                         if (original instanceof PersistenceEntity) {
                             Object pk = null;
-                            if (cacheKey == null){
+                            if (!CacheKey.caches(cacheKey)){
                                 pk = descriptor.getObjectBuilder().extractPrimaryKeyFromObject(original, unitOfWork);
                             }else{
                                 pk = cacheKey.getKey();

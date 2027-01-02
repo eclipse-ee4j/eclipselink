@@ -15,6 +15,8 @@
  */
 // Contributors:
 //     Doug Clarke - initial implementation
+//     12/30/2026 - Doug Clarke
+//       - #3577: tests for single quotes and invalid patterns in bundle messages
 // Generated with the assistance of Claude Code (Anthropic)
 
 import java.io.ByteArrayOutputStream;
@@ -59,7 +61,7 @@ public final class ErrorCodeReferenceTest {
                 exception("com.example.exceptions", "WidgetException"),
                 bundle("com.example.exceptions", "WidgetException",
                         "{ \"7\", \"The widget [{0}] isn''t valid.\\nSee [{1}].\" },"
-                        + "{ \"3\", \"No widget named '{0}'.\" },"
+                        + "{ \"3\", \"No widget named {0}.\" },"
                         + "{ \"12\", \"Plain message with a \\\\ backslash, a * star, a | bar and a <tag>.\" }"),
                 exception("com.example.xml", "XMLGadgetException"),
                 bundle("com.example.xml", "XMLGadgetException", "{ \"500\", \"Gadget {0} failed.\" }"),
@@ -92,6 +94,9 @@ public final class ErrorCodeReferenceTest {
                 t::failsOnCodeInTwoBundles,
                 t::failsOnBundleWithoutExceptionClass,
                 t::failsOnKeyThatIsNotACode,
+                t::failsOnApostropheThatMessageFormatDrops,
+                t::failsOnQuotedParameter,
+                t::failsOnInvalidPattern,
                 t::failsWithoutBundles);
         for (Test test : all) {
             t.tests++;
@@ -122,7 +127,7 @@ public final class ErrorCodeReferenceTest {
 
     void rendersMessagesAsTheExceptionShowsThem() throws Exception {
         String out = generate(fixtures, details(widget("") + gadget("")));
-        // MessageFormat: '' is one quote, a quoted '{0}' loses its quotes, a line break becomes a space,
+        // MessageFormat: '' is one quote, a line break becomes a space,
         // and ] is escaped for the pass:c[] macro
         has(out, "|[[eclipselink-7]]EclipseLink-7\na|pass:c[The widget [{0}\\] isn't valid. See [{1}\\].]");
         has(out, "|[[eclipselink-3]]EclipseLink-3\na|pass:c[No widget named {0}.]");
@@ -277,6 +282,34 @@ public final class ErrorCodeReferenceTest {
                 exception("com.example.exceptions", "WidgetException"),
                 bundle("com.example.exceptions", "WidgetException", "{ \"seven\", \"x\" }"));
         fails(bad, details(widget("")), "has a key that isn't an error code: seven");
+    }
+
+    void failsOnApostropheThatMessageFormatDrops() throws Exception {
+        // at run time "query's interaction" shows as "querys interaction"
+        Path bad = classes("apostrophe",
+                exception("com.example.exceptions", "WidgetException"),
+                bundle("com.example.exceptions", "WidgetException",
+                        "{ \"7\", \"Set it on the query's interaction.\" }, { \"8\", \"It isn''t set.\" }"));
+        fails(bad, details(widget("")), "WidgetExceptionResource error code 7: a single quote, which MessageFormat drops");
+        String out = run(bad, details(widget(""))).output();
+        if (out.contains("error code 8")) {
+            throw new AssertionError("failsOnApostropheThatMessageFormatDrops: '' was reported: " + out);
+        }
+    }
+
+    void failsOnQuotedParameter() throws Exception {
+        // a quoted '{0}' shows the text {0} instead of the value
+        Path bad = classes("quoted",
+                exception("com.example.exceptions", "WidgetException"),
+                bundle("com.example.exceptions", "WidgetException", "{ \"3\", \"No widget named '{0}'.\" }"));
+        fails(bad, details(widget("")), "WidgetExceptionResource error code 3: a single quote");
+    }
+
+    void failsOnInvalidPattern() throws Exception {
+        Path bad = classes("invalid",
+                exception("com.example.exceptions", "WidgetException"),
+                bundle("com.example.exceptions", "WidgetException", "{ \"3\", \"Widget {0 is missing.\" }"));
+        fails(bad, details(widget("")), "WidgetExceptionResource error code 3: not a valid MessageFormat pattern");
     }
 
     void failsWithoutBundles() throws Exception {

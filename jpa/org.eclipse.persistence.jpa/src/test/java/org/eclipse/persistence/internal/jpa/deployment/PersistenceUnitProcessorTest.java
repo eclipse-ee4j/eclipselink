@@ -484,6 +484,26 @@ class PersistenceUnitProcessorTest {
     }
 
     @Test
+    void testEntityListenerXml() {
+        List<SEPersistenceUnitInfo> units = readPersistenceXML("""
+                <persistence xmlns="https://jakarta.ee/xml/ns/persistence" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                        xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence persistence_4_0.xsd" version="4.0">
+                    <persistence-unit name="listeners">
+                        <class>example.Model</class>
+                        <default-to-one-fetch-type>LAZY</default-to-one-fetch-type>
+                        <entity-listener> example.Second </entity-listener>
+                        <entity-listener>example.First</entity-listener>
+                        <properties/>
+                    </persistence-unit>
+                    <persistence-unit name="none"/>
+                </persistence>""");
+        Assertions.assertEquals(List.of("example.Second", "example.First"),
+                List.copyOf(units.getFirst().getEntityListenerClassNames()));
+        Assertions.assertEquals(List.of("example.Model"), units.getFirst().getManagedClassNames());
+        Assertions.assertTrue(units.get(1).getEntityListenerClassNames().isEmpty());
+    }
+
+    @Test
     void testDefaultToOneFetchTypeXml() {
         List<SEPersistenceUnitInfo> units = readPersistenceXML("""
                 <persistence xmlns="https://jakarta.ee/xml/ns/persistence" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

@@ -369,7 +369,7 @@ class PersistenceUnitListenerRegistryTest {
 
     private static ControlledFactory completedFactory(InjectionSession session) {
         session.setProperty(PersistenceUnitListener.DEFINITIONS_PROPERTY,
-                List.of(new PersistenceUnitListener(CloseOwnershipListener.class.getName(), true, null, null)));
+                List.of(new PersistenceUnitListener(CloseOwnershipListener.class.getName(), true, List.of(), List.of())));
         ControlledFactory factory = new ControlledFactory(session);
         factory.completeCreation();
         return factory;
@@ -384,7 +384,7 @@ class PersistenceUnitListenerRegistryTest {
     private static PersistenceUnitListenerRegistry registry(InjectionSession session, Class<?>... types) {
         List<PersistenceUnitListener> definitions = new ArrayList<>();
         for (Class<?> type : types) {
-            definitions.add(new PersistenceUnitListener(type.getName(), true, null, null));
+            definitions.add(new PersistenceUnitListener(type.getName(), true, List.of(), List.of()));
         }
         return new PersistenceUnitListenerRegistry(definitions, session);
     }
