@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -146,6 +146,9 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     /** Persistence unit properties from create factory. */
     protected Map<String, Object> properties;
 
+    /** The schema generation that the factory asked for itself. Set before the session is available. */
+    private volatile EntityManagerSetupImpl.OwnSchemaGeneration schemaGeneration;
+
     /**
      * INTERNAL: The following properties passed to createEMF cached and
      * processed on the emf directly. None of these properties processed during
@@ -224,6 +227,17 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     }
 
     /**
+     * Create the delegate for a new version of the metadata. It keeps the schema generation properties of the factory,
+     * because the given properties may contain those of another factory.
+     */
+    EntityManagerFactoryDelegate(EntityManagerSetupImpl setupImpl, Map<String, Object> properties, EntityManagerFactoryDelegate oldDelegate, Map<String, Object> refreshProperties) {
+        this(setupImpl, properties, oldDelegate.owner);
+        if (oldDelegate.schemaGeneration != null) {
+            this.schemaGeneration = oldDelegate.schemaGeneration.forNewVersion(refreshProperties);
+        }
+    }
+
+    /**
      * Create a dynamic persistence unit which does not use the persistence.xml.
      * Instead, all configuration is driven from the provided persistence unit
      * properties and descriptors.
@@ -275,9 +289,12 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
                     // supportedNonServerSessionProperties; [1] - all the rest.
                     Map[] splitProperties = EntityManagerFactoryProvider.splitSpecifiedProperties(properties, supportedNonServerSessionProperties);
                     Map serverSessionProperties = splitProperties[1];
+                    if (schemaGeneration == null) {
+                        schemaGeneration = new EntityManagerSetupImpl.OwnSchemaGeneration(properties, setupImpl.mergeWithExistingMap(properties));
+                    }
 
                     // the call to setupImpl.deploy() finishes the session creation
-                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties);
+                    AbstractSession tempSession = setupImpl.deploy(realLoader, serverSessionProperties, schemaGeneration);
 
                     // discard all but non server session properties from server
                     // session properties.
@@ -702,7 +719,9 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     @Override
     public SchemaManager getSchemaManager() {
         if (schemaManager == null) {
-            schemaManager = new SchemaManagerImpl(getDatabaseSession(), owner.getProperties());
+            DatabaseSessionImpl databaseSession = getDatabaseSession();
+            schemaManager = new SchemaManagerImpl(databaseSession, setupImpl == null ? owner.getProperties()
+                    : setupImpl.schemaManagerProperties(owner.getProperties(), schemaGeneration));
         }
         return schemaManager;
     }
@@ -799,6 +818,14 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
         } else {
             return Collections.unmodifiableMap(properties);
         }
+    }
+
+    /**
+     * Return whether a refresh has to deploy the new version because of the schema generation that the factory asked for
+     * itself. The given properties may contain that of another factory.
+     */
+    boolean generatesOwnSchemaOnCreateFactory(Map<String, Object> properties) {
+        return setupImpl.shouldGetSessionOnCreateFactory(setupImpl.chooseSchemaGeneration(properties, schemaGeneration));
     }
 
     /**

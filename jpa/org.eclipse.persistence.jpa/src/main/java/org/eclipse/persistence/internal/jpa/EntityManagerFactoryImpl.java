@@ -485,11 +485,11 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
         }
         EntityManagerSetupImpl newSetupImpl = setupImpl.refreshMetadata(properties);
         EntityManagerFactoryDelegate oldDelegate = delegate;
-        delegate = new EntityManagerFactoryDelegate(newSetupImpl, deployProperties, this);
+        delegate = new EntityManagerFactoryDelegate(newSetupImpl, deployProperties, oldDelegate, properties != null ? properties : Map.of());
         // This code has been added to allow validation to occur without actually calling createEntityManager
         // RCM refresh command requires the DEPLOY_ON_STARTUP property is set to true so the listener can be added to the session.
         try{
-            if (newSetupImpl.shouldGetSessionOnCreateFactory(deployProperties)) {
+            if (newSetupImpl.shouldGetSessionOnCreateFactory(deployProperties) || delegate.generatesOwnSchemaOnCreateFactory(deployProperties)) {
                 ServerSession session = getServerSession();
                 CommandManager rcm = session.getCommandManager();
                 if (rcm != null && newSetupImpl.shouldSendMetadataRefreshCommand(deployProperties)) {
@@ -632,7 +632,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     }
                     // A factory in use stays on its old version if only a refused factory needed another one.
                     if (storedImpl != null && !(storedImpl.isCreatedAfterRefusal() && delegate.session != null)) {
-                        delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), this);
+                        delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), delegate, Map.of());
                     }
                 }
             }
@@ -672,7 +672,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     currentSetupImpl.setIsCreatedAfterRefusal();
                 }
             }
-            delegate = new EntityManagerFactoryDelegate(currentSetupImpl, oldDelegate.getProperties(), this);
+            delegate = new EntityManagerFactoryDelegate(currentSetupImpl, oldDelegate.getProperties(), oldDelegate, Map.of());
         }
         return delegate;
     }

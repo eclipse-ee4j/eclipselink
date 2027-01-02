@@ -23,22 +23,28 @@ import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
+import java.util.stream.Stream;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Id;
+import jakarta.persistence.NamedQuery;
 import jakarta.persistence.Persistence;
 import jakarta.persistence.PersistenceException;
 import jakarta.persistence.PersistenceUnitTransactionType;
@@ -49,12 +55,16 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryDelegate;
 import org.eclipse.persistence.internal.jpa.EntityManagerFactoryImpl;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.PersistenceProvider;
 import org.eclipse.persistence.jpa.exceptions.EntityManagerSetupException;
+import org.eclipse.persistence.jpa.metadata.MetadataSourceAdapter;
+import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.sessions.Session;
 import org.eclipse.persistence.sessions.SessionCustomizer;
 import org.eclipse.persistence.sessions.SessionEvent;
 import org.eclipse.persistence.sessions.SessionEventAdapter;
+import org.eclipse.persistence.sessions.coordination.RemoteCommandManager;
 import org.eclipse.persistence.tools.tuning.StandardTuner;
 import org.junit.After;
 import org.junit.Before;
@@ -64,6 +74,8 @@ import org.junit.rules.TemporaryFolder;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -97,6 +109,22 @@ public class TestRefreshMetadataSchemaGeneration {
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY),
             Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_OR_EXTEND),
             CREATE_SCRIPT);
+
+    private static final Reader HARMLESS_SCRIPT = new RepeatableScript("DELETE FROM REFRESHED_ROW WHERE ID = 99");
+
+    private static final Map<String, Object> DELETING_LOAD_SCRIPT = Map.of(
+            PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, new RepeatableScript("DELETE FROM REFRESHED_ROW"));
+
+    private static final Map<String, Object> DELETING_CREATE_SCRIPT = Map.of(
+            PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, new RepeatableScript("DELETE FROM REFRESHED_ROW"));
+
+    /** The source leaves the script unused. */
+    private static final Map<String, Object> CREATE_WITH_UNUSED_SCRIPT = Map.of(
+            PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_SOURCE,
+            PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, HARMLESS_SCRIPT);
 
     private static final Map<String, Object> NO_SCHEMA_GENERATION = Map.of(
             PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION,
@@ -581,6 +609,764 @@ public class TestRefreshMetadataSchemaGeneration {
         }
     }
 
+    @Test
+    public void factoryInUseDoesNotInheritTheSchemaGeneration() throws SQLException {
+        for (Map<String, Object> firstProperties : List.of(DROP_AND_CREATE, DROP,
+                Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE),
+                Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_ONLY))) {
+            for (Map<String, Object> secondProperties : List.of(Map.<String, Object>of(), NO_SCHEMA_GENERATION, CREATE)) {
+                rowSurvivesTheRefresh(firstProperties, secondProperties, false);
+                rowSurvivesTheRefresh(firstProperties, secondProperties, true);
+            }
+        }
+    }
+
+    @Test
+    public void factoryInUseDoesNotInheritAScript() throws SQLException {
+        Object script = DELETING_CREATE_SCRIPT.get(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE);
+        for (Map<String, Object> firstProperties : List.of(DELETING_LOAD_SCRIPT, DELETING_CREATE_SCRIPT,
+                // A load script does not need an action.
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, script),
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_POPULATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, script),
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, script),
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, script),
+                // Without a drop script nothing drops the tables, but the create script still runs.
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, script),
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, script))) {
+            for (Map<String, Object> secondProperties : List.of(Map.<String, Object>of(), CREATE,
+                    // The others have a script that never runs.
+                    CREATE_WITH_UNUSED_SCRIPT,
+                    Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION,
+                            PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                            PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET, new StringWriter(),
+                            PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, HARMLESS_SCRIPT),
+                    Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY,
+                            PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, HARMLESS_SCRIPT),
+                    Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_NONE_ACTION,
+                            PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, HARMLESS_SCRIPT))) {
+                rowSurvivesTheRefresh(firstProperties, secondProperties, false);
+            }
+        }
+    }
+
+    /** The schema generation of the second factory or its unit could delete the row. */
+    @Test
+    public void factoryInUseInheritsAScriptInsteadOfDeletingRows() throws SQLException {
+        Map<String, Object> firstProperties = Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, HARMLESS_SCRIPT);
+        rowSurvivesTheRefresh(firstProperties, DROP_AND_CREATE, false);
+        rowSurvivesTheRefresh(firstProperties, DELETING_LOAD_SCRIPT, false);
+        unit.getProperties().putAll(DROP_AND_CREATE);
+        rowSurvivesTheRefresh(firstProperties, Map.of(), false);
+    }
+
+    /** The inherited properties do not touch the database, so nothing runs again. */
+    @Test
+    public void factoryInUseDoesNotRepeatItsOwnScript() throws SQLException {
+        rowSurvivesTheRefresh(NO_SCHEMA_GENERATION, DELETING_LOAD_SCRIPT, false);
+        rowSurvivesTheRefresh(Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE,
+                PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.NONE), DELETING_LOAD_SCRIPT, false);
+    }
+
+    /** The inherited properties would not touch the database, those of the second factory or its unit would drop the tables. */
+    @Test
+    public void factoryInUseInheritsASchemaGenerationWithoutOutput() throws SQLException {
+        Map<String, Object> firstProperties = Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE,
+                PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.NONE);
+        rowSurvivesTheRefresh(firstProperties, DROP_AND_CREATE, false);
+        unit.getProperties().putAll(DROP_AND_CREATE);
+        rowSurvivesTheRefresh(firstProperties, Map.of(), false);
+    }
+
+    /** The system property turns the drop-and-create off, but not a script. */
+    @Test
+    public void factoryInUseInheritsASchemaGenerationWithoutDatabaseInteraction() throws SQLException {
+        System.setProperty(PersistenceUnitProperties.JAVASE_DB_INTERACTION, "false");
+        try {
+            for (Map<String, Object> properties : List.of(DROP_AND_CREATE,
+                    Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE))) {
+                rowSurvivesTheRefresh(properties, DELETING_LOAD_SCRIPT, false);
+                rowSurvivesTheRefresh(DELETING_LOAD_SCRIPT, properties, false);
+            }
+        } finally {
+            System.clearProperty(PersistenceUnitProperties.JAVASE_DB_INTERACTION);
+        }
+    }
+
+    /** The row needs the table of the metadata, and the script creates another table than the metadata. */
+    @Test
+    public void metadataAndScriptAreUsedInTheGivenOrder() throws SQLException {
+        createFactory(createProperties(PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE,
+                "INSERT INTO REFRESHED_ROW (ID) VALUES (1)")).close();
+        assertEquals(1, countRows());
+        execute("DROP TABLE REFRESHED_ROW");
+        createFactory(createProperties(PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_THEN_METADATA_SOURCE,
+                "CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY, SCRIPT_ONLY INTEGER)")).close();
+        execute("SELECT SCRIPT_ONLY FROM REFRESHED_ROW");
+    }
+
+    private static Map<String, Object> createProperties(String source, String script) {
+        return Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, source,
+                PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, new StringReader(script));
+    }
+
+    /** The mappings can have new tables after a refresh. */
+    @Test
+    public void factoryInUseCreatesMissingTablesForAnotherOne() throws SQLException {
+        for (Map<String, Object> firstProperties : List.of(CREATE,
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND),
+                Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY),
+                Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_OR_EXTEND),
+                CREATE_WITH_UNUSED_SCRIPT,
+                // There is no script to drop the tables.
+                Map.<String, Object>of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE))) {
+            missingTableIsCreated(firstProperties, Map.of());
+        }
+    }
+
+    /** The second factory does not inherit the schema generation, but has its own. */
+    @Test
+    public void factoryInUseKeepsItsOwnSchemaGeneration() throws SQLException {
+        missingTableIsCreated(DROP_AND_CREATE, CREATE);
+        missingTableIsCreated(DROP, DROP_AND_CREATE);
+        missingTableIsCreated(Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_ONLY), DROP_AND_CREATE);
+    }
+
+    private void missingTableIsCreated(Map<String, Object> firstProperties, Map<String, Object> secondProperties) throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                EntityManagerFactoryImpl second = createLazyFactory(secondProperties)) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            execute("DROP TABLE REFRESHED_ROW");
+            factory.refreshMetadata(null);
+            insertRow(second);
+            assertEquals(1, countRows());
+        }
+        execute("DROP TABLE REFRESHED_ROW");
+    }
+
+    /** The second factory deploys the version in between without the schema generation of the first one. */
+    @Test
+    public void factoryKeepsItsSchemaGenerationInTheNextRefresh() throws SQLException {
+        for (Map<String, Object> properties : List.of(CREATE, DROP_AND_CREATE, DELETING_LOAD_SCRIPT)) {
+            try (EntityManagerFactoryImpl factory = createLazyFactory(properties);
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                insertRow(factory);
+                second.createEntityManager().close();
+                factory.refreshMetadata(null);
+                second.createEntityManager().close();
+                factory.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                factory.refreshMetadata(null);
+                insertRow(factory);
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** The properties of the refresh replace those of the first factory, which would drop the tables. */
+    @Test
+    public void schemaGenerationOfTheRefreshAppliesToTheNextOne() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+            insertRow(factory);
+            second.createEntityManager().close();
+            second.refreshMetadata(CREATE);
+            second.createEntityManager().close();
+            factory.createEntityManager().close();
+            execute("DELETE FROM REFRESHED_ROW");
+            insertRow(second);
+            factory.refreshMetadata(null);
+            factory.createEntityManager().close();
+            assertEquals(1, countRows());
+        }
+    }
+
+    private void rowSurvivesTheRefresh(Map<String, Object> firstProperties, Map<String, Object> secondProperties, boolean refreshSecond) throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                EntityManagerFactoryImpl second = createLazyFactory(secondProperties)) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            // Not all of the given properties create the table.
+            execute("CREATE TABLE IF NOT EXISTS REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            insertRow(factory);
+            EntityManagerFactoryDelegate old = second.unwrap();
+            (refreshSecond ? second : factory).refreshMetadata(null);
+            try (EntityManager em = second.createEntityManager()) {
+                assertNotNull(firstProperties + ", " + secondProperties, em.find(Row.class, 1));
+            }
+            assertNotSame(old, second.unwrap());
+            assertEquals(firstProperties + ", " + secondProperties, 1, countRows());
+        }
+        execute("DROP TABLE REFRESHED_ROW");
+    }
+
+    /** The session has none, so the second factory does not repeat the schema generation of the persistence unit. */
+    @Test
+    public void factoryInUseDoesNotRepeatTheSchemaGenerationOfTheUnit() throws SQLException {
+        unit.getProperties().putAll(DROP_AND_CREATE);
+        try (EntityManagerFactoryImpl factory = createLazyFactory(NO_SCHEMA_GENERATION);
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            insertRow(factory);
+            factory.refreshMetadata(null);
+            second.createEntityManager().close();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** Only the first factory knows the right database. */
+    @Test
+    public void factoryInUseInheritsTheOtherProperties() throws SQLException {
+        Map<String, Object> firstProperties = new HashMap<>(DROP_AND_CREATE);
+        firstProperties.put(PersistenceUnitProperties.JDBC_URL, url);
+        unit.getProperties().put(PersistenceUnitProperties.JDBC_URL, "jdbc:h2:mem:other-" + name);
+        rowSurvivesTheRefresh(firstProperties, Map.of(), false);
+    }
+
+    @Test
+    public void refreshCanAddASchemaGeneration() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(CREATE);
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+            insertRow(factory);
+            second.createEntityManager().close();
+            second.refreshMetadata(DROP_AND_CREATE);
+            second.createEntityManager().close();
+            assertEquals(0, countRows());
+        }
+    }
+
+    /** The second factory has no schema generation that asks for the check, but the session has. */
+    @Test
+    public void refreshOfAFactoryInUseChecksTheNewVersion() throws SQLException {
+        for (Map<String, Object> firstProperties : List.of(DROP_AND_CREATE, DELETING_LOAD_SCRIPT)) {
+            for (Map<String, Object> secondProperties : List.of(Map.<String, Object>of(), NO_SCHEMA_GENERATION)) {
+                // Schema generation deploys the new version only without the property for a lazy factory.
+                try (EntityManagerFactoryImpl factory = createFactory(firstProperties);
+                        EntityManagerFactoryImpl second = createFactory(secondProperties)) {
+                    second.createEntityManager().close();
+                    insertRow(factory);
+                    refreshToABrokenVersionIsRefused(second, null);
+                    refreshToABrokenVersionIsRefused(second, Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE,
+                            PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_SOURCE));
+                    // The next versions are deployed without the schema generation of the first factory, this one by its first use.
+                    factory.unwrap().getSetupImpl().triggerMetadataRefresh(null);
+                    refreshToABrokenVersionIsRefused(useNewVersion(second), null);
+                    second.refreshMetadata(null);
+                    refreshToABrokenVersionIsRefused(second, null);
+                    factory.createEntityManager().close();
+                    second.createEntityManager().close();
+                }
+                execute("DROP TABLE REFRESHED_ROW");
+            }
+        }
+    }
+
+    /** A load script alone does not ask for the check, but the schema generation of the second factory does. */
+    @Test
+    public void refreshWithItsOwnSchemaGenerationChecksTheNewVersion() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl factory = createFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                DELETING_LOAD_SCRIPT.get(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE)))) {
+            factory.createEntityManager().close();
+            try (EntityManagerFactoryImpl second = createFactory(CREATE)) {
+                second.createEntityManager().close();
+                insertRow(factory);
+                refreshToABrokenVersionIsRefused(second, null);
+            }
+        }
+    }
+
+    /** Without an action, the properties of a refresh do not change that the inherited ones ask for the check. */
+    @Test
+    public void nextRefreshAfterOneWithPropertiesChecksTheNewVersion() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createFactory(DROP_AND_CREATE);
+                EntityManagerFactoryImpl second = createFactory(Map.of())) {
+            second.createEntityManager().close();
+            insertRow(factory);
+            second.refreshMetadata(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_SOURCE));
+            refreshToABrokenVersionIsRefused(second, null);
+        }
+    }
+
+    /** The second factory deploys the new version without the load script of the first one. */
+    @Test
+    public void schemaManagerRunsTheLoadScriptAfterARefresh() throws SQLException {
+        Map<String, Object> firstProperties = Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, new RepeatableScript("INSERT INTO REFRESHED_ROW (ID) VALUES (1)"));
+        try (EntityManagerFactoryImpl factory = createFactory(firstProperties);
+                EntityManagerFactoryImpl second = createFactory(Map.of())) {
+            second.createEntityManager().close();
+            second.refreshMetadata(null);
+            second.createEntityManager().close();
+            factory.createEntityManager().close();
+            factory.getSchemaManager().truncate();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** The action given to the refresh replaces only the action of the first factory, not its load script. */
+    @Test
+    public void schemaManagerRunsTheLoadScriptAfterARefreshWithAnAction() throws SQLException {
+        Map<String, Object> firstProperties = Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, new RepeatableScript("INSERT INTO REFRESHED_ROW (ID) VALUES (1)"));
+        try (EntityManagerFactoryImpl factory = createFactory(firstProperties);
+                EntityManagerFactoryImpl second = createFactory(Map.of())) {
+            second.createEntityManager().close();
+            second.refreshMetadata(CREATE);
+            second.createEntityManager().close();
+            factory.createEntityManager().close();
+            factory.getSchemaManager().truncate();
+            assertEquals(1, countRows());
+            execute("DELETE FROM REFRESHED_ROW");
+            factory.getSchemaManager().populate();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** The load script of the metadata source replaces the one that the factory was created with. */
+    @Test
+    public void schemaManagerRunsTheLoadScriptOfTheMetadataSource() throws SQLException {
+        String loadScript = PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE;
+        Map<String, Object> properties = new HashMap<>(DROP_AND_CREATE);
+        properties.put(loadScript, DELETING_LOAD_SCRIPT.get(loadScript));
+        try (EntityManagerFactoryImpl factory = createFactory(properties)) {
+            factory.refreshMetadata(metadataSource(Map.of(loadScript, HARMLESS_SCRIPT)));
+            insertRow(factory);
+            factory.getSchemaManager().populate();
+            assertEquals(1, countRows());
+            factory.refreshMetadata(metadataSource(Map.of(loadScript, new RepeatableScript("INSERT INTO REFRESHED_ROW (ID) VALUES (1)"))));
+            factory.getSchemaManager().truncate();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** The next refresh replaces the metadata source, but not the drop script that it had returned. */
+    @Test
+    public void factoryKeepsTheSchemaGenerationOfItsMetadataSource() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE)) {
+            factory.createEntityManager().close();
+            factory.refreshMetadata(metadataSource(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, HARMLESS_SCRIPT)));
+            insertRow(factory);
+            factory.refreshMetadata(metadataSource(Map.of()));
+            factory.createEntityManager().close();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** Only the first factory gave the metadata source to its refresh. */
+    @Test
+    public void factoryInUseDoesNotKeepTheSchemaGenerationOfAnInheritedMetadataSource() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            factory.refreshMetadata(metadataSource(DROP_AND_CREATE));
+            factory.createEntityManager().close();
+            useNewVersion(second);
+            insertRow(factory);
+            factory.refreshMetadata(metadataSource(Map.of()));
+            second.createEntityManager().close();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** EclipseLink never asks the metadata source of the second factory, so this one does not know its drop script. */
+    @Test
+    public void factoryWithAnUnusedMetadataSourceInheritsTheDropScript() throws Exception {
+        Map<String, Object> script = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Map<String, Object> firstProperties = new HashMap<>(DROP_AND_CREATE);
+        firstProperties.putAll(script);
+        Map<String, Object> secondProperties = new HashMap<>(DROP_AND_CREATE);
+        secondProperties.putAll(metadataSource(script));
+        for (boolean refreshSecond : new boolean[] {false, true}) {
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                    EntityManagerFactoryImpl second = createLazyFactory(secondProperties)) {
+                factory.createEntityManager().close();
+                second.createEntityManager().close();
+                insertRow(factory);
+                (refreshSecond ? second : factory).refreshMetadata(null);
+                second.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** The metadata source of the first factory returns only the action or only a load script. The second factory uses neither. */
+    @Test
+    public void factoryInUseDoesNotDeleteRowsForTheMetadataSourceOfAnotherOne() throws Exception {
+        Map<String, Object> source = metadataSource(DROP_AND_CREATE);
+        Map<String, Object> sourceAndScript = new HashMap<>(source);
+        sourceAndScript.put(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Path loadScript = folder.newFile("load.sql").toPath();
+        Files.writeString(loadScript, "DELETE FROM REFRESHED_ROW");
+        Map<String, Object> loadScriptFromSource = new HashMap<>(DROP_AND_CREATE);
+        loadScriptFromSource.putAll(metadataSource(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                loadScript.toUri().toString())));
+        for (Map<String, Object> firstProperties : List.of(source, sourceAndScript, loadScriptFromSource)) {
+            for (boolean refreshSecond : new boolean[] {false, true}) {
+                execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+                try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                        EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                    factory.createEntityManager().close();
+                    second.createEntityManager().close();
+                    insertRow(factory);
+                    (refreshSecond ? second : factory).refreshMetadata(null);
+                    second.createEntityManager().close();
+                    assertEquals(1, countRows());
+                }
+                execute("DROP TABLE REFRESHED_ROW");
+            }
+        }
+    }
+
+    /** The second factory does not inherit drop-and-create, but uses its own source, and the one of the first factory if it only creates. */
+    @Test
+    public void factoryInUseCreatesAMissingTableForAMetadataSource() throws SQLException {
+        for (boolean refreshSecond : new boolean[] {false, true}) {
+            try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                factory.createEntityManager().close();
+                second.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                if (refreshSecond) {
+                    second.refreshMetadata(metadataSource(DROP_AND_CREATE));
+                } else {
+                    factory.refreshMetadata(metadataSource(CREATE));
+                }
+                insertRow(second);
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /**
+     * Two factories use and refresh the unit in all orders. The factory that uses the last version first must keep at
+     * least the rows that it keeps if it is alone in the unit.
+     */
+    @Test
+    public void factoryKeepsTheSameRowsAsAlone() throws Exception {
+        // Each version searches this folder, so it is much faster without the test classes.
+        unit.setPersistenceUnitRootUrl(folder.getRoot().toURI().toURL());
+        Map<String, Object> dropScript = Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Map<String, Object> dropAndCreateWithScript = new HashMap<>(DROP_AND_CREATE);
+        dropAndCreateWithScript.putAll(dropScript);
+        Map<String, Object> dropAndCreateWithSource = new HashMap<>(DROP_AND_CREATE);
+        dropAndCreateWithSource.putAll(metadataSource(dropScript));
+        Map<String, Map<String, Object>> properties = Map.of("no", Map.of(), "create", CREATE, "drop", DROP_AND_CREATE,
+                "dropScript", dropAndCreateWithScript, "dropSource", dropAndCreateWithSource);
+        Map<String, Map<String, Object>> refreshes = Map.of("no", Map.of(), "drop", DROP_AND_CREATE,
+                "emptySource", metadataSource(Map.of()), "dropSource", metadataSource(dropScript));
+        Map<String, Integer> rowsAlone = new HashMap<>();
+        for (String a : List.of("no", "create", "drop", "dropSource")) {
+            for (String b : List.of("no", "create", "drop", "dropScript")) {
+                for (String firstRefresh : List.of("a:no", "a:drop", "a:dropSource", "b:no", "b:drop", "b:dropSource")) {
+                    for (String uses : List.of("", "a", "b", "a b", "b a")) {
+                        for (String secondRefresh : List.of("a:no", "a:emptySource", "b:no", "b:emptySource")) {
+                            String secondFactory = secondRefresh.substring(0, 1);
+                            if (!firstRefresh.startsWith(secondFactory) && !uses.contains(secondFactory)) {
+                                // The factory would refresh a replaced version.
+                                continue;
+                            }
+                            for (String last : List.of("a", "b")) {
+                                List<String> steps = Stream.of("a", "b", firstRefresh, uses, secondRefresh, last)
+                                        .flatMap(step -> Stream.of(step.split(" "))).filter(step -> !step.isEmpty()).toList();
+                                Map<String, String> factories = Map.of("a", a, "b", b);
+                                List<String> stepsAlone = stepsOfOneFactory(steps, last);
+                                String keyAlone = factories.get(last) + stepsAlone.toString().replace(last, "x");
+                                Integer alone = rowsAlone.get(keyAlone);
+                                if (alone == null) {
+                                    alone = countRowsAfter(stepsAlone, Map.of(last, properties.get(factories.get(last))), refreshes);
+                                    rowsAlone.put(keyAlone, alone);
+                                }
+                                int rows = countRowsAfter(steps, Map.of("a", properties.get(a), "b", properties.get(b)), refreshes);
+                                assertTrue(factories + " " + steps + ": " + rows + " rows, alone " + alone, rows >= alone);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Unlike a reader, all versions can read the file. */
+    private String harmlessScriptFile() throws IOException {
+        Path script = folder.newFile("drop.sql").toPath();
+        Files.writeString(script, "DELETE FROM REFRESHED_ROW WHERE ID = 99");
+        return script.toUri().toString();
+    }
+
+    /** A refresh of the other factory becomes one without properties when this factory uses the unit again. */
+    private static List<String> stepsOfOneFactory(List<String> steps, String factory) {
+        List<String> ownSteps = new ArrayList<>();
+        boolean refreshedByOther = false;
+        for (String step : steps) {
+            if (!step.startsWith(factory)) {
+                refreshedByOther |= step.contains(":");
+            } else {
+                if (refreshedByOther && !step.contains(":")) {
+                    ownSteps.add(factory + ":no");
+                }
+                refreshedByOther = false;
+                ownSteps.add(step);
+            }
+        }
+        return ownSteps;
+    }
+
+    /** A step is a use such as "a", or a refresh such as "a:drop". Return the rows after the last one, before it are two. */
+    private int countRowsAfter(List<String> steps, Map<String, Map<String, Object>> properties, Map<String, Map<String, Object>> refreshes) throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        Map<String, EntityManagerFactoryImpl> factories = new TreeMap<>();
+        for (String factory : new TreeSet<>(properties.keySet())) {
+            factories.put(factory, createLazyFactory(properties.get(factory)));
+        }
+        try {
+            for (String step : steps.subList(0, steps.size() - 1)) {
+                EntityManagerFactoryImpl factory = factories.get(step.substring(0, 1));
+                if (step.contains(":")) {
+                    factory.refreshMetadata(refreshes.get(step.substring(2)));
+                } else {
+                    factory.createEntityManager().close();
+                }
+            }
+            execute("DELETE FROM REFRESHED_ROW");
+            execute("INSERT INTO REFRESHED_ROW (ID) VALUES (1), (99)");
+            factories.get(steps.get(steps.size() - 1)).createEntityManager().close();
+            return countRows();
+        } finally {
+            factories.values().forEach(EntityManagerFactoryImpl::close);
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** The metadata source or the refresh supplies the drop script only as a default, which the map itself does not contain. */
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    public void factoryKeepsTheDefaultsOfItsProperties() throws Exception {
+        Properties defaults = new Properties();
+        defaults.setProperty(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_SCRIPT_SOURCE, harmlessScriptFile());
+        Properties properties = new Properties(defaults);
+        properties.putAll(DROP_AND_CREATE);
+        Map<String, Object> dropScript = (Map) properties;
+        for (Map<String, Object> refreshProperties : List.of(metadataSource(dropScript), dropScript)) {
+            try (EntityManagerFactoryImpl factory = createLazyFactory(DROP_AND_CREATE);
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                factory.createEntityManager().close();
+                second.createEntityManager().close();
+                factory.refreshMetadata(refreshProperties);
+                second.createEntityManager().close();
+                insertRow(factory);
+                factory.refreshMetadata(null);
+                factory.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    private static Map<String, Object> metadataSource(Map<String, Object> overrides) {
+        return Map.of(PersistenceUnitProperties.METADATA_SOURCE, new MetadataSourceAdapter() {
+            @Override
+            public Map<String, Object> getPropertyOverrides(Map<String, Object> properties, ClassLoader classLoader, SessionLog log) {
+                return overrides;
+            }
+        });
+    }
+
+    /** The second factory has inherited an unused script. The action given to its refresh must not run it. */
+    @Test
+    public void refreshWithAnActionDoesNotRunAnInheritedScript() throws SQLException {
+        Map<String, Object> firstProperties = new HashMap<>(DELETING_LOAD_SCRIPT);
+        firstProperties.putAll(NO_SCHEMA_GENERATION);
+        firstProperties.remove(PersistenceUnitProperties.DDL_GENERATION);
+        for (boolean skipVersion : new boolean[] {false, true}) {
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                    EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+                insertRow(factory);
+                second.createEntityManager().close();
+                factory.refreshMetadata(null);
+                useNewVersion(second);
+                if (skipVersion) {
+                    second.refreshMetadata(null);
+                }
+                second.refreshMetadata(CREATE);
+                second.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** The second factory uses a version without schema generation in between. */
+    @Test
+    public void factoryKeepsItsOwnSchemaGenerationAfterInheritingNone() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(CREATE)) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            second.refreshMetadata(null);
+            try (EntityManagerFactoryImpl third = createLazyFactory(DROP_AND_CREATE)) {
+                third.createEntityManager().close();
+                second.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                second.refreshMetadata(null);
+                insertRow(second);
+                assertEquals(1, countRows());
+            }
+        }
+    }
+
+    /** The properties of a refresh stay those of the factory, also after it has used a version without schema generation. */
+    @Test
+    public void factoryKeepsTheSchemaGenerationOfARefreshAfterInheritingNone() throws SQLException {
+        try (EntityManagerFactoryImpl factory = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            second.refreshMetadata(CREATE);
+            second.createEntityManager().close();
+            useNewVersion(factory).refreshMetadata(NO_SCHEMA_GENERATION);
+            factory.createEntityManager().close();
+            useNewVersion(second).refreshMetadata(null);
+            try (EntityManagerFactoryImpl third = createLazyFactory(DROP_AND_CREATE)) {
+                third.createEntityManager().close();
+                second.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                second.refreshMetadata(null);
+                insertRow(second);
+                assertEquals(1, countRows());
+            }
+        }
+    }
+
+    /** The version of the second factory is refused, and the next one is closed, so it creates one itself. */
+    @Test
+    public void factoryKeepsItsOwnSchemaGenerationAfterARefusal() throws SQLException {
+        Map<String, Object> firstProperties = Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_SOURCE,
+                PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, new RepeatableScript("DELETE FROM REFRESHED_ROW"));
+        try (EntityManagerFactoryImpl factory = createLazyFactory(firstProperties);
+                EntityManagerFactoryImpl second = createLazyFactory(Map.of())) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            second.refreshMetadata(null);
+            EntityManagerFactoryDelegate old = second.unwrap();
+            try (EntityManagerFactoryImpl third = createLazyFactory(Map.of())) {
+                third.refreshMetadata(null);
+                third.createEntityManager().close();
+            }
+            insertRow(second);
+            assertNotSame(old, second.unwrap());
+            second.refreshMetadata(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE,
+                    PersistenceUnitProperties.SCHEMA_GENERATION_SCRIPT_SOURCE));
+            second.createEntityManager().close();
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** With this action, the inherited schema generation keeps the rows, so the second factory does not need its own one. */
+    @Test
+    public void refreshWithAnActionDoesNotRepeatTheOwnSchemaGeneration() throws SQLException {
+        for (Map<String, Object> secondProperties : List.of(DELETING_LOAD_SCRIPT,
+                Map.<String, Object>of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE))) {
+            try (EntityManagerFactoryImpl factory = createFactory(DROP_AND_CREATE);
+                    EntityManagerFactoryImpl second = createFactory(secondProperties)) {
+                second.createEntityManager().close();
+                insertRow(factory);
+                second.refreshMetadata(CREATE);
+                second.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** A refresh without schema generation does not deploy the new version. */
+    @Test
+    public void refreshWithoutAnActionIsNotDeployedAtOnce() {
+        try (EntityManagerFactoryImpl factory = createFactory(DROP_AND_CREATE);
+                EntityManagerFactoryImpl second = createFactory(Map.of())) {
+            second.createEntityManager().close();
+            second.refreshMetadata(null);
+            assertTrue(second.unwrap().getSetupImpl().isDeployed());
+            second.refreshMetadata(NO_SCHEMA_GENERATION);
+            assertFalse(second.unwrap().getSetupImpl().isDeployed());
+        }
+    }
+
+    private static EntityManagerFactoryImpl useNewVersion(EntityManagerFactoryImpl factory) {
+        EntityManagerFactoryDelegate old = factory.unwrap();
+        factory.createEntityManager().close();
+        assertNotSame(old, factory.unwrap());
+        return factory;
+    }
+
+    private void refreshToABrokenVersionIsRefused(EntityManagerFactoryImpl factory, Map<String, Object> properties) throws SQLException {
+        EntityManagerFactoryDelegate old = factory.unwrap();
+        unit.setManagedClassNames(List.of(Row.class.getName(), BrokenRow.class.getName()));
+        try {
+            assertThrows(PersistenceException.class, () -> factory.refreshMetadata(properties));
+        } finally {
+            unit.setManagedClassNames(List.of(Row.class.getName()));
+        }
+        assertSame(old, factory.unwrap());
+        try (EntityManager em = factory.createEntityManager()) {
+            assertNotNull(em.find(Row.class, 1));
+        }
+    }
+
+    @Test
+    public void refreshOfAFactoryInUseIsSentToOtherServers() {
+        AtomicInteger sentCommands = new AtomicInteger();
+        SessionCustomizer customizer = session -> ((AbstractSession) session).setCommandManager(new RemoteCommandManager((AbstractSession) session) {
+            @Override
+            public void propagateCommand(Object command) {
+                sentCommands.incrementAndGet();
+            }
+
+            @Override
+            public void initialize() {
+                // There is no other server.
+            }
+
+            @Override
+            public void shutdown() {
+                // It has no connections.
+            }
+        });
+        Map<String, Object> firstProperties = new HashMap<>(DROP_AND_CREATE);
+        firstProperties.put(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer);
+        try (EntityManagerFactoryImpl factory = createFactory(firstProperties);
+                EntityManagerFactoryImpl second = createFactory(Map.of())) {
+            factory.createEntityManager().close();
+            second.createEntityManager().close();
+            second.refreshMetadata(null);
+            assertEquals(1, sentCommands.get());
+        }
+    }
+
     private Map<String, Object> compositeProperties(Map<String, Object> memberProperties, Map<String, Object> schemaProperties) {
         Map<String, Object> properties = new HashMap<>(memberProperties);
         properties.putAll(schemaProperties);
@@ -896,6 +1682,14 @@ public class TestRefreshMetadataSchemaGeneration {
         public void close() {
             // Other threads may still read it.
         }
+    }
+
+    /** The query of this entity does not compile. */
+    @Entity(name = "BrokenRow")
+    @NamedQuery(name = "BrokenRow.missing", query = "SELECT r.missing FROM BrokenRow r")
+    public static class BrokenRow {
+        @Id
+        private int id;
     }
 
     @Entity(name = "RefreshedRow")
