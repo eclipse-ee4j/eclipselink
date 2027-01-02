@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -346,12 +346,11 @@ public class TestTupleResultClass {
     @Test
     public void attributesWithConverter() {
         withHandlers(handler -> {
-            Tuple row = handler.createQuery("select p.price as price, max(p.price) as top, coalesce(p.price, p.price) as raw,"
+            Tuple row = handler.createQuery("select p.price as price, max(p.price) as top, coalesce(p.price, p.price) as known,"
                     + " case when p.position = 3 then p.price else p.price end as choice from Part p group by p.price, p.position",
                     Tuple.class).getSingleResult();
             var price = new TupleItem.Part.Price(10);
-            // COALESCE and CASE return the column value, as for an array
-            assertArrayEquals(new Object[] {price, price, "EUR 10", "EUR 10"}, row.toArray());
+            assertArrayEquals(new Object[] {price, price, price, price}, row.toArray());
         });
     }
 

@@ -26,6 +26,7 @@ import org.eclipse.persistence.expressions.ExpressionOperator;
 import org.eclipse.persistence.internal.core.helper.CoreClassConstants;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.MapEntryExpression;
+import org.eclipse.persistence.internal.expressions.ResultArgumentMapping;
 import org.eclipse.persistence.internal.helper.ConversionManager;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
@@ -262,8 +263,14 @@ public class ReportQueryResult implements Serializable, Map {
             int selector = exp.getOperator().getSelector();
             //a value of null for max/min implies no rows could be applied
             //we want to return null, per the spec, here before the mapping gets to alter the value
-            if (value == null && ((selector == ExpressionOperator.Maximum) || (selector == ExpressionOperator.Minimum))) {
+            //CASE, COALESCE and NULLIF return null too if they have no value
+            if (value == null && (selector == ExpressionOperator.Maximum || selector == ExpressionOperator.Minimum || exp.returnsArgument())) {
                 return value;
+            }
+            //the database can return another type than that of the column, but a converter depends on it
+            Class<?> columnType = ResultArgumentMapping.converterInputType(mapping);
+            if (value != null && columnType != null && !columnType.isInterface() && !columnType.isInstance(value)) {
+                value = query.getSession().getDatasourcePlatform().convertObject(value, columnType);
             }
         }
 

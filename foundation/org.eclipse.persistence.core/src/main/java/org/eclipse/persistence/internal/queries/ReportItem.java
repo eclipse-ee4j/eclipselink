@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -23,6 +23,7 @@ import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
+import org.eclipse.persistence.internal.expressions.ResultArgumentMapping;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.queries.LoadGroup;
@@ -268,6 +269,11 @@ public class ReportItem implements Cloneable, java.io.Serializable {
                     if (getAttributeExpression().getBuilder().wasQueryClassSetInternally()){
                         //rebuild if class was not set by user this ensures the query has the same base
                         this.attributeExpression = this.attributeExpression.rebuildOn(query.getExpressionBuilder());
+                    }
+                    Class<?> columnType = ResultArgumentMapping.converterInputType(this.mapping);
+                    if (columnType != null && this.attributeExpression.isFunctionExpression()) {
+                        // Read the value with the type the converter expects, not with the type of the attribute
+                        ((FunctionExpression) this.attributeExpression).setResultType(columnType);
                     }
                     if (hasJoining()) {
                         this.joinedAttributeManager.setBaseExpressionBuilder(this.attributeExpression.getBuilder());

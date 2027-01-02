@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -212,10 +212,14 @@ public class ConstructorReportItem extends ReportItem  {
                             constructorArgTypes[index] = (Class) mapping.getContainerPolicy().getKeyType();
                         }
                     } else {
-                        if (mapping.isDirectCollectionMapping()) {
+                        if (!mapping.isDirectCollectionMapping()) {
+                            constructorArgTypes[index] = mapping.getAttributeClassification();
+                        } else if (argumentItem.getAttributeExpression() != null && argumentItem.getAttributeExpression().isFunctionExpression()) {
+                            // A function returns an element, not the collection
+                            constructorArgTypes[index] = argumentItem.getResultType() == null ? CoreClassConstants.OBJECT : argumentItem.getResultType();
+                        } else {
                             throw QueryException.exceptionWhileUsingConstructorWrongTypeExpression(mapping.getContainerPolicy().getContainerClass(), query);
                         }
-                        constructorArgTypes[index] = mapping.getAttributeClassification();
                     }
                 } else if (argumentItem.getResultType() != null) {
                     constructorArgTypes[index] = argumentItem.getResultType();
