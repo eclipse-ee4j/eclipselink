@@ -11,10 +11,13 @@
  */
 package org.eclipse.persistence.jpa.test.ddl;
 
+import java.io.StringWriter;
+import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -224,6 +227,55 @@ public class TestRefreshOutput {
             b.createEntityManager().close();
             assertTrue("Missing requested drop script: " + writer, writer.toString().contains("DROP TABLE"));
         }
+    }
+
+    private List<WeakReference<StringWriter>> export(EntityManagerFactoryImpl factory, Map<String, Object> action, String... targets) {
+        var properties = new HashMap<>(action);
+        var writers = new ArrayList<WeakReference<StringWriter>>();
+        for (String target : targets) {
+            var writer = new StringWriter();
+            properties.put(target, writer);
+            writers.add(new WeakReference<>(writer));
+        }
+        factory.refreshMetadata(properties);
+        factory.createEntityManager().close();
+        for (String target : targets) {
+            assertTrue("Nothing written to " + target, properties.get(target).toString().contains(" TABLE "));
+        }
+        return writers;
+    }
+
+    private void assertEarlierWritersAreReleased(Map<String, Object> action, String... targets) throws Exception {
+        try (var a = factory(Map.of())) {
+            a.createEntityManager().close();
+            var writers = new ArrayList<WeakReference<StringWriter>>();
+            for (int i = 0; i < 5; i++) {
+                writers.addAll(export(a, action, targets));
+            }
+            // The factory still uses the writers of the last refresh.
+            export(a, action, targets);
+            for (int i = 0; i < 100 && writers.stream().anyMatch(writer -> writer.get() != null); i++) {
+                System.gc();
+                Thread.sleep(50);
+            }
+            assertEquals("Writers still in memory", 0, writers.stream().filter(writer -> writer.get() != null).count());
+        }
+    }
+
+    @Test
+    public void earlierCreateWritersAreReleased() throws Exception {
+        assertEarlierWritersAreReleased(Map.of(EXPORT, "create"), TARGET);
+    }
+
+    @Test
+    public void earlierDropAndCreateWritersAreReleased() throws Exception {
+        assertEarlierWritersAreReleased(Map.of(EXPORT, "drop-and-create"), TARGET, DROP_TARGET);
+    }
+
+    @Test
+    public void earlierEclipseLinkWritersAreReleased() throws Exception {
+        assertEarlierWritersAreReleased(Map.of(DDL, PersistenceUnitProperties.CREATE_ONLY,
+                MODE, PersistenceUnitProperties.DDL_SQL_SCRIPT_GENERATION), OUT);
     }
 
     public static class SeedTuner extends org.eclipse.persistence.tools.tuning.StandardTuner {
