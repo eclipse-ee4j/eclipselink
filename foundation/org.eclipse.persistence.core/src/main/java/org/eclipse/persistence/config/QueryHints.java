@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -731,6 +731,10 @@ public final class QueryHints {
      * Those attributes included in the entity graph will have their values fetched and populated.
      * Attributes of the represented entity that are not present in the entity graph will be treated
      * as FetchType.LAZY.
+     * This applies to queries that return only the entity of their FROM clause. For other queries, such as
+     * {@code SELECT e, e.name FROM Employee e}, {@code SELECT e.address FROM Employee e}, or
+     * {@code SELECT e FROM Employee e} with the result class {@code Tuple}, {@code Object[]} or one with a matching
+     * constructor, these attributes are loaded based on their mapping instead, like with a load graph.
      */
     public static final String JPA_FETCH_GRAPH = "jakarta.persistence.fetchgraph";
 

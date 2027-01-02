@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -93,7 +93,7 @@ final class JPQLResultClass {
             return original;
         }
         ParameterTypes pending = (ParameterTypes) original.getProperty(PARAMETERS);
-        ReportQuery query = projection(original);
+        ReportQuery query = projection(original, session);
         query.setArguments(new ArrayList<>(original.getArguments()));
         // Parser-inferred argument types may legitimately be unresolved (null).
         List<Class<?>> argumentTypes = query.getArgumentTypes();
@@ -227,7 +227,7 @@ final class JPQLResultClass {
         return pending == null ? null : pending.resultClass();
     }
 
-    private static ReportQuery projection(DatabaseQuery original) {
+    private static ReportQuery projection(DatabaseQuery original, AbstractSession session) {
         if (original instanceof ReportQuery report) {
             return (ReportQuery) report.clone();
         }
@@ -235,6 +235,7 @@ final class JPQLResultClass {
         ObjectLevelReadQuery entityQuery = (ObjectLevelReadQuery) original.clone();
         ReportQuery report = new ReportQuery();
         report.copyFromQuery(entityQuery);
+        QueryHintsHandler.useGraphOfEntityQuery(report, session);
         report.setName(original.getName());
         ReportItem entity = new ReportItem("result", report.getExpressionBuilder());
         entity.setResultType(original.getReferenceClass());
