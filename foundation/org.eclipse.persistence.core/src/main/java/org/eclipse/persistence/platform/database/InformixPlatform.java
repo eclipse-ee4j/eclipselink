@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2023 IBM Corporation and/or its affiliates. All rights reserved.
  * Copyright (c) 2016 Payara Foundation and/or its affiliates.
@@ -28,6 +29,7 @@ import org.eclipse.persistence.queries.ValueReadQuery;
 import org.eclipse.persistence.tools.schemaframework.FieldDefinition;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.math.BigDecimal;
@@ -49,6 +51,9 @@ import java.util.Map;
  */
 public class InformixPlatform extends DatabasePlatform {
 
+    /** The value computed for this class before it declared one, so that a serialized login stays compatible. */
+    @Serial
+    private static final long serialVersionUID = 3198259982175881950L;
 
     /**
      * Default constructor.
@@ -374,5 +379,13 @@ public class InformixPlatform extends DatabasePlatform {
         addOperator(ExpressionOperator.simpleLogicalNoParens(ExpressionOperator.Concat, "||"));
     }
 
-}
+    /**
+     * INTERNAL:
+     * CREATE INDEX name ON table (columns) USING btree
+     */
+    @Override
+    public boolean shouldPrintIndexUsingAfterColumns() {
+        return true;
+    }
 
+}

@@ -896,6 +896,9 @@ public class DefaultTableGenerator {
             if (databaseTable.hasIndexes()) {
                 tableDefinition.getIndexes().addAll(databaseTable.getIndexes());
             }
+            if (databaseTable.getCreationType() != null && !databaseTable.getCreationType().isBlank()) {
+                tableDefinition.setCreationPrefix("CREATE " + databaseTable.getCreationType().strip() + " TABLE ");
+            }
             if (databaseTable.getCreationSuffix() !=null){
                 tableDefinition.setCreationSuffix(databaseTable.getCreationSuffix());
             }

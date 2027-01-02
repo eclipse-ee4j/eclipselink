@@ -69,6 +69,7 @@ public class TableMetadata extends ORMetadata {
     private String m_creationSuffix;
     private String m_comment;
     private String m_options;
+    private String m_type;
 
     /**
      * INTERNAL:
@@ -91,6 +92,7 @@ public class TableMetadata extends ORMetadata {
             m_catalog = table.getAttributeString("catalog");
             m_comment = table.getAttributeString("comment");
             m_options = table.getAttributeString("options");
+            m_type = table.getAttributeString("type");
 
             for (Object uniqueConstraint : table.getAttributeArray("uniqueConstraints")) {
                 m_uniqueConstraints.add(new UniqueConstraintMetadata((MetadataAnnotation) uniqueConstraint, accessor));
@@ -149,6 +151,10 @@ public class TableMetadata extends ORMetadata {
                 return false;
             }
 
+            if (! valuesMatch(m_type, table.getType())) {
+                return false;
+            }
+
             if (! valuesMatch(m_checkConstraints, table.getCheckConstraints())) {
                 return false;
             }
@@ -168,6 +174,7 @@ public class TableMetadata extends ORMetadata {
         result = 31 * result + (m_name != null ? m_name.hashCode() : 0);
         result = 31 * result + (m_comment != null ? m_comment.hashCode() : 0);
         result = 31 * result + (m_options != null ? m_options.hashCode() : 0);
+        result = 31 * result + (m_type != null ? m_type.hashCode() : 0);
         result = 31 * result + (m_schema != null ? m_schema.hashCode() : 0);
         result = 31 * result + (m_catalog != null ? m_catalog.hashCode() : 0);
         result = 31 * result + (m_creationSuffix != null ? m_creationSuffix.hashCode() : 0);
@@ -270,6 +277,14 @@ public class TableMetadata extends ORMetadata {
      * INTERNAL:
      * Used for OX mapping.
      */
+    public String getType() {
+        return m_type;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
     public List<UniqueConstraintMetadata> getUniqueConstraints() {
         return m_uniqueConstraints;
     }
@@ -341,6 +356,14 @@ public class TableMetadata extends ORMetadata {
         if (m_creationSuffix == null || m_creationSuffix.isEmpty()) {
             m_databaseTable.setCreationSuffix(toSingleLine(m_options));
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Process the type.
+     */
+    public void processType() {
+        m_databaseTable.setCreationType(toSingleLine(m_type));
     }
 
     /**
@@ -443,6 +466,14 @@ public class TableMetadata extends ORMetadata {
      */
     public void setSchema(String schema) {
         m_schema = schema;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public void setType(String type) {
+        m_type = type;
     }
 
     /**

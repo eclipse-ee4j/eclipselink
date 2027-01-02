@@ -83,6 +83,8 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
 
     protected boolean useDelimiters = false;
 
+    private String creationType;
+
     protected String creationSuffix;
 
     protected String comment;
@@ -270,6 +272,13 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
         return creationSuffix;
     }
 
+    /**
+     * Return the SQL fragment inserted before the TABLE keyword of the CREATE TABLE statement.
+     */
+    public String getCreationType() {
+        return creationType;
+    }
+
     public ForeignKeyConstraint getPrimaryKeyForeignKey() {
         // A descriptor customizer can replace or remove the declaration through the live constraint map.
         return primaryKeyForeignKey != null && foreignKeyConstraints.containsValue(primaryKeyForeignKey)
@@ -438,6 +447,14 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
 
     public void setCreationSuffix(String creationSuffix) {
         this.creationSuffix = creationSuffix;
+    }
+
+    /**
+     * Set the SQL fragment inserted before the TABLE keyword of the CREATE TABLE statement, such as
+     * {@code GLOBAL TEMPORARY}.
+     */
+    public void setCreationType(String creationType) {
+        this.creationType = creationType;
     }
 
     /**

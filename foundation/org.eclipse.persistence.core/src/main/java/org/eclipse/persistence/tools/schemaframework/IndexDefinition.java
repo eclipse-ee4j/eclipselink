@@ -38,6 +38,8 @@ public class IndexDefinition extends DatabaseObjectDefinition {
     protected String targetTable;
     protected List<String> fields;
     protected boolean isUnique;
+    private String type;
+    private String using;
     private String options;
 
     public IndexDefinition() {
@@ -83,7 +85,7 @@ public class IndexDefinition extends DatabaseObjectDefinition {
     @Deprecated(forRemoval = true, since = "4.0.9")
     public Writer buildCreationWriter(AbstractSession session, Writer writer) throws ValidationException {
         try {
-            writer.write(session.getPlatform().buildCreateIndex(getTargetTable(), getName(), getQualifier(), isUnique(), this.fields.toArray(new String[0])));
+            writer.write(session.getPlatform().buildCreateIndex(this));
             if (options != null && !options.isEmpty()) {
                 writer.write(" " + options);
             }
@@ -128,5 +130,34 @@ public class IndexDefinition extends DatabaseObjectDefinition {
      */
     public void setOptions(String options) {
         this.options = options;
+    }
+
+    /**
+     * Return the SQL fragment inserted before the INDEX keyword of the statement that creates this index.
+     */
+    public String getType() {
+        return type;
+    }
+
+    /**
+     * Set the SQL fragment inserted before the INDEX keyword of the statement that creates this index, such as
+     * {@code BITMAP}.
+     */
+    public void setType(String type) {
+        this.type = type;
+    }
+
+    /**
+     * Return the indexing method, the argument of the USING clause.
+     */
+    public String getUsing() {
+        return using;
+    }
+
+    /**
+     * Set the indexing method, the argument of the USING clause, such as {@code BTREE}.
+     */
+    public void setUsing(String using) {
+        this.using = using;
     }
 }

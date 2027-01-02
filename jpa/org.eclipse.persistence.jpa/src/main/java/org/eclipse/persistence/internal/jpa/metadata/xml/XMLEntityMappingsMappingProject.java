@@ -989,6 +989,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         // both so this is not a problem.
 
         // Element mappings - must remain in order of definition in XML.
+        descriptor.addMapping(getCommentMapping());
         descriptor.addMapping(getJoinColumnMapping());
         descriptor.addMapping(getForeignKeyMapping());
         descriptor.addMapping(getPrimaryKeyJoinColumnMapping());
@@ -1001,6 +1002,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getCatalogAttributeMapping());
         descriptor.addMapping(getSchemaAttributeMapping());
         descriptor.addMapping(getCreationSuffixAttributeMapping());
+        descriptor.addMapping(getTypeAttributeMapping());
         descriptor.addMapping(getOptionsAttributeMapping());
 
         return descriptor;
@@ -1232,6 +1234,10 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(DiscriminatorColumnMetadata.class);
 
+        // Element mappings.
+        descriptor.addMapping(getCommentMapping());
+
+        // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
         descriptor.addMapping(getDiscriminatorTypeAttributeMapping());
         descriptor.addMapping(getColumnDefinitionAttributeMapping());
@@ -2016,6 +2022,8 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getSchemaAttributeMapping());
         descriptor.addMapping(getColumnListAttributeMapping());
         descriptor.addMapping(getUniqueAttributeMapping());
+        descriptor.addMapping(getTypeAttributeMapping());
+        descriptor.addMapping(getUsingAttributeMapping());
         descriptor.addMapping(getOptionsAttributeMapping());
 
         return descriptor;
@@ -2142,6 +2150,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getCatalogAttributeMapping());
         descriptor.addMapping(getSchemaAttributeMapping());
         descriptor.addMapping(getCreationSuffixAttributeMapping());
+        descriptor.addMapping(getTypeAttributeMapping());
         descriptor.addMapping(getOptionsAttributeMapping());
 
         return descriptor;
@@ -2859,6 +2868,9 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(OrderColumnMetadata.class);
 
+        // Element mappings.
+        descriptor.addMapping(getCommentMapping());
+
         // Attribute mappings.
         descriptor.addMapping(getNameAttributeMapping());
         descriptor.addMapping(getNullableAttributeMapping());
@@ -3137,6 +3149,9 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
     protected ClassDescriptor buildPrimaryKeyJoinColumnDescriptor() {
         XMLDescriptor descriptor = new XMLDescriptor();
         descriptor.setJavaClass(PrimaryKeyJoinColumnMetadata.class);
+
+        // Element mappings - must remain in order of definition in XML.
+        descriptor.addMapping(getCommentMapping());
         descriptor.addMapping(getForeignKeyMapping());
         descriptor.addMapping(getCheckConstraintMapping());
 
@@ -3318,6 +3333,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getCatalogAttributeMapping());
         descriptor.addMapping(getSchemaAttributeMapping());
         descriptor.addMapping(getCreationSuffixAttributeMapping());
+        descriptor.addMapping(getTypeAttributeMapping());
         descriptor.addMapping(getOptionsAttributeMapping());
 
         return descriptor;
@@ -3460,6 +3476,7 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         descriptor.addMapping(getCatalogAttributeMapping());
         descriptor.addMapping(getSchemaAttributeMapping());
         descriptor.addMapping(getCreationSuffixAttributeMapping());
+        descriptor.addMapping(getTypeAttributeMapping());
         descriptor.addMapping(getOptionsAttributeMapping());
 
         return descriptor;
@@ -6677,6 +6694,18 @@ public class XMLEntityMappingsMappingProject extends org.eclipse.persistence.ses
         updatableMapping.setSetMethodName("setUpdatable");
         updatableMapping.setXPath("@updatable");
         return updatableMapping;
+    }
+
+    /**
+     * INTERNAL:
+     */
+    protected XMLDirectMapping getUsingAttributeMapping() {
+        XMLDirectMapping usingMapping = new XMLDirectMapping();
+        usingMapping.setAttributeName("m_using");
+        usingMapping.setGetMethodName("getUsing");
+        usingMapping.setSetMethodName("setUsing");
+        usingMapping.setXPath("@using");
+        return usingMapping;
     }
 
     /**

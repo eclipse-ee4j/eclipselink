@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -1401,6 +1402,15 @@ public class MySQLPlatform extends DatabasePlatform {
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * CREATE INDEX name ON table (columns) USING BTREE
+     */
+    @Override
+    public boolean shouldPrintIndexUsingAfterColumns() {
+        return true;
     }
 
     @Override
