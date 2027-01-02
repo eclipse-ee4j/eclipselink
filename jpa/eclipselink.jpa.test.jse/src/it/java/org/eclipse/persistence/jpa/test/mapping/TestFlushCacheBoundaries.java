@@ -24,6 +24,7 @@ import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Inheritance;
 import jakarta.persistence.InheritanceType;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.Version;
@@ -44,6 +45,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -130,8 +132,31 @@ public class TestFlushCacheBoundaries {
         String label;
     }
 
+    @Embeddable
+    public static class Link {
+        @ManyToOne private Item target;
+    }
+
+    @Entity(name = "FlushProbeHolder")
+    public static class Holder {
+        @Id private int id;
+        @ManyToOne(fetch = FetchType.EAGER) private Item item;
+        public Holder() {}
+        Holder(int id, Item item) { this.id = id; this.item = item; }
+        Item getItem() { return item; }
+    }
+
+    @Entity(name = "FlushProbeLinkHolder")
+    public static class LinkHolder {
+        @Id private int id;
+        @Embedded private Link link;
+        public LinkHolder() {}
+        LinkHolder(int id, Item item) { this.id = id; link = new Link(); link.target = item; }
+        Item getItem() { return link.target; }
+    }
+
     @Emf(name = "flushProbeEMF", createTables = DDLGen.DROP_CREATE,
-         classes = {LazyRow.class, LazyDeferred.class, Part.class, Item.class, Base.class, A.class, B.class, Parent.class, Child.class})
+         classes = {LazyRow.class, LazyDeferred.class, Part.class, Item.class, Base.class, A.class, B.class, Parent.class, Child.class, Holder.class, LinkHolder.class, Link.class})
     private EntityManagerFactory emf;
 
     @Test
@@ -295,6 +320,135 @@ public class TestFlushCacheBoundaries {
     @Test
     public void cacheOnlyPredicateMustNotRefreshStaleEntry() {
         checkCacheOnly(false);
+    }
+
+    @Test
+    public void changeOfAnotherTransactionMustStayInTheCache() {
+        checkTwoWriters(30, false);
+        checkTwoWriters(40, true);
+    }
+
+    /** The second item was not written by the first flush, but its whole class is invalidated. */
+    private void checkTwoWriters(int id, boolean updateReadTime) {
+        var policy = emf.unwrap(JpaEntityManagerFactory.class).getServerSession()
+                .getDescriptor(Item.class).getCacheInvalidationPolicy();
+        boolean previous = policy.shouldUpdateReadTimeOnUpdate();
+        try {
+            policy.setShouldUpdateReadTimeOnUpdate(updateReadTime);
+            emf.runInTransaction(em -> {
+                em.persist(new Item(id));
+                Item item = new Item(id + 1);
+                em.persist(item);
+                em.persist(new LinkHolder(id, item));
+            });
+            emf.runInTransaction(em -> {
+                em.find(Item.class, id).setLabel("first");
+                em.flush();
+                em.clear();
+                Item next = em.find(Item.class, id + 1);
+                emf.runInTransaction(other -> other.find(Item.class, id + 1).setOther("concurrent"));
+                next.setLabel("saved");
+            });
+            // A reference in an embeddable does not check if the item in the shared cache is valid.
+            String linked = emf.callInTransaction(em -> em.find(LinkHolder.class, id).getItem().state());
+            String shared = emf.callInTransaction(em -> em.find(Item.class, id + 1).state());
+            emf.getCache().evictAll();
+            assertEquals("database", "saved/concurrent", emf.callInTransaction(em -> em.find(Item.class, id + 1).state()));
+            assertEquals("shared cache", "saved/concurrent", shared);
+            assertEquals("shared cache, embeddable", "saved/concurrent", linked);
+        } finally {
+            policy.setShouldUpdateReadTimeOnUpdate(previous);
+        }
+    }
+
+    @Test
+    public void onlyWrittenChangesOfDetachedItemMustBePublished() {
+        emf.runInTransaction(em -> {
+            Item item = new Item(60);
+            em.persist(item);
+            em.persist(new LinkHolder(60, item));
+        });
+        // The owner and the item are in the shared cache
+        emf.runInTransaction(em -> em.find(LinkHolder.class, 60).getItem().state());
+        emf.runInTransaction(em -> {
+            em.find(Item.class, 60).setLabel("first");
+            em.flush();
+            em.clear();
+            Item item = em.find(Item.class, 60);
+            item.setLabel("saved");
+            em.flush();
+            em.detach(item);
+            item.setOther("not written");
+        });
+        // The item is not read before, so it is still invalid.
+        assertEquals("saved/original", emf.callInTransaction(em -> em.find(LinkHolder.class, 60).getItem().state()));
+    }
+
+    @Test
+    public void cachedOwnerOfRemovedItemMustNotBeFound() {
+        emf.runInTransaction(em -> {
+            Item item = new Item(61);
+            em.persist(item);
+            em.persist(new Holder(61, item));
+        });
+        try (var em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                Item item = em.find(Item.class, 61);
+                item.setLabel("written");
+                em.flush();
+                em.remove(item);
+                assertNull(em.find(Holder.class, 61, Map.of(QueryHints.CACHE_USAGE, CacheUsage.CheckCacheOnly)));
+            } finally {
+                em.getTransaction().rollback();
+            }
+        }
+    }
+
+    @Test
+    public void cachedOwnerOfManagedItemMustBeFound() {
+        checkOwner(50, false, false);
+        checkOwner(51, true, false);
+    }
+
+    @Test
+    public void cachedOwnerOfDetachedItemMustNotBeFound() {
+        checkOwner(52, false, true);
+        checkOwner(53, true, true);
+    }
+
+    private void checkOwner(int id, boolean byQuery, boolean detach) {
+        emf.runInTransaction(em -> {
+            Item item = new Item(id);
+            em.persist(item);
+            em.persist(new Holder(id, item));
+        });
+        try (var em = emf.createEntityManager()) {
+            em.getTransaction().begin();
+            try {
+                Item item = em.find(Item.class, id);
+                item.setLabel("written");
+                em.flush();
+                if (detach) {
+                    em.detach(item);
+                }
+                Holder holder = byQuery
+                        ? em.createQuery("select h from FlushProbeHolder h where h.id = :id", Holder.class)
+                                .setParameter("id", id)
+                                .setHint(QueryHints.CACHE_USAGE, CacheUsage.CheckCacheOnly)
+                                .getSingleResultOrNull()
+                        : em.find(Holder.class, id, Map.of(QueryHints.CACHE_USAGE, CacheUsage.CheckCacheOnly));
+                if (detach) {
+                    assertNull("The state before the flush was returned", holder);
+                } else {
+                    assertNotNull("The cached owner was not found", holder);
+                    assertSame(item, holder.getItem());
+                    assertEquals("written/original", holder.getItem().state());
+                }
+            } finally {
+                em.getTransaction().rollback();
+            }
+        }
     }
 
     private void checkCacheOnly(boolean insert) {

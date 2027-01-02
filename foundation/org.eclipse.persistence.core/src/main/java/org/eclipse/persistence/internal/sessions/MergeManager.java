@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -893,12 +893,15 @@ public class MergeManager {
             } else if (objectChangeSet == null) {
                 // #6, 7 - referenced objects
                 // PERF: If we have no change set and it has an original, then no merging is required, just use the original object.
-            } else if (!objectChangeSet.isNew() && objectChangeSet.hasChanges() && unitOfWork.isInvalidatedOnCommit(descriptor)) {
-                // The original misses the changes of a flush before a clear(), later changes do not fit. The clone has all.
-                // A detached clone can have changes that were never written, the original stays invalid then.
+            } else if (!objectChangeSet.isNew() && objectChangeSet.hasChanges() && unitOfWork.isWrittenBeforeClear(descriptor, objectChangeSet.getId())) {
+                // The original misses the changes of a flush before a clear(), later changes do not fit. The clone has them.
+                // Another transaction cannot have changed the row since. The original stays invalid, but some references
+                // to it do not check that. A detached clone can have changes that were never written.
                 if (unitOfWork.isObjectRegistered(clone)) {
                     objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
                     updateCacheKeyProperties(unitOfWork, cacheKey, original, clone, objectChangeSet, descriptor);
+                } else {
+                    objectBuilder.mergeChangesIntoObject(original, objectChangeSet, clone, this, targetSession, false, false);
                 }
             } else if (descriptor.getFullyMergeEntity() && objectChangeSet.hasChanges()){
                 objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
@@ -1412,7 +1415,9 @@ public class MergeManager {
                         cacheKey.setWriteLockValue(unitOfWork.getIdentityMapAccessor().getWriteLockValue(clone));
                     }
                     cacheKey.setObject(original);
-                    if (descriptor.getCacheInvalidationPolicy().shouldUpdateReadTimeOnUpdate() || ((objectChangeSet != null) && objectChangeSet.isNew())) {
+                    boolean isNew = objectChangeSet != null && objectChangeSet.isNew();
+                    // A new read time would make an invalidated object valid again.
+                    if (isNew || (descriptor.getCacheInvalidationPolicy().shouldUpdateReadTimeOnUpdate() && !unitOfWork.isInvalidatedOnCommit(descriptor))) {
                         cacheKey.setReadTime(getSystemTime());
                     }
                     cacheKey.updateAccess();

@@ -1,7 +1,6 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -5646,6 +5645,15 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
      * @see RepeatableWriteUnitOfWork
      */
     public boolean isInvalidatedOnCommit(ClassDescriptor descriptor) {
+        return false;
+    }
+
+    /**
+     * INTERNAL:
+     * Return if the object is not new and was changed by a flush before a clear().
+     * @see RepeatableWriteUnitOfWork
+     */
+    public boolean isWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
         return false;
     }
 

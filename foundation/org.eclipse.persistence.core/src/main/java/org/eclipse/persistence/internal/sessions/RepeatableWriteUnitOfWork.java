@@ -1,6 +1,6 @@
 /*
- * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -41,6 +41,7 @@ import org.eclipse.persistence.sessions.IdentityMapAccessor;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -94,6 +95,9 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
 
     /** The classes that were invalidated by the commit whose changes are being merged. */
     private transient Set<ClassDescriptor> invalidatedClasses;
+
+    /** The primary keys of the existing objects that were changed by a flush before a clear(). */
+    private transient Map<Class<?>, Set<Object>> writtenBeforeClear;
 
     /**
      * Alters the behaviour of the RWUOW commit to function like the UOW with respect to Entity lifecycle
@@ -163,6 +167,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
                 this.cumulativeUOWChangeSet = null;
                 this.unregisteredDeletedObjectsCloneToBackupAndOriginal = null;
             } else if (this.flushClearCache == FlushClearCache.DropInvalidate) {
+                recordWrittenBeforeClear();
                 // classes of the updated objects should be invalidated in the shared cache on commit.
                 Set<ClassDescriptor> updatedObjectsClasses = this.cumulativeUOWChangeSet.findUpdatedObjectsClasses();
                 if (updatedObjectsClasses != null) {
@@ -203,6 +208,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
     @Override
     public void clearForClose(boolean shouldClearCache){
         this.cumulativeUOWChangeSet = null;
+        this.writtenBeforeClear = null;
         this.unregisteredDeletedObjectsCloneToBackupAndOriginal = null;
         super.clearForClose(shouldClearCache);
     }
@@ -353,7 +359,8 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             for (Object object : related) {
                 ClassDescriptor relatedDescriptor = getDescriptor(object);
                 Object id = relatedDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(object, this, true);
-                if (id != null) {
+                // A managed object is used as it is, nothing is cloned for it.
+                if (id != null && !isManaged(relatedDescriptor, id)) {
                     if (isWritten(relatedDescriptor, id)) {
                         return true;
                     }
@@ -368,6 +375,12 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             }
         }
         return false;
+    }
+
+    private boolean isManaged(ClassDescriptor descriptor, Object primaryKey) {
+        CacheKey cacheKey = getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+        Object clone = cacheKey == null ? null : cacheKey.getObject();
+        return descriptor.getJavaClass().isInstance(clone) && !isObjectDeleted(clone);
     }
 
     private boolean addSharedCacheKey(ClassDescriptor descriptor, Object primaryKey, Deque<CacheKey> cacheKeys) {
@@ -607,7 +620,28 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
             super.mergeChangesIntoParent();
         } finally {
             this.invalidatedClasses = null;
+            this.writtenBeforeClear = null;
         }
+    }
+
+    /** New objects are left out, other transactions cannot put them into the shared cache before the commit. */
+    private void recordWrittenBeforeClear() {
+        for (Map.Entry<Class<?>, Map<ObjectChangeSet, ObjectChangeSet>> changes : this.cumulativeUOWChangeSet.getObjectChanges().entrySet()) {
+            for (ObjectChangeSet changeSet : changes.getValue().values()) {
+                if (!changeSet.isNew()) {
+                    if (this.writtenBeforeClear == null) {
+                        this.writtenBeforeClear = new HashMap<>();
+                    }
+                    this.writtenBeforeClear.computeIfAbsent(changes.getKey(), key -> new HashSet<>()).add(changeSet.getId());
+                }
+            }
+        }
+    }
+
+    @Override
+    public boolean isWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
+        Set<Object> primaryKeys = this.writtenBeforeClear == null ? null : this.writtenBeforeClear.get(descriptor.getJavaClass());
+        return primaryKeys != null && primaryKeys.contains(primaryKey);
     }
 
     @Override
@@ -938,6 +972,7 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
      */
     public void clearFlushClearCache() {
         classesToBeInvalidated = null;
+        writtenBeforeClear = null;
     }
 
     /**
