@@ -117,6 +117,7 @@ import java.io.InputStreamReader;
 import java.io.Reader;
 import java.io.StringReader;
 import java.io.Writer;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -595,7 +596,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         private final Set<String> requestedProperties = ConcurrentHashMap.newKeySet();
         /** The scripts that this factory has already run. */
         private final Map<String, Object> finishedScripts = new ConcurrentHashMap<>();
-        /** What this factory has already written, also with other settings in between. */
+        /** What this factory has already written, also with other settings in between. It does not keep the writers alive. */
         private final Set<Map<String, Object>> finishedDDLScripts = ConcurrentHashMap.newKeySet();
         private final Object tuner;
         private final Object customizer;
@@ -680,11 +681,37 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
             Map<String, Object> scripts = executedScripts(schemaProperties);
             scripts.values().removeIf(script -> script == NO_SCRIPT);
             finishedScripts.putAll(scripts);
+            // Nobody can ask for a writer again that has been garbage collected.
+            finishedDDLScripts.removeIf(ddlScripts -> ddlScripts.values().stream()
+                    .anyMatch(target -> target instanceof WriterReference writer && writer.get() == null));
             finishedDDLScripts.add(writtenDDLScripts(schemaProperties));
         }
 
         private void override(Map<String, Object> overrides) {
             properties = keepSchemaGenerationProperties(mergeMaps(overrides, properties));
+        }
+    }
+
+    /**
+     * Identifies the writer of a DDL script without keeping it and its content in memory.
+     */
+    private static final class WriterReference extends WeakReference<Writer> {
+
+        private final int hashCode;
+
+        private WriterReference(Writer writer) {
+            super(writer);
+            hashCode = System.identityHashCode(writer);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return this == other || other instanceof WriterReference reference && get() != null && get() == reference.get();
+        }
+
+        @Override
+        public int hashCode() {
+            return hashCode;
         }
     }
 
@@ -1445,6 +1472,7 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
     /**
      * Return the properties that write DDL scripts, with only those targets that the action uses. Empty if nothing is written.
+     * A writer is replaced by a {@link WriterReference}.
      */
     private static Map<String, Object> writtenDDLScripts(Map<String, ?> props) {
         Map<String, Object> scripts = new HashMap<>();
@@ -1463,13 +1491,18 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
         if (!SCHEMA_GENERATION_DROP_ACTION.equals(action) && !PersistenceUnitProperties.DROP_ONLY.equals(action)) {
             String target = isEclipseLinkDDL ? PersistenceUnitProperties.CREATE_JDBC_DDL_FILE : SCHEMA_GENERATION_SCRIPTS_CREATE_TARGET;
-            scripts.put(target, getConfigProperty(target, props));
+            scripts.put(target, ddlTarget(target, props));
         }
         if (action.startsWith(SCHEMA_GENERATION_DROP_ACTION)) {
             String target = isEclipseLinkDDL ? PersistenceUnitProperties.DROP_JDBC_DDL_FILE : SCHEMA_GENERATION_SCRIPTS_DROP_TARGET;
-            scripts.put(target, getConfigProperty(target, props));
+            scripts.put(target, ddlTarget(target, props));
         }
         return scripts;
+    }
+
+    private static Object ddlTarget(String property, Map<String, ?> props) {
+        Object target = getConfigProperty(property, props);
+        return target instanceof Writer writer ? new WriterReference(writer) : target;
     }
 
     /**
