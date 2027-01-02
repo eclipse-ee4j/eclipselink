@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -4672,6 +4673,13 @@ public abstract class AbstractGrammarValidatorTest extends AbstractValidatorTest
             startPosition,
             endPosition
         );
+    }
+
+    @Test
+    public final void test_NumericLiteral_BigSuffix() throws Exception {
+        for (String literal : new String[] {"1bi", "1BI", "1Bi", "1bI", "1.5bd", "1.5BD", "1.5Bd", "1.5bD"}) {
+            testHasNoProblems(validate("SELECT e FROM Employee e WHERE e.salary = " + literal));
+        }
     }
 
     @Test

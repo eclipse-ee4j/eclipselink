@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2020 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -15,6 +16,7 @@
 //
 package org.eclipse.persistence.jpa.tests.jpql;
 
+import org.eclipse.persistence.jpa.tests.jpql.parser.JPQLQueryBNFTest;
 import org.eclipse.persistence.jpa.tests.jpql.parser.WordParserTest;
 import org.eclipse.persistence.jpa.tests.jpql.tools.DefaultContentAssistProposalsTest;
 import org.eclipse.persistence.jpa.tests.jpql.tools.utility.XmlEscapeCharacterConverterTest;
@@ -23,6 +25,7 @@ import org.junit.runners.Suite.SuiteClasses;
 
 @SuiteClasses({
     WordParserTest.class,
+    JPQLQueryBNFTest.class,
     ExpressionToolsTest.class,
     DefaultContentAssistProposalsTest.class,
     XmlEscapeCharacterConverterTest.class
