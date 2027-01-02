@@ -17,8 +17,10 @@ import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.Table;
 
@@ -40,6 +42,7 @@ public class Topic implements Serializable {
     private List<Long> visitList = new ArrayList<>();
     private Set<Long> visitSet = new HashSet<>();
     private Set<Ticket> tickets = new HashSet<>();
+    private Topic mainTopic;
 
     public Topic() {
     }
@@ -62,7 +65,7 @@ public class Topic implements Serializable {
         this.id = id;
     }
 
-    @Column(name = "NAME")
+    @Column(name = "NAME", unique = true)
     public String getName() {
         return name;
     }
@@ -101,5 +104,15 @@ public class Topic implements Serializable {
 
     public void setTickets(Set<Ticket> tickets) {
         this.tickets = tickets;
+    }
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "MAIN_TOPIC_NAME", referencedColumnName = "NAME")
+    public Topic getMainTopic() {
+        return mainTopic;
+    }
+
+    public void setMainTopic(Topic mainTopic) {
+        this.mainTopic = mainTopic;
     }
 }

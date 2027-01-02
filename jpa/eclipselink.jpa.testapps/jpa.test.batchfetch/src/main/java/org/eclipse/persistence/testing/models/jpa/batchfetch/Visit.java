@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -58,10 +58,14 @@ public class Visit {
     @JoinColumn(name = "TOKEN_CODE", referencedColumnName = "CODE")
     private Token token;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "DESK_BADGE_OWNER_ID", referencedColumnName = "BADGE_OWNER_ID")
+    private Desk desk;
+
     public Visit() {
     }
 
-    public Visit(long id, Parent parent, Place place, Ticket ticket, Topic topic, Token token) {
+    public Visit(long id, Parent parent, Place place, Ticket ticket, Topic topic, Token token, Desk desk) {
         this.id = id;
         this.parent = parent;
         this.host = parent;
@@ -70,6 +74,7 @@ public class Visit {
         this.ticketByCode = ticket;
         this.topic = topic;
         this.token = token;
+        this.desk = desk;
     }
 
     public long getId() {
@@ -102,5 +107,9 @@ public class Visit {
 
     public Token getToken() {
         return token;
+    }
+
+    public Desk getDesk() {
+        return desk;
     }
 }

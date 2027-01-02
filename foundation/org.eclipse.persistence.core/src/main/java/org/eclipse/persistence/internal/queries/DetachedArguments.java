@@ -22,6 +22,7 @@ import org.eclipse.persistence.internal.expressions.ParameterExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.indirection.BasicIndirectionPolicy;
 import org.eclipse.persistence.internal.indirection.DatabaseValueHolder;
+import org.eclipse.persistence.internal.indirection.IndirectionPolicy;
 import org.eclipse.persistence.internal.indirection.NoIndirectionPolicy;
 import org.eclipse.persistence.internal.indirection.UnitOfWorkValueHolder;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
@@ -29,10 +30,12 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.ObjectReferenceMapping;
+import org.eclipse.persistence.mappings.OneToOneMapping;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -110,7 +113,7 @@ public final class DetachedArguments {
             return value;
         }
         Object copy = descriptor.isAggregateDescriptor()
-                ? copyEmbeddable(value, descriptor) : copy(value, descriptor, true, session);
+                ? copyEmbeddable(value, descriptor) : copy(value, descriptor, null, session);
         return copy == null ? value : copy;
     }
 
@@ -136,8 +139,11 @@ public final class DetachedArguments {
 
     /**
      * Return a copy without a reference to the unit of work, or null if that is not possible.
+     *
+     * @param joinFields the fields of the object that an eager relationship joins on, or null for an argument, whose
+     *        relationships can all be compared. Only relationships in the primary key or with such a field are copied.
      */
-    private static Object copy(Object object, ClassDescriptor descriptor, boolean allReferences, AbstractSession session) {
+    private static Object copy(Object object, ClassDescriptor descriptor, Collection<DatabaseField> joinFields, AbstractSession session) {
         if (descriptor == null || descriptor.hasWrapperPolicy()) {
             return null;
         }
@@ -163,31 +169,39 @@ public final class DetachedArguments {
                 attribute = mapping.getAttributeValueFromObject(object);
                 if (attribute != null && !(attribute instanceof Record)) {
                     ClassDescriptor aggregate = ((AggregateObjectMapping) mapping).getReferenceDescriptor(attribute.getClass(), session);
-                    attribute = copy(attribute, aggregate, allReferences || isKey, session);
+                    attribute = copy(attribute, aggregate, isKey ? null : joinFields, session);
                     if (attribute == null) {
                         return null;
                     }
                 }
             } else if (mapping.isOneToOneMapping() && ((ObjectReferenceMapping) mapping).isForeignKeyRelationship()) {
-                if (!allReferences && !isKey) {
+                ObjectReferenceMapping reference = (ObjectReferenceMapping) mapping;
+                boolean isJoined = joinFields != null && !isKey;
+                if (isJoined && Collections.disjoint(joinFields, reference.getForeignKeyFields())) {
                     continue;
                 }
-                ObjectReferenceMapping reference = (ObjectReferenceMapping) mapping;
                 if (reference.getIndirectionPolicy() instanceof BasicIndirectionPolicy) {
+                    if (reference instanceof OneToOneMapping toOne && !isForeignKeyAvailable(toOne, object, session)) {
+                        // As for an attribute that is not fetched, the query was executed without it.
+                        continue;
+                    }
                     AbstractRecord foreignKey = new DatabaseRecord();
                     for (DatabaseField field : reference.getForeignKeyFields()) {
                         foreignKey.put(field, reference.valueFromObject(object, field, session));
                     }
                     attribute = new ForeignKeyHolder(foreignKey);
-                } else if (reference.getIndirectionPolicy() instanceof NoIndirectionPolicy) {
+                } else if (!isJoined && reference.getIndirectionPolicy() instanceof NoIndirectionPolicy) {
                     attribute = reference.getAttributeValueFromObject(object);
                     if (attribute != null) {
-                        attribute = copy(attribute, session.getDescriptor(attribute), false, session);
+                        Collection<DatabaseField> targetFields = reference instanceof OneToOneMapping toOne
+                                ? toOne.getSourceToTargetKeyFields().values() : List.of();
+                        attribute = copy(attribute, session.getDescriptor(attribute), targetFields, session);
                         if (attribute == null) {
                             return null;
                         }
                     }
                 } else {
+                    // Includes a chain of eager relationships, which could have a cycle.
                     return null;
                 }
             } else if (isKey || !mapping.getFields().isEmpty()) {
@@ -199,6 +213,49 @@ public final class DetachedArguments {
             mapping.setAttributeValueInObject(copy, attribute);
         }
         return copy;
+    }
+
+    /**
+     * Return whether the foreign key can be read without loading anything.
+     */
+    private static boolean isForeignKeyAvailable(OneToOneMapping reference, Object object, AbstractSession session) {
+        IndirectionPolicy policy = reference.getIndirectionPolicy();
+        Object attribute = reference.getAttributeValueFromObject(object);
+        if (!policy.objectIsInstantiated(attribute)) {
+            // There is no row if the target was in the shared cache.
+            return policy.extractReferenceRow(attribute) != null;
+        }
+        Object target = reference.getRealAttributeValueFromObject(object, session);
+        if (target == null) {
+            return true;
+        }
+        ClassDescriptor descriptor = session.getDescriptor(target);
+        if (descriptor == null) {
+            return false;
+        }
+        for (DatabaseField field : reference.getSourceToTargetKeyFields().values()) {
+            if (!isFieldAvailable(target, descriptor, field, session)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isFieldAvailable(Object object, ClassDescriptor descriptor, DatabaseField field, AbstractSession session) {
+        DatabaseMapping mapping = descriptor.getObjectBuilder().getMappingForField(field);
+        if (mapping == null) {
+            return false;
+        }
+        if (!descriptor.getObjectBuilder().isPrimaryKeyMapping(mapping) && descriptor.hasFetchGroupManager()
+                && !descriptor.getFetchGroupManager().isAttributeFetched(object, mapping.getAttributeName())) {
+            return false;
+        }
+        if (mapping instanceof AggregateObjectMapping aggregate) {
+            Object embeddable = aggregate.getAttributeValueFromObject(object);
+            return embeddable == null
+                    || isFieldAvailable(embeddable, aggregate.getReferenceDescriptor(embeddable.getClass(), session), field, session);
+        }
+        return !(mapping instanceof OneToOneMapping reference) || isForeignKeyAvailable(reference, object, session);
     }
 
     /**

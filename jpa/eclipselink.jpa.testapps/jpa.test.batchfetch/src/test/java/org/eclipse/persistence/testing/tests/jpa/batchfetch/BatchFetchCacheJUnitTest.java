@@ -23,8 +23,10 @@ import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.jpa.JpaHelper;
 import org.eclipse.persistence.queries.FetchGroupTracker;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
+import org.eclipse.persistence.testing.models.jpa.batchfetch.Badge;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.BatchFetchCacheTableCreator;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Child;
+import org.eclipse.persistence.testing.models.jpa.batchfetch.Desk;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Parent;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Place;
 import org.eclipse.persistence.testing.models.jpa.batchfetch.Ticket;
@@ -62,6 +64,8 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
         suite.addTest(new BatchFetchCacheJUnitTest("testUnitOfWorkOfParameterReleased"));
         suite.addTest(new BatchFetchCacheJUnitTest("testUnfetchedAttributeOfParameterNotRead"));
         suite.addTest(new BatchFetchCacheJUnitTest("testDetachedReferenceAsParameter"));
+        suite.addTest(new BatchFetchCacheJUnitTest("testUnfetchedKeyOfRelationshipNotRead"));
+        suite.addTest(new BatchFetchCacheJUnitTest("testDetachedRelationshipOfParameter"));
         suite.addTest(new BatchFetchCacheJUnitTest("testParameterWithTransformedColumn"));
         return suite;
     }
@@ -102,7 +106,11 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
                 em.persist(topic);
                 Token token = new Token(parent.getId(), "K" + parent.getId());
                 em.persist(token);
-                em.persist(new Visit(parent.getId(), parent, place, ticket, topic, token));
+                Badge badge = new Badge(parent.getId() + 10, parent);
+                em.persist(badge);
+                Desk desk = new Desk(parent.getId() + 20, badge);
+                em.persist(desk);
+                em.persist(new Visit(parent.getId(), parent, place, ticket, topic, token, desk));
             }
 
             commitTransaction(em);
@@ -177,6 +185,9 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
         checkParameter("v.ticket = :parameter", em -> em.find(Ticket.class, Entities.id(em)), 1);
         checkParameter("v.host = :parameter", em -> em.find(Parent.class, Entities.id(em)), 1);
         checkParameter("v.topic = :parameter", em -> em.find(Topic.class, Entities.id(em)), 1);
+        // The column of the desk has its value from a lazy relationship of the eager badge.
+        checkParameter("v.desk = :parameter", Entities::desk, 1);
+        checkParameter("v.topic = :parameter", Entities::topicOfReference, 1);
         checkParameter("v.id IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getVisitList(), 1);
         checkParameter("v.id IN :parameter", em -> em.find(Topic.class, Entities.id(em)).getVisitSet(), 1);
         // The hash code of a ticket needs its parent, which the copy of a ticket does not have.
@@ -210,22 +221,74 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
      */
     public void testDetachedReferenceAsParameter() throws Exception {
         EntityManager em = createEntityManager();
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        Topic topic;
         try {
             long id = Entities.id(em);
             clearIdentityMaps();
-            try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
-                out.writeObject(em.getReference(Topic.class, id));
-            }
+            topic = Entities.serialize(em.getReference(Topic.class, id));
         } finally {
             closeEntityManager(em);
         }
-        Topic topic;
-        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-            topic = (Topic) in.readObject();
+        em = createEntityManager();
+        try {
+            checkRelationships(em, "v.topic = :parameter", topic);
+            checkRelationships(em, "v.topic IN :parameter", List.of(topic));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The relationship joins on the name of its target, which a reference does not have. The query needs only the id
+     * of the topic, so it must not load the target.
+     */
+    public void testUnfetchedKeyOfRelationshipNotRead() throws Exception {
+        EntityManager em = createEntityManager();
+        try {
+            clearIdentityMaps();
+            Topic topic = Entities.topicOfReference(em);
+            Topic mainTopic = topic.getMainTopic();
+            if (!isWeavingEnabled(getPersistenceUnitName())) {
+                // There are no references that are not loaded.
+                return;
+            }
+            assertFalse("The reference is loaded", Entities.isNameFetched(mainTopic));
+            checkRelationships(em, "v.topic = :parameter", topic);
+            checkRelationships(em, "v.topic IN :parameter", List.of(topic));
+            assertFalse("The query loaded the reference", Entities.isNameFetched(mainTopic));
+
+            // The name cannot be loaded after a serialization.
+            topic.setMainTopic(Entities.serialize(mainTopic));
+            checkRelationships(em, "v.topic = :parameter", topic);
+            checkRelationships(em, "v.topic IN :parameter", List.of(topic));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * A relationship that was not read before the serialization has no value if its target was in the shared cache.
+     */
+    public void testDetachedRelationshipOfParameter() throws Exception {
+        EntityManager em = createEntityManager();
+        long id = Entities.id(em);
+        try {
+            beginTransaction(em);
+            em.find(Topic.class, id).setMainTopic(em.find(Topic.class, id + 1));
+            commitTransaction(em);
+        } finally {
+            closeEntityManager(em);
+        }
+        clearIdentityMaps();
+        em = createEntityManager();
+        try {
+            assertEquals(id + 1, em.find(Topic.class, id).getMainTopic().getId());
+        } finally {
+            closeEntityManager(em);
         }
         em = createEntityManager();
         try {
+            Topic topic = Entities.serialize(em.find(Topic.class, id));
             checkRelationships(em, "v.topic = :parameter", topic);
             checkRelationships(em, "v.topic IN :parameter", List.of(topic));
         } finally {
@@ -338,6 +401,27 @@ public class BatchFetchCacheJUnitTest extends JUnitTestCase {
         static Place place(EntityManager em) {
             long id = id(em);
             return em.find(Place.class, new Place.PlaceId("C" + id, id));
+        }
+
+        static Desk desk(EntityManager em) {
+            return em.find(Desk.class, id(em) + 20);
+        }
+
+        static Topic topicOfReference(EntityManager em) {
+            long id = id(em);
+            Topic topic = em.find(Topic.class, id);
+            topic.setMainTopic(em.getReference(Topic.class, id + 1));
+            return topic;
+        }
+
+        static Topic serialize(Topic topic) throws Exception {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ObjectOutputStream out = new ObjectOutputStream(bytes)) {
+                out.writeObject(topic);
+            }
+            try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
+                return (Topic) in.readObject();
+            }
         }
 
         /** The ids of the parents are generated, and the other entities have the same ones. */

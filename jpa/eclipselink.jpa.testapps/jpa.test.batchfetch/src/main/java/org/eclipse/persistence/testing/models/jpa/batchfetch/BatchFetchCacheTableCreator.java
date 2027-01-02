@@ -31,6 +31,8 @@ public class BatchFetchCacheTableCreator extends TableCreator {
         addTableDefinition(buildTopicVisitsTable("BATCH_IN_CACHE_TOPIC_LIST"));
         addTableDefinition(buildTopicVisitsTable("BATCH_IN_CACHE_TOPIC_SET"));
         addTableDefinition(buildTokenTable());
+        addTableDefinition(buildBadgeTable());
+        addTableDefinition(buildDeskTable());
         addTableDefinition(buildVisitTable());
     }
 
@@ -103,6 +105,7 @@ public class BatchFetchCacheTableCreator extends TableCreator {
         table.setName("BATCH_IN_CACHE_TOPIC");
         table.addPrimaryKeyField("ID", Long.class);
         table.addField("NAME", String.class, 10);
+        table.addField("MAIN_TOPIC_NAME", String.class, 10);
         return table;
     }
 
@@ -122,6 +125,22 @@ public class BatchFetchCacheTableCreator extends TableCreator {
         return table;
     }
 
+    public TableDefinition buildBadgeTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_BADGE");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("OWNER_ID", Long.class);
+        return table;
+    }
+
+    public TableDefinition buildDeskTable() {
+        TableDefinition table = new TableDefinition();
+        table.setName("BATCH_IN_CACHE_DESK");
+        table.addPrimaryKeyField("ID", Long.class);
+        table.addField("BADGE_OWNER_ID", Long.class);
+        return table;
+    }
+
     public TableDefinition buildVisitTable() {
         TableDefinition table = new TableDefinition();
         table.setName("BATCH_IN_CACHE_VISIT");
@@ -134,6 +153,7 @@ public class BatchFetchCacheTableCreator extends TableCreator {
         table.addField("TICKET_CODE", String.class, 10);
         table.addField("TOPIC_ID", Long.class);
         table.addField("TOKEN_CODE", String.class, 10);
+        table.addField("DESK_BADGE_OWNER_ID", Long.class);
         return table;
     }
 
