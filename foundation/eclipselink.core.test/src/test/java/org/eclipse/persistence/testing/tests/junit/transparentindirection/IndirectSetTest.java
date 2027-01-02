@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -248,6 +248,13 @@ public class IndirectSetTest {
         assertTrue(testList.removeAll(temp));
         ZTestCase.assertUnorderedElementsEqual(list, new Vector(testList));
         assertRemoveEvents(1);
+    }
+
+    @Test
+    public void testRemoveAllSelf() {
+        assertTrue(testList.removeAll(testList));
+        assertTrue(testList.isEmpty());
+        assertRemoveEvents(10);
     }
 
     @Test

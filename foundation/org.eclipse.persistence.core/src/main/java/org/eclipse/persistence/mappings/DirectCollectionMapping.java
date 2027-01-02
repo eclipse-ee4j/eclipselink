@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -36,6 +36,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.TablePerMultitenantPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -171,6 +172,9 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
     protected ModifyQuery deleteAtIndexQuery;
     /** Used (only in case listOrderField != null) to update orderFieldValue of object with particular orderFieldValue */
     protected ModifyQuery updateAtIndexQuery;
+    /** The same for a null value, which has to be compared with IS NULL. */
+    private transient ModifyQuery deleteNullAtIndexQuery;
+    private transient ModifyQuery updateNullAtIndexQuery;
     protected boolean hasCustomDeleteAtIndexQuery;
     protected boolean hasCustomUpdateAtIndexQuery;
 
@@ -614,6 +618,12 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         if(this.updateAtIndexQuery != null) {
             clone.updateAtIndexQuery = (ModifyQuery)this.updateAtIndexQuery.clone();
         }
+        if(this.deleteNullAtIndexQuery != null) {
+            clone.deleteNullAtIndexQuery = (ModifyQuery)this.deleteNullAtIndexQuery.clone();
+        }
+        if(this.updateNullAtIndexQuery != null) {
+            clone.updateNullAtIndexQuery = (ModifyQuery)this.updateNullAtIndexQuery.clone();
+        }
 
         return clone;
     }
@@ -784,9 +794,13 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     } else {
                         // the object has this index in oldList - remove the index from the old indexes set.
                         indexes[0].remove(i);
+                        if(indexes[1] == null) {
+                            // the object is still in newList, only its remaining old indexes are to be deleted.
+                            indexes[1] = new HashSet<>();
+                        }
                         if(indexes[0].isEmpty()) {
                             // no old indexes left for the object.
-                            if(indexes[1] == null || indexes[1].isEmpty()) {
+                            if(indexes[1].isEmpty()) {
                                 // no new indexes left, too - remove the entry for the object.
                                 changedIndexes.remove(obj);
                                 // store the object in case it has another index on newList
@@ -801,6 +815,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         ((DirectCollectionChangeRecord)changeRecord).setChangedIndexes(changedIndexes);
         ((DirectCollectionChangeRecord)changeRecord).setOldSize(nOldSize);
         ((DirectCollectionChangeRecord)changeRecord).setNewSize(nNewSize);
+        // The changes are calculated now. If not reset, the merge of change sets after a flush would drop them.
+        ((DirectCollectionChangeRecord)changeRecord).setIsDeferred(false);
     }
 
     /**
@@ -1651,13 +1667,24 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             return;
         }
 
+        getDeleteAtIndexQuery().setSQLStatement(createDeleteAtIndexStatement(false));
+        if (this.listOrderField != null) {
+            this.deleteNullAtIndexQuery = (ModifyQuery)getDeleteAtIndexQuery().clone();
+            this.deleteNullAtIndexQuery.setSQLStatement(createDeleteAtIndexStatement(true));
+        }
+    }
+
+    private SQLDeleteStatement createDeleteAtIndexStatement(boolean isNull) {
         SQLDeleteStatement statement = new SQLDeleteStatement();
-        ExpressionBuilder builder = new ExpressionBuilder();
-        Expression expression = createWhereClauseForDeleteQuery(builder);
-        expression = expression.and(builder.getField(this.listOrderField).equal(builder.getParameter(this.listOrderField)));
-        statement.setWhereClause(expression);
+        statement.setWhereClause(createWhereClauseForIndex(isNull));
         statement.setTable(getReferenceTable());
-        getDeleteAtIndexQuery().setSQLStatement(statement);
+        return statement;
+    }
+
+    private Expression createWhereClauseForIndex(boolean isNull) {
+        ExpressionBuilder builder = new ExpressionBuilder();
+        Expression expression = isNull ? createWhereClauseForDeleteNullQuery(builder) : createWhereClauseForDeleteQuery(builder);
+        return expression.and(builder.getField(this.listOrderField).equal(builder.getParameter(this.listOrderField)));
     }
 
     protected void initializeUpdateAtIndexQuery(AbstractSession session) {
@@ -1671,16 +1698,21 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             return;
         }
 
+        getUpdateAtIndexQuery().setSQLStatement(createUpdateAtIndexStatement(false));
+        if (this.listOrderField != null) {
+            this.updateNullAtIndexQuery = (ModifyQuery)getUpdateAtIndexQuery().clone();
+            this.updateNullAtIndexQuery.setSQLStatement(createUpdateAtIndexStatement(true));
+        }
+    }
+
+    private SQLUpdateStatement createUpdateAtIndexStatement(boolean isNull) {
         SQLUpdateStatement statement = new SQLUpdateStatement();
-        ExpressionBuilder builder = new ExpressionBuilder();
-        Expression expression = createWhereClauseForDeleteQuery(builder);
-        expression = expression.and(builder.getField(this.listOrderField).equal(builder.getParameter(this.listOrderField)));
-        statement.setWhereClause(expression);
+        statement.setWhereClause(createWhereClauseForIndex(isNull));
         statement.setTable(getReferenceTable());
         AbstractRecord modifyRow = new DatabaseRecord();
         modifyRow.add(this.listOrderField, null);
         statement.setModifyRow(modifyRow);
-        getUpdateAtIndexQuery().setSQLStatement(statement);
+        return statement;
     }
 
     /**
@@ -2196,7 +2228,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     CollectionChangeEvent event = containerPolicy.createChangeEvent(target, getAttributeName(), valueOfTarget, containerPolicy.next(iterator, mergeManager.getSession()), CollectionChangeEvent.REMOVE, zero, false);
                     listener.internalPropertyChange(event);
                 }
-                if (newContainer instanceof ChangeTracker) {
+                if (newContainer instanceof CollectionChangeTracker) {
+                    ((CollectionChangeTracker)newContainer).setTrackedAttributeName(getAttributeName());
                     ((ChangeTracker)newContainer)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
                 }
                 if (valueOfTarget instanceof ChangeTracker) {
@@ -2240,7 +2273,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
 
         if(firePropertyChangeEvent) {
             ((ObjectChangeListener)((ChangeTracker)target)._persistence_getPropertyChangeListener()).internalPropertyChange(new PropertyChangeEvent(target, getAttributeName(), originalValueOfTarget, valueOfTarget));
-            if (valueOfTarget instanceof ChangeTracker) {
+            if (valueOfTarget instanceof CollectionChangeTracker) {
+                ((CollectionChangeTracker)valueOfTarget).setTrackedAttributeName(getAttributeName());
                 ((ChangeTracker)valueOfTarget)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
             }
             if (originalValueOfTarget instanceof ChangeTracker) {
@@ -2274,6 +2308,10 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             preDelete((DeleteObjectQuery)event[1]);
         } else if (event[0] == DeleteAtIndex) {
             session.executeQuery((DataModifyQuery)event[1], (AbstractRecord)event[2]);
+            // A custom query has no statement to derive the one for the history from.
+            if (!hasCustomDeleteAtIndexQuery() && (getHistoryPolicy() != null) && getHistoryPolicy().shouldHandleWrites()) {
+                getHistoryPolicy().mappingLogicalDelete((DataModifyQuery)event[1], (AbstractRecord)event[2], session);
+            }
         } else if (event[0] == UpdateAtIndex) {
             DataModifyQuery updateAtIndexQuery = (DataModifyQuery)((DataModifyQuery)event[1]).clone();
             updateAtIndexQuery.setModifyRow((AbstractRecord)event[3]);
@@ -2596,7 +2634,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     // Hey I might actually want to use an inner class here... ok array for now.
                     Object[] event = new Object[3];
                     event[0] = DeleteAtIndex;
-                    event[1] = deleteAtIndexQuery;
+                    event[1] = value == null && deleteNullAtIndexQuery != null ? deleteNullAtIndexQuery : deleteAtIndexQuery;
                     event[2] = deleteAtIndexRow;
                     writeQuery.getSession().getCommitManager().addDataModificationEvent(this, event);
                 }
@@ -2628,7 +2666,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                                 // Hey I might actually want to use an inner class here... ok array for now.
                                 Object[] event = new Object[4];
                                 event[0] = UpdateAtIndex;
-                                event[1] = updateAtIndexQuery;
+                                event[1] = value == null && updateNullAtIndexQuery != null ? updateNullAtIndexQuery : updateAtIndexQuery;
                                 event[2] = updateAtIndexRow;
                                 DatabaseRecord modifyRow = new DatabaseRecord(1);
                                 modifyRow.add(this.listOrderField, itAfter.next());
@@ -2642,7 +2680,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                                 // Hey I might actually want to use an inner class here... ok array for now.
                                 Object[] event = new Object[3];
                                 event[0] = DeleteAtIndex;
-                                event[1] = deleteAtIndexQuery;
+                                event[1] = value == null && deleteNullAtIndexQuery != null ? deleteNullAtIndexQuery : deleteAtIndexQuery;
                                 event[2] = deleteAtIndexRow;
                                 writeQuery.getSession().getCommitManager().addDataModificationEvent(this, event);
                             }
@@ -2821,6 +2859,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
      */
     public void setCustomDeleteAtIndexQuery(ModifyQuery query) {
         this.deleteAtIndexQuery = query;
+        this.deleteNullAtIndexQuery = null;
         hasCustomDeleteAtIndexQuery = true;
     }
 
@@ -2841,6 +2880,7 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
      */
     public void setCustomUpdateAtIndexQuery(ModifyQuery query) {
         this.updateAtIndexQuery = query;
+        this.updateNullAtIndexQuery = null;
         hasCustomUpdateAtIndexQuery = true;
     }
 

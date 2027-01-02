@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -28,6 +28,7 @@ import java.beans.PropertyChangeListener;
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -548,9 +549,9 @@ public class IndirectSet<E> implements CollectionChangeTracker, Set<E>, Indirect
         // Must trigger remove events if tracked or uow.
         if (hasBeenRegistered() || hasTrackedPropertyChangeListener()) {
             boolean hasChanged = false;
-            Iterator<?> objects = c.iterator();
-            while (objects.hasNext()) {
-                hasChanged |= this.remove(objects.next());
+            // Use a copy, the collection can be this set.
+            for (Object element : new ArrayList<Object>(c)) {
+                hasChanged |= this.remove(element);
             }
             return hasChanged;
         }

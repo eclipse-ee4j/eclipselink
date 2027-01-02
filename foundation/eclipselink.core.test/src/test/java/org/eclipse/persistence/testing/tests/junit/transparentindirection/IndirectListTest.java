@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -19,6 +19,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.beans.PropertyChangeEvent;
@@ -27,7 +28,9 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.ConcurrentModificationException;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
@@ -191,6 +194,22 @@ public class IndirectListTest {
         assertTrue(testList.addAll(temp));
         assertEquals(list, testList);
         assertAddEvents(1);
+    }
+
+    @Test
+    public void testAddAllSelf() {
+        list.addAll(list);
+        assertTrue(testList.addAll(testList));
+        assertEquals(list, testList);
+        assertAddEvents(10);
+    }
+
+    @Test
+    public void testAddAllSelfAtIndex() {
+        list.addAll(3, list);
+        assertTrue(testList.addAll(3, testList));
+        assertEquals(list, testList);
+        assertAddEvents(10);
     }
 
     @Test
@@ -397,6 +416,33 @@ public class IndirectListTest {
     }
 
     @Test
+    public void testRemoveAllDuplicates() {
+        List<String> duplicates = List.of("one", "two", "one");
+        list.addAll(duplicates);
+        testList.addAll(duplicates);
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+
+        List<String> temp = List.of("one", "foo");
+        assertTrue(list.removeAll(temp));
+        assertTrue(testList.removeAll(temp));
+        assertEquals(list, testList);
+        assertRemoveEvents(3);
+    }
+
+    @Test
+    public void testRemoveAllSelf() {
+        testList.add("one");
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+        assertTrue(testList.removeAll(testList));
+        assertTrue(testList.isEmpty());
+        assertRemoveEvents(11);
+    }
+
+    @Test
     public void testRemoveAllElements() {
         int originalSize = testList.size();
         list.removeAllElements();
@@ -540,7 +586,7 @@ public class IndirectListTest {
         list.sort(c);
         testList.sort(c);
         assertArrayEquals(list.toArray(), testList.toArray());
-        assertNoEvents();
+        assertEventsDescribe(setUpList());
     }
 
     @Test
@@ -616,16 +662,225 @@ public class IndirectListTest {
 
         assertTrue(testList.addAll(List.of("foo")));
         assertEquals(1, events.size());
-        // not known without reading the collection, so the removal is recorded and reported as a change
-        assertTrue(testList.removeAll(List.of("bar")));
-        assertEquals(2, events.size());
-        // already recorded
-        assertFalse(testList.removeAll(List.of("bar")));
-        assertEquals(2, events.size());
         assertFalse(testList.isInstantiated());
+        // the elements that are equal to the given ones are only known when the collection is read
+        assertFalse(testList.removeAll(List.of("bar")));
+        assertEquals(1, events.size());
 
         list.add("foo");
         assertEquals(list, testList);
+    }
+
+    /**
+     * The equal elements are only known when the collection is read.
+     */
+    @Test
+    public void testRemoveAllReadsCollection() {
+        list.addAll(List.of("one", "two", "one", "two", "three"));
+        testList.setValueHolder(new QueryBasedValueHolder(new ReadAllQuery(), new DatabaseRecord(), new TestSession(new Vector<>(list))));
+        List<Object> removed = new ArrayList<>();
+        testList._persistence_setPropertyChangeListener(new AttributeChangeListener(null, null, null) {
+            @Override
+            public void propertyChange(PropertyChangeEvent evt) {
+                removed.add(evt.getNewValue());
+            }
+        });
+
+        assertFalse(testList.isInstantiated());
+        assertTrue(testList.removeAll(List.of("one", "two")));
+        assertTrue(testList.isInstantiated());
+        assertEquals(list.stream().filter(value -> value.equals("one") || value.equals("two")).toList(), removed);
+        list.removeAll(List.of("one", "two"));
+        assertEquals(list, testList);
+        assertFalse(testList.removeAll(List.of("one")));
+    }
+
+    @Test
+    public void testSortSubListKeepsViews() {
+        List<String> outer = testList.subList(1, 8);
+        List<String> inner = outer.subList(1, 5);
+        inner.sort(null);
+        list.subList(2, 6).sort(null);
+        assertEquals(list.subList(2, 6), inner);
+        assertEquals(list.subList(1, 8), outer);
+        assertEquals(list, testList);
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testRetainAllReportsIndexes() {
+        list.retainAll(List.of("one", "five", "nine"));
+        assertTrue(testList.retainAll(List.of("one", "five", "nine")));
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSortSortedList() {
+        list.sort(null);
+        testList.sort(null);
+        clearEvents();
+        testList.sort(null);
+        assertNoEvents();
+    }
+
+    @Test
+    public void testSortReversedView() {
+        list.reversed().sort(null);
+        testList.reversed().sort(null);
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSetAfterPrevious() {
+        ListIterator<String> iterator = testList.listIterator(1);
+        iterator.previous();
+        iterator.set("first");
+        iterator.set("again");
+        list.set(0, "again");
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSetReversedView() {
+        ListIterator<String> iterator = testList.reversed().listIterator();
+        while (iterator.hasNext()) {
+            iterator.set(iterator.next() + "!");
+        }
+        list.replaceAll(value -> value + "!");
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSetAfterForEachRemaining() {
+        ListIterator<String> iterator = testList.listIterator(8);
+        iterator.forEachRemaining(value -> {});
+        iterator.set("last");
+        list.set(9, "last");
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSubListClear() {
+        list.subList(2, 5).clear();
+        testList.subList(2, 5).clear();
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSubListChanges() {
+        List<String> expected = list.subList(2, 8);
+        List<String> actual = testList.subList(2, 8);
+        for (List<String> view : List.of(expected, actual)) {
+            view.add("a");
+            view.add(1, "b");
+            view.remove("four");
+            view.remove(0);
+            view.set(0, "c");
+            view.addAll(List.of("d", "e"));
+            view.removeIf("e"::equals);
+            view.retainAll(List.of("a", "c", "d", "five", "six", "seven"));
+            view.subList(1, 3).clear();
+        }
+        assertEquals(expected, actual);
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSubListSort() {
+        list.subList(2, 8).subList(1, 5).sort(null);
+        testList.subList(2, 8).subList(1, 5).sort(null);
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSubListOfChangedList() {
+        if (useListener) {
+            List<String> view = testList.subList(2, 5);
+            testList.add("ten");
+            assertThrows(ConcurrentModificationException.class, view::size);
+        }
+    }
+
+    @Test
+    public void testReversedSubListClear() {
+        list.reversed().subList(0, 3).clear();
+        testList.reversed().subList(0, 3).clear();
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSetSizeSmaller() {
+        list.setSize(3);
+        testList.setSize(3);
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testSetSizeNegative() {
+        assertThrows(ArrayIndexOutOfBoundsException.class, () -> testList.setSize(-1));
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertNoEvents();
+    }
+
+    @Test
+    public void testSequencedMethods() {
+        testList.addFirst("first");
+        testList.addLast("last");
+        assertEquals("first", testList.getFirst());
+        assertEquals("last", testList.getLast());
+        testList.reversed().addFirst("end");
+        testList.removeFirst();
+        testList.removeLast();
+        testList.reversed().removeFirst();
+        assertArrayEquals(list.toArray(), testList.toArray());
+        assertEventsDescribe(setUpList());
+    }
+
+    @Test
+    public void testCollectionsReverse() {
+        Collections.reverse(list);
+        Collections.reverse(testList);
+        assertArrayEquals(list.toArray(), testList.toArray());
+    }
+
+    private void clearEvents() {
+        if (useListener) {
+            testListLsn.events.clear();
+        }
+    }
+
+    /**
+     * Apply the events to the original elements, the result must be the current list.
+     */
+    private void assertEventsDescribe(List<String> original) {
+        if (useListener) {
+            List<Object> elements = new ArrayList<>(original);
+            for (CollectionChangeEvent event : testListLsn.events) {
+                Integer index = event.getIndex();
+                if (event.getChangeType() == CollectionChangeEvent.ADD) {
+                    if (event.isSet()) {
+                        elements.set(index, event.getNewValue());
+                    } else {
+                        elements.add(index == null ? elements.size() : index, event.getNewValue());
+                    }
+                } else if (!event.isSet()) {
+                    assertEquals(event.getNewValue(), elements.remove(index.intValue()));
+                } else {
+                    assertEquals(event.getNewValue(), elements.get(index));
+                }
+            }
+            assertEquals(new ArrayList<>(testList), elements);
+        }
     }
 
     private void assertNoEvents() {
