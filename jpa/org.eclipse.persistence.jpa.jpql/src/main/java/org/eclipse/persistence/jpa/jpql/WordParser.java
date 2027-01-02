@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2006, 2022 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
- * Copyright (c) 2024 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2024, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -783,6 +783,18 @@ public final class WordParser {
 
             if (c1 == c2) {
                 continue;
+            }
+
+            // Two ASCII characters, the first one is not a whitespace: they can only be the same letter
+            // with a different case
+            if (c1 > ' ' && c1 < 128 && c2 < 128) {
+                int lowercase = c1 | 0x20;
+
+                if (lowercase == (c2 | 0x20) && lowercase >= 'a' && lowercase <= 'z') {
+                    continue;
+                }
+
+                return false;
             }
 
             // Handle testing

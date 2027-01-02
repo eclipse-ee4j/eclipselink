@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -1818,8 +1819,11 @@ public abstract class AbstractGrammarValidator extends AbstractValidator {
         // checked by parsing it as a double - the value may be larger than a double can hold, and
         // the exactness of a BigDecimal is the reason for writing one in the first place - so the
         // shape of the literal is matched instead
-        if (ExpressionTools.BIG_INTEGER_REGEXP.matcher(text).matches() ||
-            ExpressionTools.BIG_DECIMAL_REGEXP.matcher(text).matches()) {
+        // Only a literal with the last letter of the suffix is worth matching
+        char last = text.isEmpty() ? ' ' : text.charAt(text.length() - 1);
+
+        if ((last == 'i' || last == 'I') && ExpressionTools.BIG_INTEGER_REGEXP.matcher(text).matches() ||
+            (last == 'd' || last == 'D') && ExpressionTools.BIG_DECIMAL_REGEXP.matcher(text).matches()) {
             return true;
         }
 

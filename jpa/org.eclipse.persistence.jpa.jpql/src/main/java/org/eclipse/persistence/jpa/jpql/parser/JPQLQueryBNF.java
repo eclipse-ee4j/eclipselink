@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -132,6 +133,12 @@ public abstract class JPQLQueryBNF {
     private boolean handleSubExpression;
 
     /**
+     * The unique identifiers of this BNF and of all the BNFs which are part of it, without the children
+     * of compound BNFs. They are collected once, when they are needed.
+     */
+    private Set<String> includedBNFIds;
+
+    /**
      * The unique identifier of this BNF rule.
      */
     private String id;
@@ -167,6 +174,14 @@ public abstract class JPQLQueryBNF {
                 return !queryBNF.isCompound();
             }
         };
+    }
+
+    private void addIncludedBNFIds(Set<String> queryBNFIds) {
+        if (queryBNFIds.add(getId()) && !isCompound()) {
+            for (JPQLQueryBNF queryBNF : nonCompoundChildren()) {
+                queryBNF.addIncludedBNFIds(queryBNFIds);
+            }
+        }
     }
 
     /**
@@ -555,6 +570,31 @@ public abstract class JPQLQueryBNF {
 
         this.id = id;
         initialize();
+    }
+
+    /**
+     * Determines whether the BNF with the given unique identifier is this one or is part of it. The
+     * children of a compound BNF are not part of it. The identifiers are collected by the first call,
+     * a child which is registered later and a later change of {@link #isCompound()} are not noticed.
+     *
+     * @param queryBNFId The unique identifier of the BNF to look for, not <code>null</code>
+     * @return <code>true</code> if the BNF is this one or is part of it; <code>false</code> otherwise
+     * @since 6.0
+     */
+    public final boolean includes(String queryBNFId) {
+
+        Set<String> ids = includedBNFIds;
+
+        // No need to synchronize, every thread collects the same identifiers
+        // and an immutable set is safely published without it
+        if (ids == null) {
+            ids = new HashSet<>();
+            addIncludedBNFIds(ids);
+            ids = Set.copyOf(ids);
+            includedBNFIds = ids;
+        }
+
+        return ids.contains(queryBNFId);
     }
 
     /**

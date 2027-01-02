@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -250,6 +251,13 @@ public final class ExpressionTools {
      * @return <code>true</code> if the given character is either whitespace or non-breaking space; <code>false</code> otherwise
      */
     public static boolean isWhiteSpace(char character) {
+        // The ASCII characters are the most frequent ones
+        if (character < 128) {
+            return character == ' ' ||
+                   (character >= '\t' && character <= '\r') ||
+                   (character >= 0x1C && character <= 0x1F);
+        }
+
         return Character.isWhitespace(character) ||
                Character.isSpaceChar(character);
     }

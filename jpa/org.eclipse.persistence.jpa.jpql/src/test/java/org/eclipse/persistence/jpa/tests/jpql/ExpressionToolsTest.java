@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2021 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -965,5 +966,17 @@ public final class ExpressionToolsTest {
         String text = "'''s version''";
         String result = ExpressionTools.unquote(text);
         assertEquals("'s version'", result);
+    }
+
+    @Test
+    public void testIsWhiteSpace() {
+        for (int value = Character.MIN_VALUE; value <= Character.MAX_VALUE; value++) {
+            char character = (char) value;
+            assertEquals(
+                "Character " + value,
+                Character.isWhitespace(character) || Character.isSpaceChar(character),
+                ExpressionTools.isWhiteSpace(character)
+            );
+        }
     }
 }

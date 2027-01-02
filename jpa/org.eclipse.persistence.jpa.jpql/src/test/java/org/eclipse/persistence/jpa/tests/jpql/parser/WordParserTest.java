@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2020 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -1555,5 +1556,28 @@ public final class WordParserTest {
         CharSequence  word = wordParser.word();
         assertEquals("'value'", word);
         assertSame(WordType.STRING_LITERAL, wordParser.getWordType());
+    }
+
+    @Test
+    public void testStartsWithIdentifier_Case() {
+        assertTrue(new WordParser("gRoUp By e.name").startsWithIdentifier(Expression.GROUP_BY));
+        assertTrue(new WordParser("group \t\n by e.name").startsWithIdentifier(Expression.GROUP_BY));
+        assertFalse(new WordParser("group_by e.name").startsWithIdentifier(Expression.GROUP_BY));
+        assertFalse(new WordParser("groups by e.name").startsWithIdentifier(Expression.GROUP_BY));
+    }
+
+    @Test
+    public void testStartsWithIdentifier_NotALetter() {
+        // The characters differ from the letters of the identifier only by the bit of the case
+        assertFalse(new WordParser("@").startsWithIdentifier("`"));
+        assertFalse(new WordParser("[").startsWithIdentifier("{"));
+        assertFalse(new WordParser("IS\u0000NULL").startsWithIdentifier("IS NULL"));
+    }
+
+    @Test
+    public void testStartsWithIdentifier_NotASCII() {
+        // The non-breaking space is a whitespace, and S is the uppercase letter of the long s
+        assertTrue(new WordParser("group\u00A0by e.name").startsWithIdentifier(Expression.GROUP_BY));
+        assertTrue(new WordParser("\u017Felect e").startsWithIdentifier(Expression.SELECT));
     }
 }

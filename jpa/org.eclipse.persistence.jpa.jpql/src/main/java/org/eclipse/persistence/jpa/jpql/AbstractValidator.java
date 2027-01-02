@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2006, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -886,7 +887,7 @@ public abstract class AbstractValidator extends AnonymousExpressionVisitor {
         }
 
         private void allJPQLQueryBNFs(Set<String> queryBNFIds, JPQLQueryBNF queryBNF) {
-            if (queryBNFIds.add(queryBNF.getId()) && (bypassCompound || !queryBNF.isCompound())) {
+            if (queryBNFIds.add(queryBNF.getId())) {
                 for (JPQLQueryBNF childQueryBNF : queryBNF.nonCompoundChildren()) {
                     allJPQLQueryBNFs(queryBNFIds, childQueryBNF);
                 }
@@ -940,10 +941,13 @@ public abstract class AbstractValidator extends AnonymousExpressionVisitor {
             }
             // Retrieve all the children from the "root" JPQLQueryBNF and
             // check if the BNF to validate is one of those children
-            else {
+            else if (bypassCompound) {
                 Set<String> allQueryBNFIds = new HashSet<>();
                 allJPQLQueryBNFs(allQueryBNFIds, this.queryBNF);
                 valid = allQueryBNFIds.contains(queryBNF.getId());
+            }
+            else {
+                valid = this.queryBNF.includes(queryBNF.getId());
             }
         }
 
