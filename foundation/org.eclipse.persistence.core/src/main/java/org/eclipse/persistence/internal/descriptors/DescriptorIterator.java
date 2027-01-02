@@ -280,10 +280,11 @@ public abstract class DescriptorIterator {
         }
 
         //Extended condition to allow to detach entities in the lazy loaded collections but without instantiation
-        //and basic check to avoid StackOverflowError in cyclic detach
+        //and basic check to avoid StackOverflowError in cyclic detach. The size is checked first, because hashCode()
+        //of the container reads it.
         if (shouldIterateOverUninstantiatedIndirectionObjects() ||
             (shouldIterateOverIndirectionObjects() && container.isInstantiated()) ||
-            (isForDetach() && !getVisitedMappings().containsKey(mapping.hashCode() + container.hashCode()) && getVisitedMappings().size() < 100)) {
+            (isForDetach() && getVisitedMappings().size() < 100 && !getVisitedMappings().containsKey(mapping.hashCode() + container.hashCode()))) {
             // force instantiation only if specified
             if (isForDetach()) {
                 getVisitedMappings().put(mapping.hashCode() + container.hashCode(), mapping);
