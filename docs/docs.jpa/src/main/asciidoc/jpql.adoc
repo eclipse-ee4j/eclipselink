@@ -16,6 +16,8 @@
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
 
     Contributors:
+        Doug Clarke - added AS OF, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
         Doug Clarke - added CONNECT BY, written with assistance from
         Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
@@ -66,6 +68,7 @@ operations that would not be possible in standard JPQL:
 
 === EclipseLink Query Language
 
+* link:#asof[AS OF]
 * link:#cast[CAST]
 * link:#connectby[CONNECT BY]
 * link:#except[EXCEPT]
@@ -76,6 +79,54 @@ operations that would not be possible in standard JPQL:
 * link:#table[TABLE]
 * link:#treat[TREAT]
 * link:#union[UNION]
+
+[[asof]][[ELJPQLASOF]]
+
+'''''
+
+=== AS OF
+
+Use `AS OF` to read entities and values as they were at a past time.
+
+*Usage*
+
+`AS OF` follows the `FROM` clause and applies to every entity in the
+`FROM` clause and its joins:
+
+[source,oac_no_warn]
+----
+SELECT ... FROM ... AS OF [TIMESTAMP | SCN] expression [WHERE ...]
+----
+
+* `AS OF expression` and `AS OF TIMESTAMP expression` read as of a time.
+Pass the time as a parameter (a `java.sql.Timestamp`, `java.util.Date`
+or `java.time.LocalDateTime`).
+* `AS OF SCN expression` reads as of an Oracle system change number.
+
+The entities must have a `HistoryPolicy`, or the database must be an
+Oracle Database with Flashback enabled. Results are not managed and are
+not put in the shared cache. Relationships of the results that are not
+fetched with `JOIN FETCH` are loaded with their current data.
+
+*Examples*
+
+*_Example Using AS OF EQL_*
+
+[source,oac_no_warn]
+----
+SELECT e FROM Employee e AS OF :time WHERE e.id = :id
+SELECT e.name, p.number FROM Employee e JOIN e.phones p AS OF :time
+SELECT e FROM Employee e JOIN FETCH e.address a AS OF :time WHERE e.id = :id
+SELECT e FROM Employee e AS OF SCN :scn
+----
+
+*See Also*
+
+For more information, see:
+
+* xref:{relativedir}/queryhints.adoc#historyasof["history.as-of"]
+* "Tracking Changes and Querying History" in _Solutions Guide for
+EclipseLink_
 
 [[cast]][[TLJPA606]]
 

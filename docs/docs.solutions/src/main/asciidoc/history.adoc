@@ -1,0 +1,83 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+///////////////////////////////////////////////////////////////////////////////
+[[HISTORY]]
+== Tracking Changes and Querying History
+
+With EclipseLink, you can keep every version of your entities in
+history tables and read your data as it was at any past time. EclipseLink
+writes the history rows for you as part of each transaction, and
+queries, relationships and whole object graphs can be read as of a past
+time on any supported database.
+
+This chapter includes the following sections:
+
+* xref:{relativedir}/history001.adoc#HISTORY001[Introduction to the Solution]
+* xref:{relativedir}/history002.adoc#HISTORY002[Configuring History]
+* xref:{relativedir}/history003.adoc#HISTORY003[How History Is Written]
+* xref:{relativedir}/history004.adoc#HISTORY004[Querying the Past]
+* xref:{relativedir}/history005.adoc#HISTORY005[Working with Versions and Auditing Changes]
+* xref:{relativedir}/history006.adoc#HISTORY006[Limitations and Additional Resources]
+
+*Use Cases*
+
+History serves two related needs, without the application writing the
+history itself:
+
+* *Temporal data.* The application reads its data as it was at a past
+time: a report or decision that must be repeatable, a whole object
+graph as it stood on a given date, the list of an entity's versions, or
+an earlier state to show or restore.
+* *Auditing.* The application keeps a record of what changed: every
+insert, update and delete, when it happened, and which changes were
+made together in one transaction. Comparing a version with the one
+before it shows what changed in it.
+
+*Solution*
+
+Create a history table for each table to track, and give the entities
+an EclipseLink `HistoryPolicy`. EclipseLink then records every insert,
+update and delete in the history tables, and you read past states with
+a historical session, which reads a whole object graph as of one time,
+or for a single query with the JPQL `AS OF` clause or the
+`eclipselink.history.as-of` query hint.
+
+*Components*
+
+* EclipseLink 6.0 or later. History is available in earlier releases;
+the differences are noted in
+xref:{relativedir}/history003.adoc#HISTORY003[How History Is Written].
+* Any supported JDBC database. On Oracle Database, you can also read
+past data with Oracle Flashback, without history tables.
+
+//Introduction to the Solution
+include::{rootdir}/history001.adoc[]
+
+//Configuring History
+include::{rootdir}/history002.adoc[]
+
+//How History Is Written
+include::{rootdir}/history003.adoc[]
+
+//Querying the Past
+include::{rootdir}/history004.adoc[]
+
+//Working with Versions
+include::{rootdir}/history005.adoc[]
+
+//Limitations and Additional Resources
+include::{rootdir}/history006.adoc[]

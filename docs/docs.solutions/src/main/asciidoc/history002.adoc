@@ -1,0 +1,305 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+///////////////////////////////////////////////////////////////////////////////
+[[HISTORY002]]
+=== Configuring History
+
+Configuring history takes four tasks:
+
+* link:#HISTORY002A[Task 1: Create the History Tables]
+* link:#HISTORY002B[Task 2: Add a HistoryPolicy]
+* link:#HISTORY002C[Task 3: Choose the Clock]
+* link:#HISTORY002D[Task 4: Copy the Existing Rows]
+
+WARNING: When history is turned on for tables that already hold rows,
+a historical session or an `AS OF` query finds no version of a row that
+no transaction has changed since then, so it returns partial object
+graphs: an employee that changed is read, but its unchanged department
+or project links are missing. EclipseLink fills a row's history only
+when the row changes (see
+xref:{relativedir}/history003.adoc#HISTORY003B[Rows Without a Version]).
+To read whole graphs, copy the existing rows into the history tables,
+as described in link:#HISTORY002D[Task 4: Copy the Existing Rows].
+An option to read such rows from the current tables
+is planned in https://github.com/eclipse-ee4j/eclipselink/issues/3554[issue 3554],
+and copy statements for each platform in
+https://github.com/eclipse-ee4j/eclipselink/issues/3555[issue 3555].
+
+The examples in this chapter use the following entities. `Employee`
+is the root of a joined inheritance hierarchy with `Manager`, and has a
+one-to-one `Address`, a one-to-many `Phone` list, an element collection
+of nicknames and a many-to-many `Project` set.
+
+[source,java]
+----
+@Entity
+@Table(name = "EMPLOYEE")
+@Inheritance(strategy = InheritanceType.JOINED)
+@DiscriminatorColumn(name = "EMP_TYPE")
+public class Employee {
+    @Id
+    private long id;
+    private String name;
+    private long salary;
+    @Version
+    private int version;
+
+    @OneToOne(cascade = CascadeType.ALL)
+    @JoinColumn(name = "ADDR_ID")
+    private Address address;
+
+    @OneToMany(mappedBy = "owner", cascade = CascadeType.ALL, orphanRemoval = true)
+    private List<Phone> phones = new ArrayList<>();
+
+    @ElementCollection
+    @CollectionTable(name = "EMP_NICKNAME", joinColumns = @JoinColumn(name = "EMP_ID"))
+    @Column(name = "NICKNAME")
+    private Set<String> nicknames = new HashSet<>();
+
+    @ManyToMany
+    @JoinTable(name = "EMP_PROJ",
+        joinColumns = @JoinColumn(name = "EMP_ID"),
+        inverseJoinColumns = @JoinColumn(name = "PROJ_ID"))
+    private Set<Project> projects = new HashSet<>();
+    ...
+}
+
+@Entity
+@Table(name = "MANAGER")
+public class Manager extends Employee {
+    private long bonus;
+    ...
+}
+----
+
+[[HISTORY002A]]
+
+==== Task 1: Create the History Tables
+
+Each history table has every column of the table it mirrors, with the
+same types, plus a start column and an end column. Make the primary key
+the primary key of the mirrored table plus the start column, so a row
+can have many versions. Do not copy the foreign keys or unique
+constraints of the mirrored table: a history row can refer to a row
+that has since been deleted, and many versions share the same values.
+
+[source,sql]
+----
+CREATE TABLE EMPLOYEE_HIST (
+    ID BIGINT NOT NULL, EMP_TYPE VARCHAR(31), NAME VARCHAR(255),
+    SALARY BIGINT, VERSION INTEGER, ADDR_ID BIGINT,
+    ROW_START TIMESTAMP(6) NOT NULL, ROW_END TIMESTAMP(6),
+    PRIMARY KEY (ID, ROW_START))
+CREATE TABLE MANAGER_HIST (
+    ID BIGINT NOT NULL, BONUS BIGINT,
+    ROW_START TIMESTAMP(6) NOT NULL, ROW_END TIMESTAMP(6),
+    PRIMARY KEY (ID, ROW_START))
+CREATE TABLE EMP_PROJ_HIST (
+    EMP_ID BIGINT NOT NULL, PROJ_ID BIGINT NOT NULL,
+    ROW_START TIMESTAMP(6) NOT NULL, ROW_END TIMESTAMP(6),
+    PRIMARY KEY (EMP_ID, PROJ_ID, ROW_START))
+CREATE TABLE EMP_NICKNAME_HIST (
+    EMP_ID BIGINT NOT NULL, NICKNAME VARCHAR(255) NOT NULL,
+    ROW_START TIMESTAMP(6) NOT NULL, ROW_END TIMESTAMP(6),
+    PRIMARY KEY (EMP_ID, NICKNAME, ROW_START))
+----
+
+`ADDRESS_HIST`, `PHONE_HIST` and `PROJECT_HIST` follow the same
+pattern.
+
+Use a timestamp type that keeps fractions of a second, such as
+`TIMESTAMP(6)`, `DATETIME(6)` on MySQL, or `DATETIME2` on SQL Server.
+With whole seconds, two transactions that change the same row within
+one second give it the same start, and the second one fails on the
+primary key. Changes within one transaction are not affected, as they
+share one version.
+
+EclipseLink schema generation does not create history tables. Create
+them with your database migration tool, or add them to the schema
+generation scripts of the persistence unit:
+
+[source,xml]
+----
+<property name="jakarta.persistence.schema-generation.database.action" value="drop-and-create"/>
+<property name="jakarta.persistence.schema-generation.create-source" value="metadata-then-script"/>
+<property name="jakarta.persistence.schema-generation.create-script-source" value="META-INF/history-create.sql"/>
+<property name="jakarta.persistence.schema-generation.drop-source" value="script-then-metadata"/>
+<property name="jakarta.persistence.schema-generation.drop-script-source" value="META-INF/history-drop.sql"/>
+----
+
+[[HISTORY002B]]
+
+==== Task 2: Add a HistoryPolicy
+
+There is no annotation or `eclipselink-orm.xml` element for history;
+add the policy in a session or descriptor customizer. A
+`HistoryPolicy` names the history table for each table, and the start
+and end columns.
+
+* `addHistoryTableName(tableName, historyTableName)` names the history
+table of one table. Add one for each table of the entity, including
+secondary tables and, for a subclass with joined inheritance, the
+subclass table.
+* `addStartFieldName` and `addEndFieldName` name the start and end
+columns. Use the same start and end column names in every history
+table of the policy.
+* Set the policy on the entity's descriptor with `setHistoryPolicy`.
+A subclass without a policy of its own uses its parent's. With joined
+inheritance, the subclass table has history only if the parent's policy
+also names its history table, for example
+`addHistoryTableName("MANAGER", "MANAGER_HIST")` on the `Employee`
+policy; otherwise EclipseLink logs a warning when the persistence unit
+is deployed, and the subclass table has no history. A subclass can
+instead have its own policy that names the history tables of the parent
+tables and of the subclass table.
+* For a many-to-many or one-to-many relationship with a join table, or
+an element collection of basic values, set a separate policy on the
+mapping (`ManyToManyMapping` or `DirectCollectionMapping`) with the name
+of the history table of its join or collection table.
+
+The following session customizer adds history to the example entities.
+Register it with the `eclipselink.session.customizer` persistence unit
+property.
+
+[source,java]
+----
+import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.history.HistoryPolicy;
+import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
+import org.eclipse.persistence.mappings.ManyToManyMapping;
+import org.eclipse.persistence.sessions.Session;
+import org.eclipse.persistence.sessions.SessionCustomizer;
+
+public class HistoryCustomizer implements SessionCustomizer {
+
+    private static final Set<Class<?>> AUDITED =
+        Set.of(Employee.class, Manager.class, Address.class, Phone.class, Project.class);
+
+    @Override
+    public void customize(Session session) {
+        for (ClassDescriptor descriptor : session.getDescriptors().values()) {
+            if (!AUDITED.contains(descriptor.getJavaClass())) {
+                continue;
+            }
+            HistoryPolicy policy = newPolicy();
+            for (String table : descriptor.getTableNames()) {
+                policy.addHistoryTableName(table, table + "_HIST");
+            }
+            descriptor.setHistoryPolicy(policy);
+
+            for (DatabaseMapping mapping : descriptor.getMappings()) {
+                if (mapping instanceof ManyToManyMapping m2m && !m2m.isReadOnly()) {
+                    HistoryPolicy joinTablePolicy = newPolicy();
+                    joinTablePolicy.addHistoryTableName(m2m.getRelationTableName() + "_HIST");
+                    m2m.setHistoryPolicy(joinTablePolicy);
+                } else if (mapping instanceof DirectCollectionMapping collection) {
+                    HistoryPolicy collectionPolicy = newPolicy();
+                    collectionPolicy.addHistoryTableName(collection.getReferenceTableName() + "_HIST");
+                    collection.setHistoryPolicy(collectionPolicy);
+                }
+            }
+        }
+    }
+
+    private static HistoryPolicy newPolicy() {
+        HistoryPolicy policy = new HistoryPolicy();
+        policy.addStartFieldName("ROW_START");
+        policy.addEndFieldName("ROW_END");
+        return policy;
+    }
+}
+----
+
+Set the policy of a bidirectional many-to-many relationship on the
+owning side only (the side that is not read-only), because that is the
+side that writes the join table.
+
+To add history to one entity only, use a descriptor customizer
+(`@Customizer`) that calls the same methods on that entity's descriptor.
+
+If the history tables are written by the database itself, for example
+by triggers, call `policy.setShouldHandleWrites(false)`. EclipseLink then
+uses the policy for queries only and writes nothing to the history
+tables. The triggers must keep the start and end columns in the form
+described in
+xref:{relativedir}/history001.adoc#HISTORY001[Introduction to the Solution].
+
+[[HISTORY002C]]
+
+==== Task 3: Choose the Clock
+
+The start and end times come from one of two clocks:
+
+* *Local time* (the default, `policy.useLocalTime()`): the clock of the
+application's JVM.
+* *Database time* (`policy.useDatabaseTime()`): the clock of the
+database server, read with a query when the transaction writes its first
+history row.
+
+Use database time when several application servers write the same
+data, so that their clock differences cannot put versions out of order.
+Use local time to avoid the query, when one application writes the data
+or the servers' clocks are synchronized.
+
+Use the same clock for every policy of a persistence unit. A transaction
+reads its time from the clock of the first policy that writes a history
+row in it, and uses that time for all its history rows; when some
+policies use local time and others database time, EclipseLink logs a
+warning when the persistence unit is deployed.
+
+With database time, the time query is the platform's history time
+query, which returns the current time with fractions of a second:
+`clock_timestamp()` on PostgreSQL, `NOW(6)` on MySQL and MariaDB,
+`SYSTIMESTAMP` on Oracle and `SYSDATETIME()` on SQL Server. Other
+platforms use their timestamp query. A custom platform can set its own
+with `setHistoryTimeQuery`.
+
+The times are written to the history columns as `TIMESTAMP` values
+without a time zone. Run the application and the database in the same
+time zone, preferably UTC, and give `AS OF` times in that time zone.
+
+[[HISTORY002D]]
+
+==== Task 4: Copy the Existing Rows
+
+When history is turned on for tables that already hold data, copy their
+rows into the history tables once, as open versions, before the
+application changes them. Copy every table that has a history table:
+entity tables, secondary tables, and join and collection tables.
+
+[source,sql]
+----
+INSERT INTO EMPLOYEE_HIST (ID, NAME, SALARY, EMP_TYPE, VERSION, ADDR_ID, ROW_START)
+    SELECT ID, NAME, SALARY, EMP_TYPE, VERSION, ADDR_ID, CURRENT_TIMESTAMP FROM EMPLOYEE;
+INSERT INTO EMP_PROJ_HIST (EMP_ID, PROJ_ID, ROW_START)
+    SELECT EMP_ID, PROJ_ID, CURRENT_TIMESTAMP FROM EMP_PROJ;
+-- and so on for MANAGER, ADDRESS, PHONE, PROJECT and EMP_NICKNAME
+----
+
+Run the copy while nothing writes to the tables, with a start in the
+past of every time the application will read, and in the time zone
+the history columns use (see
+link:#HISTORY002C[Task 3: Choose the Clock]). The end stays `NULL`.
+
+Without the copy, a historical session or an `AS OF` query sees only
+the rows that EclipseLink has changed since history was turned on: an
+employee that changed is read, but its department, or a project link
+that did not change, is missing, at every time. EclipseLink writes the
+version a changed row is missing (see
+xref:{relativedir}/history003.adoc#HISTORY003B[Rows Without a Version]),
+but it does not write versions for rows that no transaction changes.

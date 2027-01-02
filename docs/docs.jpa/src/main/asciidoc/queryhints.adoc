@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022, 2023 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,10 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - corrected the history.as-of hints, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -1482,8 +1487,8 @@ For more information, see:
 
 === history.as-of
 
-Configures the query to read the state of the objects as of a point in
-time.
+Use `eclipselink.history.as-of` to read the query's results as they were
+at a past time.
 
 To read many queries as of one time, use a historical session instead:
 every query it runs is read as of its time, and the time of the session
@@ -1534,13 +1539,21 @@ so changing one after setting the hint changes nothing.
 
 The query reads the history tables of classes with a `HistoryPolicy`,
 or uses Oracle Flashback (`AS OF TIMESTAMP`) when no class of the
-persistence unit has a `HistoryPolicy`. The query must also set
-`eclipselink.maintain-cache` to `false`, as the objects it reads are not
-those of the current time.
+persistence unit has a `HistoryPolicy`. The query's entities, and the
+tables it joins, are read as they were at the given time. The query must
+not put its results in the shared cache: also set
+link:#maintaincache[`maintain-cache`] to `false`, or the query fails with
+error 6101. The results are not managed.
 
-NOTE: This query hint requires a class with historical support or when using
+Relationships of the results are read with their current data, unless
+link:#refreshcascade[`refresh.cascade`] is set to `CascadeAllParts`;
+then they are read as of the same time too.
+
+NOTE: This query hint requires an entity with a `HistoryPolicy`, or
 Oracle Flashback.
 
+To give the time in the JPQL text instead, use the JPQL `AS OF` clause
+(see xref:{relativedir}/jpql.adoc#asof["AS OF"]).
 
 [[sthref585]]
 
@@ -1554,9 +1567,16 @@ link:#CHDGCFEI[Example 4-23] shows how to use this hint in a JPA query.
 
 [source,oac_no_warn]
 ----
+import java.time.Instant;
+
+import org.eclipse.persistence.config.CascadePolicy;
+import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
-query.setHint(QueryHints.MAINTAIN_CACHE, "false");
+
 query.setHint(QueryHints.AS_OF, Instant.parse("2012-10-15T11:21:18.2Z"));
+query.setHint(QueryHints.MAINTAIN_CACHE, HintValues.FALSE);
+// optional: read relationships as of the same time
+query.setHint(QueryHints.REFRESH_CASCADE, CascadePolicy.CascadeAllParts);
 // later, the same query as of now
 query.setHint(QueryHints.AS_OF, null);
 ----
@@ -1570,8 +1590,14 @@ link:#CHDIEAIC[Example 4-24] shows how to use this hint with the
 
 [source,oac_no_warn]
 ----
+import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
-@QueryHint(name=QueryHints.AS_OF, value="2012/10/15 11:21:18.2");
+
+@NamedQuery(name = "Employee.asOfYearEnd", query = "SELECT e FROM Employee e",
+    hints = {
+        @QueryHint(name = QueryHints.AS_OF, value = "2012/12/31 23:59:59.0"),
+        @QueryHint(name = QueryHints.MAINTAIN_CACHE, value = HintValues.FALSE)
+    })
 ----
 
 [[sthref586]]
@@ -1581,6 +1607,9 @@ import org.eclipse.persistence.config.QueryHints;
 For more information, see:
 
 * link:#historyasofscn["history.as-of.scn"]
+* xref:{relativedir}/jpql.adoc#asof["AS OF"]
+* "Tracking Changes and Querying History" in _Solutions Guide for
+EclipseLink_
 * "Using Oracle Flashback Technology" in _Oracle Database Advanced
 Application Developer's Guide_
 
@@ -1617,9 +1646,11 @@ Any other value throws a `QueryException`, and the query keeps the `AS OF` it ha
 
 *Usage*
 
+As with link:#historyasof[`history.as-of`], also set
+link:#maintaincache[`maintain-cache`] to `false`.
+
 NOTE: This query hint requires Oracle Flashback support, so no class of
-the persistence unit may have a `HistoryPolicy`. The query must also set
-`eclipselink.maintain-cache` to `false`.
+the persistence unit may have a `HistoryPolicy`.
 
 [[sthref590]]
 
@@ -1633,9 +1664,11 @@ link:#CHDGAJAB[Example 4-25] shows how to use this hint in a JPA query.
 
 [source,oac_no_warn]
 ----
+import org.eclipse.persistence.config.HintValues;
 import org.eclipse.persistence.config.QueryHints;
-query.setHint(QueryHints.MAINTAIN_CACHE, "false");
+
 query.setHint(QueryHints.AS_OF_SCN, 3000000000L);
+query.setHint(QueryHints.MAINTAIN_CACHE, HintValues.FALSE);
 ----
 
 link:#CHDIHCFG[Example 4-26] shows how to use this hint with the
@@ -1648,7 +1681,8 @@ link:#CHDIHCFG[Example 4-26] shows how to use this hint with the
 [source,oac_no_warn]
 ----
 import org.eclipse.persistence.config.QueryHints;
-@QueryHint(name=QueryHints.AS_OF_SCN, value="3");
+
+@QueryHint(name = QueryHints.AS_OF_SCN, value = "3")
 ----
 
 [[sthref591]]
