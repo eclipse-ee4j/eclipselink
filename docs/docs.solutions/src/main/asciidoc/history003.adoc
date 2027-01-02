@@ -1,0 +1,254 @@
+///////////////////////////////////////////////////////////////////////////////
+
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+
+    This program and the accompanying materials are made available under the
+    terms of the Eclipse Public License v. 2.0, which is available at
+    http://www.eclipse.org/legal/epl-2.0.
+
+    This Source Code may also be made available under the following Secondary
+    Licenses when the conditions for such availability set forth in the
+    Eclipse Public License v. 2.0 are satisfied: GNU General Public License,
+    version 2 with the GNU Classpath Exception, which is available at
+    https://www.gnu.org/software/classpath/license.html.
+
+    SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+///////////////////////////////////////////////////////////////////////////////
+[[HISTORY003]]
+=== How History Is Written
+
+EclipseLink writes the history rows in the same transaction as the
+change, right after the statement on the mirrored table:
+
+* *Insert.* A history row is inserted with the new values, the
+transaction's time as its start, and a `NULL` end.
+* *Update.* For each table whose columns changed, the open history row
+(end `NULL`) gets the transaction's time as its end, and a new row with
+the new values starts at that time. A table whose columns did not change
+gets no new version. With `@Version` or other columns of the root table
+that change on every update, the root table gets a new version on every
+update.
+* *Delete.* The open history row gets the transaction's time as its
+end. History rows of earlier transactions are never deleted; a row
+inserted and deleted by the same transaction leaves no history row, as
+it was never current for another transaction.
+* *Join and collection tables.* Adding an element inserts a history row;
+removing one end-dates its open row. An element added and removed in the
+same transaction leaves no history row.
+
+Because a version ends exactly when the next one starts, a query as of
+any time finds exactly one version of a row that existed at that time.
+
+[[HISTORY003A]]
+
+==== One Time for Each Transaction
+
+Every history row that a transaction writes, in every table, uses the
+same time. EclipseLink reads the time once, from the clock chosen with
+`useLocalTime()` or `useDatabaseTime()`, just before the transaction
+writes its first history row, and uses it until the transaction commits
+or rolls back. A query as of a time therefore sees either all of a
+transaction's changes or none of them: an order is never seen without
+some of its lines.
+
+The time is read after the statement that precedes the first history
+row has run, so when that statement waited for a row lock held by
+another transaction, the recorded time is after the lock was released.
+With database time on PostgreSQL, EclipseLink reads `clock_timestamp()`,
+the actual time, rather than `now()`, which is the time the transaction
+started.
+
+When a transaction changes the same row in two flushes, the second
+flush updates the version that the first flush started, instead of
+ending it and starting another with the same time. No other transaction
+could have seen the replaced version.
+
+With batch writing, the statements that end a version are not batched,
+because EclipseLink needs their row count (see
+link:#HISTORY003B[Rows Without a Version]). History inserts are batched.
+
+NOTE: Releases before 6.0 read a new time for each history row (and,
+with database time, run one time query for each row), so the rows of one
+transaction can have different times; with database time on PostgreSQL
+the time is the start of the transaction, and a second flush that
+changes the same row fails on the history table's primary key. Bulk
+`UPDATE` and `DELETE` queries write no history before 6.0.
+
+The recorded time is the time the transaction wrote its history, which
+is shortly before it commits. A query as of a time between the two does
+not see the change until it is committed, and sees it afterwards. Keep
+the transactions that change audited data short, and do not depend on
+history times to order transactions that ran at the same moment on
+different servers.
+
+A transaction that writes its first history row early and commits late
+can find that another transaction changed a row after that time and
+committed first. Ending the other transaction's version with the
+earlier time would give a version that ends before it starts, and two
+versions of the row for the same period. EclipseLink therefore refuses
+the change: the flush or commit fails with an `OptimisticLockException`
+(error 5013), the transaction is rolled back, and the history tables
+stay as they were. Retry the transaction, as for any optimistic lock
+failure; it then gets a new time. The same applies to join and
+collection table rows that the other transaction inserted. To find
+this, EclipseLink reads, after ending a version, whether a version of
+the row that it just ended now ends before it starts: one indexed
+`SELECT` for each version it ends. The start and end columns are
+compared with each other, so a column that holds a coarser time than
+the clock gives does not cause a false refusal. A version that ended
+more than a second before the transaction's time, for example one
+written with inverted times before an upgrade, is not checked.
+
+A row can also be removed and added again: an entity's key used again,
+or a join table row or a basic value added back to a collection. When
+another transaction removed it after this transaction's time and
+committed first, the version this transaction would start would begin
+before the other version ends. EclipseLink refuses this too, with the
+same error: before starting the version, it reads whether a version of
+the row ends after the transaction's time, one indexed `SELECT` for
+each entity row inserted, each join or collection table row added, and
+each update of a row that has no open version. For an ordered
+collection of basic values (`@OrderColumn`) it also reads whether the
+value that held the same position ended after that time. A row that the
+same transaction removed, or a row of a source object whose rows the
+same transaction removed together, is not read again, as the new
+version starts exactly where the one it ended stops. With a history column that
+rounds the time up to a coarser step than the clock gives, a removal
+by another transaction less than one step earlier can be refused
+although it came first; the retry succeeds.
+
+On MySQL and MariaDB with `REPEATABLE READ` isolation, the default, a
+transaction reads the data as it was at its first read, so this check,
+like the transaction itself, does not see a removal that another
+transaction committed later, and the versions can overlap. Use
+`READ COMMITTED` isolation for transactions that change data with
+history, for example with
+`DatabaseLogin.setTransactionIsolation(DatabaseLogin.TRANSACTION_READ_COMMITTED)`
+in a session customizer. A check that locks the history rows it reads
+would see the removal, but would take gap locks that can make concurrent
+inserts wait or deadlock.
+
+With bind parameters turned off on SQL Server, a time is written into
+the SQL as a literal. A time with fractions finer than a millisecond,
+such as the database time read with `SYSDATETIME()`, is written as a
+`DATETIME2` value. A time in whole milliseconds, such as a local time,
+is written as an ODBC timestamp, which SQL Server reads as `DATETIME`,
+in steps of 1/300 of a second, so that it still equals the value of a
+`DATETIME` column. Such a time can compare before a `DATETIME2` time up
+to about 2 milliseconds earlier, so two transactions that close together can
+be ordered the wrong way. Use bind parameters, the default, to keep the
+full precision of the history columns.
+
+[[HISTORY003C]]
+
+==== Bulk Updates and Deletes
+
+A JPQL or Criteria bulk `UPDATE` or `DELETE` of a class with history
+writes its history too, as do `UpdateAllQuery` and `DeleteAllQuery` of
+the native API. EclipseLink first reads the primary keys of the rows
+the query selects, and reads and locks those rows in primary key order.
+Then it runs the query's own statements, with the query's condition, new
+values and parameters, for the locked rows only: their primary keys are
+added to the condition, up to 1,000 key values for each statement, or
+all of them in one statement if the query has a subquery. Subqueries of
+the query, of its own table included, therefore see the rows as they
+were before the query, as without history. Then it reads each row again
+and writes its history if the statements changed it:
+
+* For an update, it ends the open version of each table whose values
+changed and starts one with the new values, or updates the version in
+place when the same transaction started it.
+* For a delete, it ends the open versions of the row in every table of
+the class and its subclasses, and those of its join and collection
+table rows, of many-to-many and one-to-many join tables and of element
+collections of basic values and maps.
+* An update of the primary key ends the versions of the old key and
+starts versions for the new key.
+
+A row with no version gets the version it is missing (see
+link:#HISTORY003B[Rows Without a Version]). A version that another
+transaction started after this transaction's time is refused, as for any
+change (error 5013, see above).
+
+Because the statements change only the rows that were locked, a row that
+another transaction inserts after the keys are read is not changed, and
+a row that another transaction changes so that the query no longer
+selects it is left as that transaction wrote it. The history always
+matches the rows. On MariaDB 11.6 and later, whose snapshot isolation is
+on by default, a transaction that reads a row another transaction then
+changes cannot lock it, so the database refuses the query (error 1020,
+"Record has changed since last read") and the transaction must be
+retried.
+
+If the query runs outside a transaction, EclipseLink runs its statements
+and their history in a transaction of their own, so a statement that the
+database refuses, for example for a foreign key, leaves both the rows
+and the history as they were. In a transaction, a refused statement
+leaves the rows before it changed: roll the transaction back, as JPA
+does.
+
+When an object is changed in the same transaction as a bulk update of
+its class, its new version is read from the table, which holds the
+columns that the bulk update changed and that the object does not know
+about.
+
+A bulk query with custom SQL, a stored procedure or an SQL statement of
+its own changes rows that EclipseLink does not know, so it runs as it is
+and writes no history; a warning is logged once.
+
+So a bulk query of a class with history reads, locks and writes history
+for each row it changes, and runs its statements once for every 1,000
+rows (once in all for a query with a subquery); its cost grows with the number of rows, and it holds the locks of
+all of them until the transaction ends. For large changes, consider
+running them in smaller batches.
+
+[[HISTORY003B]]
+
+==== Rows Without a Version
+
+A row has no open version in its history table when it was written
+before history was turned on, or by native SQL. When
+EclipseLink updates or deletes such a row, ending its open version
+changes no history row. EclipseLink then writes the version the row is
+missing: the row's values before the transaction, with the
+transaction's time as its end. Later versions follow as usual.
+
+The start of that version is not known. It cannot be `NULL`, as it is
+part of the history table's primary key, so EclipseLink uses a fixed
+time, 1970-01-02 00:00:00 in the JVM's time zone by default, which the
+timestamp columns of every supported database accept. Set another with
+`HistoryPolicy.setUnknownStart`. A query as of a time before the first
+change therefore finds the row with the values it had before the
+change. EclipseLink logs a message the first time it writes a missing
+version for a policy.
+
+This keeps the history of a changed row whole when its rows were not
+copied into the history tables. It does not replace the copy described
+in
+xref:{relativedir}/history002.adoc#HISTORY002D[Task 4: Copy the Existing Rows]:
+rows that no transaction changes get no version, so they are not seen
+when the past is read.
+
+The previous values come from the unit of work: the original values of
+the changed attributes, and the deleted object. EclipseLink does not write
+a missing version when:
+
+* the row has closed versions but no open one, for example because
+history was turned off for a while; a missing version would overlap the
+versions the row has, so none is written;
+
+* the change is made outside a unit of work, for example with the
+native `Session.writeObject` of a session without a unit of work;
+EclipseLink logs a warning instead;
+* a join or collection table row is removed with all the other rows of
+its source object, for example when the source object is deleted,
+because the delete does not have the values of each row. This includes
+an ordered collection of basic values (`@OrderColumn`): when one value
+is removed, EclipseLink deletes the collection's rows and inserts the
+remaining ones again, so the removed value's version is missing unless
+the rows were copied into the history table.
+
+Columns that are only written on insert (`updatable = false`) keep the
+value they were inserted with in every version, as they do in the
+current table.

@@ -1,5 +1,6 @@
 ///////////////////////////////////////////////////////////////////////////////
 
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2022, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -13,6 +14,10 @@
     https://www.gnu.org/software/classpath/license.html.
 
     SPDX-License-Identifier: EPL-2.0 OR GPL-2.0 WITH Classpath-exception-2.0
+
+    Contributors:
+        Doug Clarke - replaced the history wiki link, written with assistance from
+        Claude Code (Anthropic), per the Eclipse Foundation generative AI policy.
 
 ///////////////////////////////////////////////////////////////////////////////
 
@@ -505,9 +510,9 @@ table.
 @AdditionalCriteria("this.endDate is null")
 ----
 
-NOTE: EclipseLink also provides specific history support, via `HistoryPolicy`
-. See Tracking Changes Using History Policy at
-`http://wiki.eclipse.org/EclipseLink/Examples/JPA/History`.
+NOTE: EclipseLink also keeps and queries history tables for you, with a
+`HistoryPolicy`. See "Tracking Changes and Querying History" in
+_Solutions Guide for EclipseLink_.
 
 [[CHDEGFBA]]
 
