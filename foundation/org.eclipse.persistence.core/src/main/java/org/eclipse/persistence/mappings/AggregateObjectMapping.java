@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -39,6 +39,7 @@ import org.eclipse.persistence.descriptors.changetracking.AttributeChangeTrackin
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.DeferredChangeDetectionPolicy;
+import org.eclipse.persistence.descriptors.changetracking.ObjectChangePolicy;
 import org.eclipse.persistence.descriptors.changetracking.ObjectChangeTrackingPolicy;
 import org.eclipse.persistence.descriptors.copying.CopyPolicy;
 import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
@@ -67,6 +68,7 @@ import org.eclipse.persistence.internal.sessions.MergeManager;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.internal.weaving.PersistenceWeavedChangeTracking;
 import org.eclipse.persistence.logging.SessionLog;
 import org.eclipse.persistence.mappings.converters.Converter;
 import org.eclipse.persistence.mappings.foundation.AbstractTransformationMapping;
@@ -1080,16 +1082,42 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
      * INTERNAL:
      * Cascade discover and persist new objects during commit.
      * <p>
-     * Record embeddables and class embeddables that contain or are contained in one. Other aggregates historically use
-     * {@link DatabaseMapping}'s no-op for this overload; walking them discovers
-     * orphanRemoval / private-owned targets that lack cascade PERSIST.
-     * Records still need the walk so a transient child of a record relationship
-     * without cascade persist is reported on flush.
+     * Records, and class embeddables that contain one or are contained in one, are walked like entities, so a new
+     * object in a relationship without cascade persist is reported. Other embeddables have never reported such an
+     * object, applications rely on it. Only their relationships with cascade persist are walked.
      */
     @Override
     public void cascadeDiscoverAndPersistUnregisteredNewObjects(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
         if (object instanceof Record || containsRecord(this)) {
             cascadeDiscoverAndPersistUnregisteredNewObjects(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, true, cascadeErrors);
+        } else {
+            discoverNewObjectsInCascadedMappings(object, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+        }
+    }
+
+    /**
+     * Discover new objects only in the relationships of the aggregate, and of its nested aggregates, that cascade persist.
+     */
+    private void discoverNewObjectsInCascadedMappings(Object object, Map newObjects, Map unregisteredExistingObjects, Map visitedObjects, UnitOfWorkImpl uow, Set cascadeErrors) {
+        Object aggregate = getAttributeValueFromObject(object);
+        if (aggregate == null) {
+            return;
+        }
+        ClassDescriptor descriptor = getReferenceDescriptor(aggregate, uow);
+        if (descriptor.getObjectBuilder().isSimple()) {
+            return;
+        }
+        FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        boolean isPartialObject = (fetchGroupManager != null) && fetchGroupManager.isPartialObject(aggregate);
+        for (DatabaseMapping mapping : descriptor.getObjectBuilder().getRelationshipMappings()) {
+            if (isPartialObject && !fetchGroupManager.isAttributeFetched(aggregate, mapping.getAttributeName())) {
+                continue;
+            }
+            if (mapping instanceof AggregateObjectMapping nestedMapping) {
+                nestedMapping.discoverNewObjectsInCascadedMappings(aggregate, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+            } else if (mapping instanceof ForeignReferenceMapping relationship && relationship.isCascadePersist()) {
+                mapping.cascadeDiscoverAndPersistUnregisteredNewObjects(aggregate, newObjects, unregisteredExistingObjects, visitedObjects, uow, cascadeErrors);
+            }
         }
     }
 
@@ -2057,6 +2085,11 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             } else if (getDescriptor().getObjectChangePolicy().getClass().equals(ObjectChangeTrackingPolicy.class)
                     && getReferenceDescriptor().getObjectChangePolicy().getClass().equals(AttributeChangeTrackingPolicy.class)) {
                 getReferenceDescriptor().setObjectChangePolicy(new ObjectChangeTrackingPolicy());
+            } else if (getDescriptor().getObjectChangePolicy().isAttributeChangeTrackingPolicy()) {
+                trackAttributes(getReferenceDescriptor(), session);
+                if (getReferenceDescriptor().hasInheritance()) {
+                    getReferenceDescriptor().getInheritancePolicy().getAllChildDescriptors().forEach(child -> trackAttributes(child, session));
+                }
             }
 
             //need to set the primary key classification as the mappings for the pk fields might not be available
@@ -2066,6 +2099,19 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
             }
 
             getReferenceDescriptor().postInitialize(session);
+        }
+    }
+
+    /**
+     * The owner tracks its attributes and is not compared, so it needs the changed attributes of the aggregate, too.
+     * Knowing that something has changed is not enough, and nothing would start a comparison of the aggregate.
+     */
+    private static void trackAttributes(ClassDescriptor aggregate, AbstractSession session) {
+        ObjectChangePolicy policy = aggregate.getObjectChangePolicy();
+        if (policy.getClass().equals(ObjectChangeTrackingPolicy.class) || policy.getClass().equals(DeferredChangeDetectionPolicy.class)
+                && List.of(aggregate.getJavaClass().getInterfaces()).contains(PersistenceWeavedChangeTracking.class)
+                && aggregate.supportsChangeTracking(session.getProject())) {
+            aggregate.setObjectChangePolicy(new AttributeChangeTrackingPolicy());
         }
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -36,6 +36,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.TablePerMultitenantPolicy;
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.exceptions.ConversionException;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -2197,6 +2198,9 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                     listener.internalPropertyChange(event);
                 }
                 if (newContainer instanceof ChangeTracker) {
+                    if (newContainer instanceof CollectionChangeTracker tracker) {
+                        tracker.setTrackedAttributeName(getAttributeName());
+                    }
                     ((ChangeTracker)newContainer)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
                 }
                 if (valueOfTarget instanceof ChangeTracker) {
@@ -2241,6 +2245,9 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         if(firePropertyChangeEvent) {
             ((ObjectChangeListener)((ChangeTracker)target)._persistence_getPropertyChangeListener()).internalPropertyChange(new PropertyChangeEvent(target, getAttributeName(), originalValueOfTarget, valueOfTarget));
             if (valueOfTarget instanceof ChangeTracker) {
+                if (valueOfTarget instanceof CollectionChangeTracker tracker) {
+                    tracker.setTrackedAttributeName(getAttributeName());
+                }
                 ((ChangeTracker)valueOfTarget)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
             }
             if (originalValueOfTarget instanceof ChangeTracker) {
@@ -3068,6 +3075,8 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
         DirectCollectionChangeRecord collectionRecord = (DirectCollectionChangeRecord)changeRecord;
         // TODO: Handle events that fired after collection was replaced.
         compareCollectionsForChange(collectionRecord.getOriginalCollection(), collectionRecord.getLatestCollection(), collectionRecord, session);
+        // Otherwise, a later flush would be merged into the shared cache as if this comparison had not been done.
+        collectionRecord.setIsDeferred(false);
     }
 
     /**

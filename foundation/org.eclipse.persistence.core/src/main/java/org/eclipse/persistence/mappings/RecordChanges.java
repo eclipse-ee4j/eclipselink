@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -23,6 +23,7 @@ import org.eclipse.persistence.descriptors.copying.RecordCopyPolicy;
 import org.eclipse.persistence.indirection.IndirectContainer;
 import org.eclipse.persistence.indirection.ValueHolderInterface;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
+import org.eclipse.persistence.internal.indirection.UnitOfWorkValueHolder;
 import org.eclipse.persistence.internal.sessions.AggregateChangeRecord;
 import org.eclipse.persistence.internal.sessions.DeferrableChangeRecord;
 import org.eclipse.persistence.internal.sessions.ObjectChangeSet;
@@ -208,6 +209,10 @@ final class RecordChanges {
             }
             AggregateChangeRecord existing = changes.getChangesForAttributeNamed(attributeName) instanceof AggregateChangeRecord record ? record : null;
             if (mapping.isCollectionMapping()) {
+                if (!isSameUnloadedCollection(component, originalComponent)) {
+                    // The record can come from another object, and a collection that is not loaded is not compared.
+                    mapping.instantiateAttribute(value, uow);
+                }
                 ChangeRecord comparison = mapping.compareForChange(value, original, changes, uow);
                 changes.removeChange(attributeName);
                 changes.addChange((org.eclipse.persistence.internal.sessions.ChangeRecord) comparison);
@@ -219,6 +224,15 @@ final class RecordChanges {
                 }
             }
         }
+    }
+
+    /** The original has a copy of the value holder, but both load from the same one. */
+    private static boolean isSameUnloadedCollection(Object collection, Object original) {
+        return collection instanceof IndirectContainer<?> container && !container.isInstantiated()
+                && original instanceof IndirectContainer<?> originalContainer
+                && container.getValueHolder() instanceof UnitOfWorkValueHolder<?> holder
+                && originalContainer.getValueHolder() instanceof UnitOfWorkValueHolder<?> originalHolder
+                && holder.getWrappedValueHolder() != null && holder.getWrappedValueHolder() == originalHolder.getWrappedValueHolder();
     }
 
     /** Collections are only compared, and what is not loaded has not changed. */

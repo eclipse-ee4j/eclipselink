@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -20,13 +20,16 @@ import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.exceptions.DescriptorException;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateObjectChangeListener;
+import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.ObjectChangeListener;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.internal.sessions.UnitOfWorkImpl;
+import org.eclipse.persistence.mappings.AggregateObjectMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
+import java.io.Serial;
 import java.util.List;
 
 /**
@@ -39,6 +42,8 @@ import java.util.List;
  * @see ChangeTracker
  */
 public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
+    @Serial
+    private static final long serialVersionUID = 120005444375018499L;
 
     /**
      * INTERNAL:
@@ -114,20 +119,63 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
      */
     @Override
     public void setAggregateChangeListener(Object parent, Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor, String mappingAttribute) {
-        ObjectChangeListener parentListener = (ObjectChangeListener) ((ChangeTracker) parent)._persistence_getPropertyChangeListener();
-        if (parentListener == null) {
-            // The parent compares, for example a child entity whose parent entity tracks changes.
-            ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(null);
+        ObjectChangeListener parentListener = (ObjectChangeListener)((ChangeTracker)parent)._persistence_getPropertyChangeListener();
+        // Nested aggregates are cloned before their parent has a listener. They get theirs from the outermost one.
+        ((ChangeTracker)aggregate)._persistence_setPropertyChangeListener(parentListener == null ? null : new AggregateObjectChangeListener(parentListener, mappingAttribute));
+        setChangeListenerOnCollections(aggregate, uow, descriptor);
+        setChangeListenerOnNestedAggregates(aggregate, uow, descriptor);
+    }
+
+    /**
+     * Let the nested aggregates report their changes to the aggregate that they are in.
+     */
+    static void setChangeListenerOnNestedAggregates(Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor) {
+        for (DatabaseMapping mapping : descriptor.getMappings()) {
+            if (mapping.isAggregateObjectMapping()
+                    && (descriptor.getFetchGroupManager() == null || descriptor.getFetchGroupManager().isAttributeFetched(aggregate, mapping.getAttributeName()))) {
+                Object nestedAggregate = mapping.getAttributeValueFromObject(aggregate);
+                if (nestedAggregate instanceof ChangeTracker) {
+                    // A subclass can have more collections and aggregates.
+                    ClassDescriptor reference = mapping instanceof AggregateObjectMapping aggregateMapping
+                            ? aggregateMapping.getReferenceDescriptor(nestedAggregate.getClass(), uow) : mapping.getReferenceDescriptor();
+                    descriptor.getObjectChangePolicy().setAggregateChangeListener(aggregate, nestedAggregate, uow, reference, mapping.getAttributeName());
+                } else if (nestedAggregate instanceof Record) {
+                    // The collections of the record report their changes.
+                    mapping.setChangeListener(aggregate, ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener(), uow);
+                }
+            }
+        }
+    }
+
+    /**
+     * Let the collections of an aggregate report their changes to its listener. They were cloned before the aggregate
+     * had one.
+     */
+    static void setChangeListenerOnCollections(Object aggregate, UnitOfWorkImpl uow, ClassDescriptor descriptor) {
+        PropertyChangeListener listener = ((ChangeTracker)aggregate)._persistence_getPropertyChangeListener();
+        if (listener == null) {
             return;
         }
-        ObjectChangeListener listener = new AggregateObjectChangeListener(parentListener, mappingAttribute);
-        ((ChangeTracker) aggregate)._persistence_setPropertyChangeListener(listener);
-        // Inner aggregates may have been cloned before this aggregate had a listener.
-        FetchGroupManager groups = descriptor.getFetchGroupManager();
-        for (DatabaseMapping mapping : descriptor.getObjectBuilder().getRelationshipMappings()) {
-            if (mapping.isAggregateObjectMapping() && (groups == null || groups.isAttributeFetched(aggregate, mapping.getAttributeName()))) {
-                mapping.setChangeListener(aggregate, listener, uow);
+        FetchGroupManager fetchGroupManager = descriptor.getFetchGroupManager();
+        boolean isPartialObject = (fetchGroupManager != null) && fetchGroupManager.isPartialObject(aggregate);
+        // The mapping can replace a collection by one that reports changes. With property access that raises an event.
+        ((ObjectChangeListener)listener).ignoreEvents();
+        try {
+            for (DatabaseMapping mapping : descriptor.getMappings()) {
+                if (mapping.isCollectionMapping()
+                        && (!isPartialObject || fetchGroupManager.isAttributeFetched(aggregate, mapping.getAttributeName()))) {
+                    // The mapping skips collections that are not instantiated, but they can change, too.
+                    if (mapping.getAttributeValueFromObject(aggregate) instanceof CollectionChangeTracker collection) {
+                        if (AttributeChangeListener.isTrackedByEntity(collection, uow)) {
+                            continue;
+                        }
+                        AttributeChangeListener.trackCollection(collection, mapping.getAttributeName(), listener);
+                    }
+                    mapping.setChangeListener(aggregate, listener, uow);
+                }
             }
+        } finally {
+            ((ObjectChangeListener)listener).processEvents();
         }
     }
 

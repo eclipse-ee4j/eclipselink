@@ -388,7 +388,7 @@ public class DirectCollectionChangeRecord extends DeferrableChangeRecord impleme
                 Iterator<Map.Entry<Object, Set[]>> itEntries = ((DirectCollectionChangeRecord)mergeFromRecord).getChangedIndexes().entrySet().iterator();
                 while(itEntries.hasNext()) {
                     Map.Entry<Object, Set[]> entry = itEntries.next();
-                    Object obj = entry.getValue();
+                    Object obj = entry.getKey();
                     Set[] indexes = entry.getValue();
                     if(this.changedIndexes.containsKey(obj)) {
                         // we assuming that these are two consecutive change records:

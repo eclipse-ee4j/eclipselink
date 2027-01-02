@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,6 +21,7 @@ package org.eclipse.persistence.mappings;
 
 import org.eclipse.persistence.descriptors.changetracking.ChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.CollectionChangeEvent;
+import org.eclipse.persistence.descriptors.changetracking.CollectionChangeTracker;
 import org.eclipse.persistence.descriptors.changetracking.MapChangeEvent;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.exceptions.DescriptorException;
@@ -281,8 +282,9 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
         }
 
         Map cloneObjectCollection = (Map)newCollection;
-        Object cloneIter = containerPolicy.iteratorFor(cloneObjectCollection);
-        while (containerPolicy.hasNext(cloneIter)) {//Compare them with the objects from the clone
+        // The attribute can be set to null.
+        Object cloneIter = cloneObjectCollection == null ? null : containerPolicy.iteratorFor(cloneObjectCollection);
+        while (cloneIter != null && containerPolicy.hasNext(cloneIter)) {//Compare them with the objects from the clone
             Map.Entry wrappedFirstObject = (Map.Entry)containerPolicy.nextEntry(cloneIter, session);
             Object firstValue = wrappedFirstObject.getValue();
             Object firstKey = wrappedFirstObject.getKey();
@@ -627,6 +629,9 @@ public class DirectMapMapping extends DirectCollectionMapping implements MapComp
                 ((ObjectChangeListener)((ChangeTracker)target)._persistence_getPropertyChangeListener()).internalPropertyChange(new MapChangeEvent(target, getAttributeName(), valueOfTarget, entry.getKey(), entry.getValue(), CollectionChangeEvent.REMOVE, false));// make the remove change event fire.
             }
             if (newContainer instanceof ChangeTracker) {
+                if (newContainer instanceof CollectionChangeTracker tracker) {
+                    tracker.setTrackedAttributeName(getAttributeName());
+                }
                 ((ChangeTracker)newContainer)._persistence_setPropertyChangeListener(((ChangeTracker)target)._persistence_getPropertyChangeListener());
             }
             if (valueOfTarget instanceof ChangeTracker) {

@@ -18,6 +18,7 @@
 package org.eclipse.persistence.internal.sessions;
 
 import java.io.Serial;
+import java.util.List;
 
 import org.eclipse.persistence.mappings.AggregateMapping;
 
@@ -33,6 +34,7 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
     // assign NULL to oldValue to indicate that it has been set to null.
     protected static final String NULL = "NULL";
     private transient boolean isRecordReplaced;
+    private transient boolean isOldValueUnreliable;
 
     /**
      * This default constructor.
@@ -90,7 +92,25 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
             // bug #496836 - incoming change is setting the aggregate to null
             this.changedObject = null;
         } else {
+            useClassOf((ObjectChangeSet)this.changedObject, change);
             ((ObjectChangeSet)this.changedObject).mergeObjectChanges(change, mergeToChangeSet, mergeFromChangeSet);
+        }
+    }
+
+    /**
+     * The class of an aggregate can change between two flushes, then the changes are for the new class. This is not a
+     * method of ObjectChangeSet, that would change its computed serialVersionUID.
+     */
+    private static void useClassOf(ObjectChangeSet changes, ObjectChangeSet laterChanges) {
+        if (!changes.getClassName().equals(laterChanges.getClassName()) && laterChanges.descriptor != null) {
+            changes.className = laterChanges.className;
+            changes.classType = laterChanges.classType;
+            changes.descriptor = laterChanges.descriptor;
+            for (org.eclipse.persistence.sessions.changesets.ChangeRecord record : List.copyOf(changes.getChanges())) {
+                if (changes.descriptor.getObjectBuilder().getMappingForAttributeName(record.getAttribute()) == null) {
+                    changes.removeChange(record.getAttribute());
+                }
+            }
         }
     }
 
@@ -118,6 +138,10 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
         Object localChangeSet = mergeToChangeSet.getUOWCloneForObjectChangeSet(this.changedObject);
         if (localChangeSet == null) {
             mergeToChangeSet.addObjectChangeSetForIdentity((ObjectChangeSet)this.changedObject, mergeFromChangeSet.getUOWCloneForObjectChangeSet(this.changedObject));
+            // The change set of the aggregate can refer to other objects, for example in a collection.
+            if (this.changedObject != null) {
+                ((ObjectChangeSet)this.changedObject).updateReferences(mergeToChangeSet, mergeFromChangeSet);
+            }
         }
     }
 
@@ -167,5 +191,22 @@ public class AggregateChangeRecord extends ChangeRecord implements org.eclipse.p
         } else {
             this.oldValue = oldValue;
         }
+    }
+
+    /**
+     * INTERNAL:
+     * The old value is not known, or it was set in another object and can have changed there. So it must not be compared
+     * with a new value.
+     */
+    public void setOldValueUnreliable() {
+        this.isOldValueUnreliable = true;
+    }
+
+    /**
+     * INTERNAL:
+     * Return whether the old value must not be compared with a new value.
+     */
+    public boolean isOldValueUnreliable() {
+        return this.isOldValueUnreliable;
     }
 }
