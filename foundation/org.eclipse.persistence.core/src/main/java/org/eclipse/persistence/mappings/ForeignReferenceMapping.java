@@ -771,7 +771,8 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
         } else {
             if(nestedQuery.getDescriptor().hasFetchGroupManager()) {
                 FetchGroup sourceFG = baseQuery.getExecutionFetchGroup();
-                if (sourceFG != null) {
+                // The key of a map has no attribute name.
+                if (sourceFG != null && getAttributeName() != null) {
                     FetchGroup targetFetchGroup = sourceFG.getGroup(getAttributeName());
                     if (targetFetchGroup != null) {
                         nestedQuery.setFetchGroup(targetFetchGroup);

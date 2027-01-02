@@ -940,6 +940,10 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
      * fields or expressions corresponding to the passed join expression.
      */
     protected void addSelectionFieldsForJoinedExpression(List fields, boolean isCustomSQL, Expression expression) {
+        addSelectionFieldsForJoinedExpression(fields, isCustomSQL, expression, getJoinedAttributeManager());
+    }
+
+    private void addSelectionFieldsForJoinedExpression(List fields, boolean isCustomSQL, Expression expression, JoinedAttributeManager joinManager) {
         if(isCustomSQL) {
             // Expression may not have been initialized.
             ExpressionBuilder builder = expression.getBuilder();
@@ -952,7 +956,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         // Add the fields defined by the nested fetch group - if it exists.
         ObjectLevelReadQuery nestedQuery = null;
         if (referenceDescriptor != null && referenceDescriptor.hasFetchGroupManager()) {
-            nestedQuery = getJoinedAttributeManager().getNestedJoinedMappingQuery(expression);
+            nestedQuery = joinManager.getNestedJoinedMappingQuery(expression);
             FetchGroup nestedFetchGroup = nestedQuery.getExecutionFetchGroup();
             if(nestedFetchGroup != null) {
                 List<DatabaseField> nestedFields = nestedQuery.getFetchGroupSelectionFields(mapping);
@@ -966,7 +970,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         if(isCustomSQL) {
             if(referenceDescriptor != null) {
                 if (nestedQuery == null) {
-                    nestedQuery = getJoinedAttributeManager().getNestedJoinedMappingQuery(expression);
+                    nestedQuery = joinManager.getNestedJoinedMappingQuery(expression);
                 }
                 fields.addAll(referenceDescriptor.getAllSelectionFields(nestedQuery));
             } else {
@@ -1986,6 +1990,7 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
     /**
      * INTERNAL:
      * Return the set of fields required in the select clause, for fetch group reading.
+     * The fields that a joined collection needs in addition, such as its order column or map key, are not included.
      */
     public Set<DatabaseField> getFetchGroupNonNestedFieldsSet(DatabaseMapping nestedMapping) {
         Set fetchedFields = new HashSet(getExecutionFetchGroup().getAttributeNames().size());
@@ -2007,12 +2012,6 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
             // An entity gets the group of its own class, which can have more attributes than the group of the query.
             for (ClassDescriptor child : getDescriptor().getInheritancePolicy().getAllChildDescriptors()) {
                 addFetchGroupFields(fetchedFields, child);
-            }
-        }
-        if ((nestedMapping != null) && nestedMapping.isCollectionMapping()) {
-            List<DatabaseField> additionalFields = nestedMapping.getContainerPolicy().getAdditionalFieldsForJoin((CollectionMapping)nestedMapping);
-            if(additionalFields != null) {
-                fetchedFields.addAll(additionalFields);
             }
         }
         return fetchedFields;
@@ -2074,6 +2073,13 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
                 fields.add(field);
             }
         }
+        if ((nestedMapping != null) && nestedMapping.isCollectionMapping()) {
+            // The order column or map key follows the fields of the entity, as in a join without a fetch group.
+            List<DatabaseField> additionalFields = nestedMapping.getContainerPolicy().getAdditionalFieldsForJoin((CollectionMapping)nestedMapping);
+            if (additionalFields != null) {
+                fields.addAll(additionalFields);
+            }
+        }
         return fields;
     }
 
@@ -2102,6 +2108,21 @@ public abstract class ObjectLevelReadQuery extends ObjectBuildingQuery {
         }
         for(Expression expression : getJoinedAttributeManager().getJoinedMappingExpressions()) {
             addSelectionFieldsForJoinedExpression(fields, isCustomSQL, expression);
+        }
+    }
+
+    /**
+     * INTERNAL:
+     * The method adds to the passed list the fields or expressions corresponding to the joins of a selected item.
+     * They have to match the indexes that the manager computes, see
+     * {@link JoinedAttributeManager#computeJoiningMappingIndexes(boolean, AbstractSession, int)}.
+     */
+    public void addJoinSelectionFields(List<Object> fields, JoinedAttributeManager itemJoinManager) {
+        for (Expression expression : itemJoinManager.getJoinedAttributeExpressions()) {
+            addSelectionFieldsForJoinedExpression(fields, false, expression, itemJoinManager);
+        }
+        for (Expression expression : itemJoinManager.getJoinedMappingExpressions()) {
+            addSelectionFieldsForJoinedExpression(fields, false, expression, itemJoinManager);
         }
     }
 
