@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -1259,7 +1259,7 @@ public class OneToOneMapping extends ObjectReferenceMapping implements Relationa
                 sourceField.setKeepInRow(true);
             }
             DatabaseField targetField = entry.getValue();
-            targetField = getReferenceDescriptor().buildField(targetField, keyTableForMapKey);
+            targetField = getReferenceDescriptor().buildField(targetField);
             newSourceToTargetKeyFields.put(sourceField, targetField);
             newTargetToSourceKeyFields.put(targetField, sourceField);
         }
