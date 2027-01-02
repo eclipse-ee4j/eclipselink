@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -168,9 +169,10 @@ public class TestSchemaForeignKeyDeclarations {
             assertTrue(table(tableName).getForeignKeys().isEmpty());
             ForeignKeyConstraint replacement = new ForeignKeyConstraint(name, column, "ID", "FKD_ROOT");
             declarations.put(name, replacement);
-            ForeignKeyConstraint key = onlyKey(tableName);
+            // The replacement does not remove the foreign key of another column.
+            ForeignKeyConstraint key = table(tableName).getForeignKeys().stream()
+                    .filter(each -> each.getSourceFields().equals(List.of(column))).findFirst().orElseThrow();
             if (name == null || name.isEmpty()) {
-                assertEquals(List.of(column), key.getSourceFields());
                 assertEquals("FKD_ROOT", key.getTargetTable());
                 assertEquals(name, replacement.getName());
             } else {

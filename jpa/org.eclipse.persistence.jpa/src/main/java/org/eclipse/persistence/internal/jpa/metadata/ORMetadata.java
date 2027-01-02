@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -52,6 +53,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.eclipse.persistence.exceptions.ValidationException;
 import org.eclipse.persistence.internal.helper.DatabaseField;
@@ -91,6 +94,10 @@ import org.eclipse.persistence.platform.database.oracle.plsql.PLSQLrecord;
  * @since EclipseLink 1.0
  */
 public abstract class ORMetadata {
+    // Comments, escapes and quoted identifiers, where a line break or an apostrophe can have another meaning.
+    private static final Pattern LINE_BREAKS_TO_KEEP = Pattern.compile("--|#|/\\*|\\\\|\"");
+    private static final Pattern LITERAL_OR_LINE_BREAK = Pattern.compile("('[^']*')|\\s*\\R\\s*");
+
     // If loaded from an annotation this will be set and is used in the
     // ignore logging message. Note: in a defaulted annotation case, this
     // annotation will be null. This is not an issue though since we're
@@ -879,6 +886,25 @@ public abstract class ORMetadata {
         } else {
             return value1.equals(value2);
         }
+    }
+
+    /**
+     * INTERNAL:
+     * A schema script has one statement in each line, so a comment of several lines must not break it.
+     */
+    protected static String toSingleLineComment(String comment) {
+        return comment == null ? null : comment.strip().replaceAll("\\s*\\R\\s*", " ");
+    }
+
+    /**
+     * INTERNAL:
+     * A schema script has one statement in each line, so line breaks outside of string literals become spaces. SQL with
+     * comments, escapes or quoted identifiers stays as it is.
+     */
+    protected static String toSingleLine(String sql) {
+        return sql == null || LINE_BREAKS_TO_KEEP.matcher(sql).find()
+                ? sql
+                : LITERAL_OR_LINE_BREAK.matcher(sql).replaceAll(match -> match.group(1) == null ? " " : Matcher.quoteReplacement(match.group(1)));
     }
 
     private static Map<String, Class<?>> getPrimitiveClassesMap() {

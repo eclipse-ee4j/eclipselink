@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -65,7 +66,6 @@ import org.eclipse.persistence.internal.jpa.metadata.MetadataDescriptor;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 
 import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.ClassAccessor;
-import org.eclipse.persistence.internal.jpa.metadata.accessors.classes.EntityAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
@@ -454,10 +454,8 @@ public class BasicAccessor extends DirectAccessor {
         // Process a generated value setting.
         processGeneratedValue();
 
-        String entityName = null;
-        if (this.getClassAccessor().isEntityAccessor()) {
-            entityName = ((EntityAccessor)this.getClassAccessor()).getEntityName();
-        }
+        // The name of a generator without one, also when the attribute is inherited from a mapped superclass.
+        String entityName = getOwningDescriptor().getAlias();
 
         // Add the table generator to the project if one is set.
         if (m_tableGenerator != null) {

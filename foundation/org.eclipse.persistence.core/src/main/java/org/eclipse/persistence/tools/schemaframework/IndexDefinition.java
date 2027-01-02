@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -30,9 +31,14 @@ import org.eclipse.persistence.internal.sessions.AbstractSession;
  * @since EclipseLink 2.2
  */
 public class IndexDefinition extends DatabaseObjectDefinition {
+
+    // The value computed before the options were added.
+    private static final long serialVersionUID = 6846465912396139383L;
+
     protected String targetTable;
     protected List<String> fields;
     protected boolean isUnique;
+    private String options;
 
     public IndexDefinition() {
         this("");
@@ -78,6 +84,9 @@ public class IndexDefinition extends DatabaseObjectDefinition {
     public Writer buildCreationWriter(AbstractSession session, Writer writer) throws ValidationException {
         try {
             writer.write(session.getPlatform().buildCreateIndex(getTargetTable(), getName(), getQualifier(), isUnique(), this.fields.toArray(new String[0])));
+            if (options != null && !options.isEmpty()) {
+                writer.write(" " + options);
+            }
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
@@ -105,5 +114,19 @@ public class IndexDefinition extends DatabaseObjectDefinition {
 
     public void setFields(List<String> fields) {
         this.fields = fields;
+    }
+
+    /**
+     * Return the SQL fragment appended to the statement that creates this index.
+     */
+    public String getOptions() {
+        return options;
+    }
+
+    /**
+     * Set the SQL fragment appended to the statement that creates this index.
+     */
+    public void setOptions(String options) {
+        this.options = options;
     }
 }

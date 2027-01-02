@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2022 IBM Corporation. All rights reserved.
  *
@@ -33,6 +33,10 @@ import org.eclipse.persistence.queries.ValueReadQuery;
  * For a SEQUENCE object the preallocation size must match the SEQUENCE objects "increment by".
  */
 public class NativeSequence extends QuerySequence {
+
+    // The value computed for the released versions.
+    private static final long serialVersionUID = 2467962011624501485L;
+
     /**
      * true indicates that identity should be used - if the platform supports identity.
      * false indicates that sequence objects should be used - if the platform supports sequence objects.
@@ -49,6 +53,9 @@ public class NativeSequence extends QuerySequence {
      * Allow sequencing to be delegated to another sequence if native sequencing is not supported.
      */
     protected QuerySequence delegateSequence;
+
+    /** The SQL fragment appended to the statement that creates the sequence object. */
+    private String options;
 
     public NativeSequence() {
         super();
@@ -260,5 +267,19 @@ public class NativeSequence extends QuerySequence {
         setShouldAcquireValueAfterInsert(false);
         setShouldUseTransaction(false);
         super.onDisconnect();
+    }
+
+    /**
+     * Return the SQL fragment appended to the statement that creates the sequence object.
+     */
+    public String getOptions() {
+        return options;
+    }
+
+    /**
+     * Set the SQL fragment appended to the statement that creates the sequence object. Identity columns do not use it.
+     */
+    public void setOptions(String options) {
+        this.options = options;
     }
 }

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -303,7 +303,7 @@ public class TableMetadata extends ORMetadata {
      * Process the comment.
      */
     public void processComment() {
-        m_databaseTable.setComment(m_comment);
+        m_databaseTable.setComment(toSingleLineComment(m_comment));
     }
 
     /**
@@ -339,7 +339,7 @@ public class TableMetadata extends ORMetadata {
      */
     public void processOptions() {
         if (m_creationSuffix == null || m_creationSuffix.isEmpty()) {
-            m_databaseTable.setCreationSuffix(m_options);
+            m_databaseTable.setCreationSuffix(toSingleLine(m_options));
         }
     }
 
@@ -352,7 +352,7 @@ public class TableMetadata extends ORMetadata {
             if (uniqueConstraint.hasName() && m_databaseTable.getUniqueConstraints().containsKey(uniqueConstraint.getName())) {
                 throw ValidationException.multipleUniqueConstraintsWithSameNameSpecified(uniqueConstraint.getName(), getName(), getLocation());
             } else {
-                m_databaseTable.addUniqueConstraints(uniqueConstraint.getName(), uniqueConstraint.getColumnNames());
+                m_databaseTable.addUniqueConstraints(uniqueConstraint.getName(), uniqueConstraint.getColumnNames(), toSingleLine(uniqueConstraint.getOptions()));
             }
         }
     }

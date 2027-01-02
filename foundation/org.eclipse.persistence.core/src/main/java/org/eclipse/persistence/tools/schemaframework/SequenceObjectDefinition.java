@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -45,6 +45,8 @@ public class SequenceObjectDefinition extends SequenceDefinition {
     // Pinned to the value computed for this class before #3076 changed its members, so that
     // serialized definitions stay compatible across versions.
     private static final long serialVersionUID = 6361633164274572439L;
+
+    private String options;
 
     /**
      * INTERNAL:
@@ -143,6 +145,9 @@ public class SequenceObjectDefinition extends SequenceDefinition {
             // The first sequence value EclipseLink may assign is startWith - getIncrement() + 1.
             int startWith = getInitialValue() + getPreallocationSize() - 1;
             session.getPlatform().buildSequenceObjectCreationWriter(writer, getFullName(), getPreallocationSize(), startWith);
+            if (options != null && !options.isEmpty()) {
+                writer.write(" " + options);
+            }
         } catch (IOException ioException) {
             throw ValidationException.fileError(ioException);
         }
@@ -252,5 +257,19 @@ public class SequenceObjectDefinition extends SequenceDefinition {
         } else {
             this.buildAlterIncrementWriter(session, schemaWriter);
         }
+    }
+
+    /**
+     * Return the SQL fragment appended to the statement that creates this sequence.
+     */
+    public String getOptions() {
+        return options;
+    }
+
+    /**
+     * Set the SQL fragment appended to the statement that creates this sequence.
+     */
+    public void setOptions(String options) {
+        this.options = options;
     }
 }

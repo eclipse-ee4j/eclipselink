@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -32,8 +33,10 @@ import java.util.List;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
+import org.eclipse.persistence.internal.jpa.metadata.columns.ForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.PrimaryKeyForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.PrimaryKeyJoinColumnMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.columns.RelationalColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 
@@ -53,6 +56,7 @@ import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
  * @since TopLink EJB 3.0 Reference Implementation
  */
 public class SecondaryTableMetadata extends TableMetadata {
+    private ForeignKeyMetadata m_foreignKey;
     private PrimaryKeyForeignKeyMetadata m_primaryKeyForeignKey;
     private List<PrimaryKeyJoinColumnMetadata> m_primaryKeyJoinColumns = new ArrayList<>();
 
@@ -91,6 +95,10 @@ public class SecondaryTableMetadata extends TableMetadata {
     public boolean equals(Object objectToCompare) {
         if (super.equals(objectToCompare) && objectToCompare instanceof SecondaryTableMetadata secondaryTable) {
 
+            if (! valuesMatch(m_foreignKey, secondaryTable.getForeignKey())) {
+                return false;
+            }
+
             if (! valuesMatch(m_primaryKeyForeignKey, secondaryTable.getPrimaryKeyForeignKey())) {
                 return false;
             }
@@ -104,6 +112,7 @@ public class SecondaryTableMetadata extends TableMetadata {
     @Override
     public int hashCode() {
         int result = super.hashCode();
+        result = 31 * result + (m_foreignKey != null ? m_foreignKey.hashCode() : 0);
         result = 31 * result + (m_primaryKeyForeignKey != null ? m_primaryKeyForeignKey.hashCode() : 0);
         result = 31 * result + (m_primaryKeyJoinColumns != null ? m_primaryKeyJoinColumns.hashCode() : 0);
         return result;
@@ -115,6 +124,14 @@ public class SecondaryTableMetadata extends TableMetadata {
     @Override
     public String getCatalogContext() {
         return MetadataLogger.SECONDARY_TABLE_CATALOG;
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping. The foreign-key element says the same as primary-key-foreign-key, which takes precedence.
+     */
+    public ForeignKeyMetadata getForeignKey() {
+        return m_foreignKey;
     }
 
     /**
@@ -157,6 +174,7 @@ public class SecondaryTableMetadata extends TableMetadata {
         super.initXMLObject(accessibleObject, entityMappings);
 
         // Initialize single objects.
+        initXMLObject(m_foreignKey, accessibleObject);
         initXMLObject(m_primaryKeyForeignKey, accessibleObject);
 
         // Initialize lists of ORMetadata objects.
@@ -169,9 +187,19 @@ public class SecondaryTableMetadata extends TableMetadata {
      */
     @Override
     public void processForeignKey() {
-        if (m_primaryKeyForeignKey != null) {
-            m_primaryKeyForeignKey.process(getDatabaseTable());
+        ForeignKeyMetadata foreignKey = RelationalColumnMetadata.getForeignKey(
+                m_primaryKeyForeignKey != null ? m_primaryKeyForeignKey : m_foreignKey, m_primaryKeyJoinColumns);
+        if (foreignKey != null) {
+            getDatabaseTable().setPrimaryKeyForeignKey(foreignKey.toForeignKeyConstraint());
         }
+    }
+
+    /**
+     * INTERNAL:
+     * Used for OX mapping.
+     */
+    public void setForeignKey(ForeignKeyMetadata foreignKey) {
+        m_foreignKey = foreignKey;
     }
 
     /**

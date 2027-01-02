@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -752,10 +753,12 @@ public abstract class RelationshipAccessor extends MappingAccessor {
             defaultSourceFieldName = getOwningDescriptor().getAlias();
         }
         addJoinTableRelationKeyFields(getJoinColumnsAndValidate(joinTable.getJoinColumns(), getOwningDescriptor()), mechanism, defaultSourceFieldName, getOwningDescriptor(), true);
+        joinTable.processForeignKey(mechanism.getSourceRelationKeyFields(), mechanism.getSourceKeyFields());
 
         // Add all the inverseJoinColumns (target foreign keys) to the mapping.
         String defaultTargetFieldName = getAttributeName();
         addJoinTableRelationKeyFields(getJoinColumnsAndValidate(joinTable.getInverseJoinColumns(), getReferenceDescriptor()), mechanism, defaultTargetFieldName, getReferenceDescriptor(), false);
+        joinTable.processInverseForeignKey(mechanism.getTargetRelationKeyFields(), mechanism.getTargetKeyFields());
 
         // The spec. requires pessimistic lock to be extend-able to JoinTable.
         mapping.setShouldExtendPessimisticLockScope(true);

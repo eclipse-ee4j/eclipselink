@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -105,6 +105,7 @@ import org.eclipse.persistence.internal.jpa.metadata.columns.ForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.JoinColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.PrimaryKeyForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.PrimaryKeyJoinColumnMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.columns.RelationalColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.xml.XMLEntityMappings;
 import org.eclipse.persistence.mappings.DatabaseMapping;
 import org.eclipse.persistence.mappings.EmbeddableMapping;
@@ -753,8 +754,11 @@ public abstract class ObjectAccessor extends RelationshipAccessor {
 
         // Process the primary key foreign key metadata if specified for this
         // accessor.
-        if (m_primaryKeyForeignKey != null) {
-            m_primaryKeyForeignKey.process(getDescriptor().getPrimaryKeyTable());
+        ForeignKeyMetadata foreignKey = RelationalColumnMetadata.getForeignKey(m_primaryKeyForeignKey, m_primaryKeyJoinColumns);
+        if (foreignKey != null) {
+            List<DatabaseField> sourceFields = new ArrayList<>(mapping.getSourceToTargetKeyFields().keySet());
+            foreignKey.process(getDescriptor().getPrimaryKeyTable(), sourceFields,
+                    sourceFields.stream().map(mapping.getSourceToTargetKeyFields()::get).toList());
         }
     }
 

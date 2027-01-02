@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -147,6 +147,7 @@ import org.eclipse.persistence.internal.jpa.metadata.columns.AttributeOverrideMe
 import org.eclipse.persistence.internal.jpa.metadata.columns.ColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.ForeignKeyMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.columns.JoinColumnMetadata;
+import org.eclipse.persistence.internal.jpa.metadata.columns.RelationalColumnMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.converters.AbstractConverterMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.converters.ClassInstanceMetadata;
 import org.eclipse.persistence.internal.jpa.metadata.converters.ConvertMetadata;
@@ -2062,8 +2063,9 @@ public abstract class MappingAccessor extends MetadataAccessor {
         // and supports the foreign keys all being on the same table. It covers
         // the spec case (on the source table) and our extended support when
         // the fk's are on the target table as well.
-        if (foreignKey != null) {
-            foreignKey.process(foreignKeyTable, sourceFields, targetFields, targetTable);
+        ForeignKeyMetadata columnsForeignKey = RelationalColumnMetadata.getForeignKey(foreignKey, joinColumns);
+        if (columnsForeignKey != null) {
+            columnsForeignKey.process(foreignKeyTable, sourceFields, targetFields, targetTable);
         }
     }
 

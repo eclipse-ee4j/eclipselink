@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2011, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -263,6 +263,9 @@ public class IndexMetadata extends ORMetadata {
         // Process the unique value.
         indexDefinition.setIsUnique(isUnique());
 
+        // Process the options.
+        indexDefinition.setOptions(toSingleLine(m_options));
+
         // Add the index definition to the table provided.
         indexDefinition.setQualifier(table.getTableQualifier());
         indexDefinition.setTargetTable(table.getQualifiedName());
@@ -303,6 +306,9 @@ public class IndexMetadata extends ORMetadata {
 
         // Process the unique value.
         indexDefinition.setIsUnique(isUnique());
+
+        // Process the options.
+        indexDefinition.setOptions(toSingleLine(m_options));
 
         // Process table value.
         if (m_table == null || m_table.isEmpty()) {

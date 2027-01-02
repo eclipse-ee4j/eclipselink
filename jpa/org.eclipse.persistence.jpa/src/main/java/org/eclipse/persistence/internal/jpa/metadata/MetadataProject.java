@@ -137,6 +137,7 @@ import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.dynamic.DynamicClassLoader;
 import org.eclipse.persistence.dynamic.DynamicType;
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.helper.CollectionUtils;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.SQLIdentifiers;
@@ -1006,7 +1007,12 @@ public class MetadataProject {
      * isn't done till processSequencing is called.
      */
     public void addSequenceGenerator(SequenceGeneratorMetadata sequenceGenerator, String defaultCatalog, String defaultSchema, String generatedName) {
-        String name = (sequenceGenerator.getName() != null) ? sequenceGenerator.getName() : generatedName;
+        String name = CollectionUtils.isEmpty(sequenceGenerator.getName()) ? generatedName : sequenceGenerator.getName();
+
+        // Nothing can refer to a generator without a name that doesn't belong to an entity.
+        if (CollectionUtils.isEmpty(name)) {
+            return;
+        }
 
         // Check if the sequence generator name uses a reserved name.
         if (name.equals(DEFAULT_TABLE_GENERATOR)) {
@@ -1091,10 +1097,15 @@ public class MetadataProject {
      * isn't done till processSequencing is called.
      */
     public void addTableGenerator(TableGeneratorMetadata tableGenerator, String defaultCatalog, String defaultSchema, String generatedName) {
+        String generatorName = CollectionUtils.isEmpty(tableGenerator.getGeneratorName()) ? generatedName : tableGenerator.getGeneratorName();
+
+        // Nothing can refer to a generator without a name that doesn't belong to an entity.
+        if (CollectionUtils.isEmpty(generatorName)) {
+            return;
+        }
+
         // Process the default values.
         processTable(tableGenerator, "", defaultCatalog, defaultSchema, tableGenerator);
-
-        String generatorName = (tableGenerator.getGeneratorName() != null) ? tableGenerator.getGeneratorName() : generatedName;
 
         // Check if the table generator name uses a reserved name.
         if (generatorName.equals(DEFAULT_SEQUENCE_GENERATOR)) {

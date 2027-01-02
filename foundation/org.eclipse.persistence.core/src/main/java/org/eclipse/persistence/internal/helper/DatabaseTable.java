@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -70,6 +70,9 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
      * have their names defaulted (as we did before).
      */
     protected Map<String, List<List<String>>> uniqueConstraints;
+
+    /** Options of the unique constraints, by their name followed by their columns */
+    private Map<List<String>, String> uniqueConstraintOptions;
 
     protected Map<String, CheckConstraint> checkConstraints;
 
@@ -170,6 +173,32 @@ public class DatabaseTable implements CoreTable, Cloneable, Serializable {
             value.add(columnNames);
             getUniqueConstraints().put(name, value);
         }
+    }
+
+    /**
+     * Add a unique constraint with the SQL fragment appended to its definition.
+     */
+    public void addUniqueConstraints(String name, List<String> columnNames, String options) {
+        addUniqueConstraints(name, columnNames);
+        if (options != null && !options.isEmpty()) {
+            if (uniqueConstraintOptions == null) {
+                uniqueConstraintOptions = new HashMap<>();
+            }
+            uniqueConstraintOptions.put(uniqueConstraintKey(name, columnNames), options);
+        }
+    }
+
+    /**
+     * Return the SQL fragment appended to the definition of a unique constraint, or null if it has none.
+     */
+    public String getUniqueConstraintOptions(String name, List<String> columnNames) {
+        return uniqueConstraintOptions == null ? null : uniqueConstraintOptions.get(uniqueConstraintKey(name, columnNames));
+    }
+
+    private static List<String> uniqueConstraintKey(String name, List<String> columnNames) {
+        List<String> key = new ArrayList<>(columnNames);
+        key.add(0, name == null ? "" : name);
+        return key;
     }
 
     /**

@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2012, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -21,6 +22,7 @@ package org.eclipse.persistence.internal.jpa.metadata.columns;
 
 import java.util.List;
 
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.jpa.metadata.MetadataConstants;
 import org.eclipse.persistence.internal.jpa.metadata.ORMetadata;
@@ -181,6 +183,34 @@ public class ForeignKeyMetadata extends ORMetadata {
 
     /**
      * INTERNAL:
+     * Process this JPA metadata for the resolved key fields of a mapping. Without any details it only asks for the foreign
+     * key that is generated anyway.
+     */
+    public void process(DatabaseTable table, List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+        ForeignKeyConstraint constraint = toForeignKeyConstraint();
+        if (constraint == null) {
+            return;
+        }
+        boolean hasDetails = isNoConstraintMode() || hasText(getName()) || hasText(getOptions()) || hasText(getForeignKeyDefinition());
+        if (hasDetails && !sourceFields.isEmpty()) {
+            // The columns also tell which generated foreign key a definition replaces.
+            constraint.setSourceFields(sourceFields.stream().map(DatabaseField::getName).toList());
+            constraint.setTargetFields(targetFields.stream().map(DatabaseField::getName).toList());
+            // An embeddable of a mapped superclass is processed without the table of the entity.
+            String targetTable = targetFields.get(0).getTable().getName();
+            if (!targetTable.equals(MetadataConstants.MAPPED_SUPERCLASS_RESERVED_TABLE_NAME)) {
+                constraint.setTargetTable(targetTable);
+            }
+        }
+        table.addForeignKeyConstraint(constraint);
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isEmpty();
+    }
+
+    /**
+     * INTERNAL:
      * Process this JPA metadata into an EclipseLink ForeignKeyConstraint.
      */
     public void process(DatabaseTable table) {
@@ -222,7 +252,7 @@ public class ForeignKeyMetadata extends ORMetadata {
         constraint.setName(getName());
         constraint.setForeignKeyDefinition(getForeignKeyDefinition());
         constraint.setDisableForeignKey(isNoConstraintMode());
-        constraint.setOptions(getOptions());
+        constraint.setOptions(toSingleLine(getOptions()));
         return constraint;
     }
 

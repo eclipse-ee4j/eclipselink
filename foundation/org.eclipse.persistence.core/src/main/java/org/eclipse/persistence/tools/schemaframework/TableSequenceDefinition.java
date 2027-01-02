@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -58,6 +58,7 @@ public class TableSequenceDefinition extends SequenceDefinition {
     private String sequenceNameFieldName;
     private List<IndexDefinition> sequenceTableIndexes;
     private List<CheckConstraint> sequenceTableCheckConstraints;
+    private String sequenceTableCreationSuffix;
     private String sequenceTableName;
     private String sequenceTableQualifier;
 
@@ -266,6 +267,9 @@ public class TableSequenceDefinition extends SequenceDefinition {
             if (sequenceTableCheckConstraints != null) {
                 sequenceTableCheckConstraints.forEach(tableDefinition::addCheckConstraint);
             }
+            if (sequenceTableCreationSuffix != null) {
+                tableDefinition.setCreationSuffix(sequenceTableCreationSuffix);
+            }
         }
 
         return tableDefinition;
@@ -324,6 +328,10 @@ public class TableSequenceDefinition extends SequenceDefinition {
 
     void setSequenceTableCheckConstraints(List<CheckConstraint> sequenceTableCheckConstraints) {
         this.sequenceTableCheckConstraints = sequenceTableCheckConstraints;
+    }
+
+    void setSequenceTableCreationSuffix(String sequenceTableCreationSuffix) {
+        this.sequenceTableCreationSuffix = sequenceTableCreationSuffix;
     }
 
     public void setSequenceTableIndexes(List<IndexDefinition> sequenceTableIndexes) {

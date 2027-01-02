@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2024 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -25,6 +26,7 @@ package org.eclipse.persistence.internal.jpa.metadata.tables;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.MetadataAccessor;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAccessibleObject;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataAnnotation;
@@ -139,6 +141,15 @@ public class CollectionTableMetadata extends RelationalTableMetadata {
 
         // Initialize lists of ORMetadata objects.
         initXMLObjects(m_primaryKeyJoinColumns, accessibleObject);
+    }
+
+    /**
+     * INTERNAL:
+     * Process any foreign key specification of either kind of join columns.
+     */
+    @Override
+    public void processForeignKey(List<DatabaseField> sourceFields, List<DatabaseField> targetFields) {
+        processForeignKey(getForeignKey(), getJoinColumns().isEmpty() ? m_primaryKeyJoinColumns : getJoinColumns(), sourceFields, targetFields);
     }
 
     /**
