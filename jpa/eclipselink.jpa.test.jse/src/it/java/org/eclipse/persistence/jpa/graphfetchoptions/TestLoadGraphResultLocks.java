@@ -44,7 +44,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeFalse;
 
-/** Selected objects keep the attributes of a load graph if the fetched relationships are locked too. */
+/** Selected objects keep the attributes of a load or fetch graph if the fetched relationships are locked too. */
 @RunWith(EmfRunner.class)
 public class TestLoadGraphResultLocks {
 
@@ -52,6 +52,9 @@ public class TestLoadGraphResultLocks {
             classes = {Parent.class, Child.class, Other.class},
             properties = @Property(name = "jakarta.persistence.validation.mode", value = "NONE"))
     private EntityManagerFactory emf;
+
+    /** The kind of graph that the queries use. */
+    private String graphHint;
 
     @Before
     public void seed() {
@@ -130,7 +133,7 @@ public class TestLoadGraphResultLocks {
             Object[] row = manager.createQuery("SELECT o, p FROM LoadGraphOther o JOIN o.parent p", Object[].class)
                     .setLockMode(LockModeType.PESSIMISTIC_WRITE)
                     .setHint(QueryHints.PESSIMISTIC_LOCK_SCOPE, PessimisticLockScope.FETCHED)
-                    .setHint(QueryHints.JPA_LOAD_GRAPH, graph).getSingleResult();
+                    .setHint(graphHint, graph).getSingleResult();
             assertEquals(10, ((Other) row[0]).up.id);
             assertChildren(2, ((Parent) row[1]).up);
         });
@@ -142,6 +145,13 @@ public class TestLoadGraphResultLocks {
     }
 
     private void inTransaction(Consumer<EntityManager> test) {
+        for (String hint : List.of(QueryHints.JPA_LOAD_GRAPH, QueryHints.JPA_FETCH_GRAPH)) {
+            graphHint = hint;
+            runInTransaction(test);
+        }
+    }
+
+    private void runInTransaction(Consumer<EntityManager> test) {
         emf.getCache().evictAll();
         try (EntityManager manager = emf.createEntityManager()) {
             manager.getTransaction().begin();
@@ -153,16 +163,16 @@ public class TestLoadGraphResultLocks {
         }
     }
 
-    private static <T> T query(EntityManager manager, String jpql, Class<T> type) {
+    private <T> T query(EntityManager manager, String jpql, Class<T> type) {
         return lockingQuery(manager, jpql, type).getSingleResult();
     }
 
-    private static <T> TypedQuery<T> lockingQuery(EntityManager manager, String jpql, Class<T> type) {
+    private <T> TypedQuery<T> lockingQuery(EntityManager manager, String jpql, Class<T> type) {
         EntityGraph<Parent> graph = manager.createEntityGraph(Parent.class);
         graph.addAttributeNodes("children");
         return manager.createQuery(jpql, type).setLockMode(LockModeType.PESSIMISTIC_WRITE)
                 .setHint(QueryHints.PESSIMISTIC_LOCK_SCOPE, PessimisticLockScope.FETCHED)
-                .setHint(QueryHints.JPA_LOAD_GRAPH, graph);
+                .setHint(graphHint, graph);
     }
 
     private void assertChildren(int id, Parent parent) {
