@@ -11,6 +11,9 @@
  */
 package org.eclipse.persistence.testing.jaxb.xmladapter.map.container;
 
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
@@ -35,6 +38,29 @@ public class AdapterToUnsupportedTypeInMapTestCases extends AdapterRoundTripTest
 
     public AdapterToUnsupportedTypeInMapTestCases(String name) {
         super(name);
+    }
+
+    public void testYearMonthKeysAndValues() throws Exception {
+        BillingRoot root = new BillingRoot();
+        root.map.put(new BillingMonth("2026-12"), new BillingMonth("2027-01"));
+        String xml = "<billingRoot><map><entry><key><text>2026-12</text></key>"
+                + "<value><text>2027-01</text></value></entry></map></billingRoot>";
+        assertEquals(root.map, roundTrip(xml, root).map);
+    }
+
+    public void testOffsetDateTimeKeysAndValues() throws Exception {
+        BillingTimeRoot root = new BillingTimeRoot();
+        root.map.put(new BillingTime("2026-12-31T10:20:30+05:45"), new BillingTime("2027-01-01T10:20:30-03:30"));
+        String xml = "<billingTimeRoot><map><entry><key><text>2026-12-31T10:20:30+05:45</text></key>"
+                + "<value><text>2027-01-01T10:20:30-03:30</text></value></entry></map></billingTimeRoot>";
+        assertEquals(root.map, roundTrip(xml, root).map);
+    }
+
+    public void testLocalDateKeysAndValues() throws Exception {
+        DateRoot root = new DateRoot();
+        root.map.put(new BillingDate("2026-12-31"), new BillingDate("2027-01-01"));
+        String xml = "<dateRoot><map><entry><key>2026-12-31</key><value>2027-01-01</value></entry></map></dateRoot>";
+        assertEquals(root.map, roundTrip(xml, root).map);
     }
 
     public void testCells() throws Exception {
@@ -167,6 +193,96 @@ public class AdapterToUnsupportedTypeInMapTestCases extends AdapterRoundTripTest
     }
 
     public abstract static class GenericAdapter<T> extends XmlAdapter<Map<String, T[]>, Cells> {
+    }
+
+    @XmlJavaTypeAdapter(BillingMonthAdapter.class)
+    public static class BillingMonth extends Text {
+
+        public BillingMonth() {
+        }
+
+        BillingMonth(String text) {
+            this.text = text;
+        }
+    }
+
+    public static class BillingMonthAdapter extends XmlAdapter<YearMonth, BillingMonth> {
+
+        @Override
+        public YearMonth marshal(BillingMonth value) {
+            return value == null ? null : YearMonth.parse(value.text);
+        }
+
+        @Override
+        public BillingMonth unmarshal(YearMonth value) {
+            return value == null ? null : new BillingMonth(value.toString());
+        }
+    }
+
+    @XmlRootElement
+    public static class BillingRoot {
+
+        public Map<BillingMonth, BillingMonth> map = new LinkedHashMap<>();
+    }
+
+    @XmlJavaTypeAdapter(BillingTimeAdapter.class)
+    public static class BillingTime extends Text {
+
+        public BillingTime() {
+        }
+
+        BillingTime(String text) {
+            this.text = text;
+        }
+    }
+
+    public static class BillingTimeAdapter extends XmlAdapter<OffsetDateTime, BillingTime> {
+
+        @Override
+        public OffsetDateTime marshal(BillingTime value) {
+            return value == null ? null : OffsetDateTime.parse(value.text);
+        }
+
+        @Override
+        public BillingTime unmarshal(OffsetDateTime value) {
+            return value == null ? null : new BillingTime(value.toString());
+        }
+    }
+
+    @XmlRootElement
+    public static class BillingTimeRoot {
+
+        public Map<BillingTime, BillingTime> map = new LinkedHashMap<>();
+    }
+
+    @XmlJavaTypeAdapter(BillingDateAdapter.class)
+    public static class BillingDate extends Text {
+
+        public BillingDate() {
+        }
+
+        BillingDate(String text) {
+            this.text = text;
+        }
+    }
+
+    public static class BillingDateAdapter extends XmlAdapter<LocalDate, BillingDate> {
+
+        @Override
+        public LocalDate marshal(BillingDate value) {
+            return value == null ? null : LocalDate.parse(value.text);
+        }
+
+        @Override
+        public BillingDate unmarshal(LocalDate value) {
+            return value == null ? null : new BillingDate(value.toString());
+        }
+    }
+
+    @XmlRootElement
+    public static class DateRoot {
+
+        public Map<BillingDate, BillingDate> map = new LinkedHashMap<>();
     }
 
     @XmlJavaTypeAdapter(CellsAdapter.class)

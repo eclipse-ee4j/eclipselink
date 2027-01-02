@@ -21,6 +21,12 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.OffsetTime;
+import java.time.Year;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -274,7 +280,9 @@ public final class AnnotationsProcessor {
     private static final Set<Class<?>> ADAPTED_MAPS = Set.of(Map.class, SortedMap.class, NavigableMap.class,
             ConcurrentMap.class, HashMap.class, LinkedHashMap.class, TreeMap.class);
     // classes of the JDK without a default XML type which are converted from and to text
-    private static final Set<Class<?>> ADAPTED_VALUES = Set.of(Number.class, File.class);
+    // without OffsetDateTime, which would be read with the offset of the default time zone
+    private static final Set<Class<?>> ADAPTED_VALUES = Set.of(Number.class, File.class, Instant.class,
+            LocalDate.class, LocalDateTime.class, LocalTime.class, OffsetTime.class, Year.class);
     private Map<java.lang.reflect.Type, Class<?>> collectionClassesToGeneratedClasses;
     private Map<Class<?>, java.lang.reflect.Type> generatedClassesToCollectionClasses;
     private Map<JavaClass, List<TypeMappingInfo>> javaClassToTypeMappingInfos;
@@ -1366,7 +1374,7 @@ public final class AnnotationsProcessor {
         }
         if (helper.isBuiltInJavaType(type)) {
             String name = type.getRawName();
-            return helper.getXMLToJavaTypeMap().containsKey(name) || name.startsWith("java.time.") || name.startsWith("javax.xml.datatype.")
+            return helper.getXMLToJavaTypeMap().containsKey(name) || name.startsWith("javax.xml.datatype.")
                     || isOneOf(type, ADAPTED_VALUES);
         }
         if (type.isInterface()) {
