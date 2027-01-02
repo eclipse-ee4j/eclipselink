@@ -91,6 +91,7 @@ import org.eclipse.persistence.mappings.foundation.MapComponentMapping;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.ComplexQueryResult;
 import org.eclipse.persistence.queries.DataModifyQuery;
+import org.eclipse.persistence.queries.DataReadQuery;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.DeleteObjectQuery;
 import org.eclipse.persistence.queries.InsertObjectQuery;
@@ -638,6 +639,13 @@ public abstract class CollectionMapping extends ForeignReferenceMapping implemen
         // Rebind MappedKeyMapContainerPolicy.valueMapping after aggregate descriptor clone.
         if (clone.containerPolicy.isMappedKeyMapPolicy() && clone instanceof MapComponentMapping) {
             ((MappedKeyMapContainerPolicy) clone.containerPolicy).setValueMapping((MapComponentMapping) clone);
+        }
+        // The selection query keeps using the policy of the mapping, only that one is initialized. It holds for example the mapping of the map key.
+        ReadQuery query = getSelectionQuery();
+        if (query.isReadAllQuery() && ((ReadAllQuery) query).getContainerPolicy() == this.containerPolicy) {
+            ((ReadAllQuery) clone.getSelectionQuery()).setContainerPolicy(clone.containerPolicy);
+        } else if (query.isDataReadQuery() && ((DataReadQuery) query).getContainerPolicy() == this.containerPolicy) {
+            ((DataReadQuery) clone.getSelectionQuery()).setContainerPolicy(clone.containerPolicy);
         }
 
         return clone;

@@ -272,32 +272,34 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
                     @Override
                     public Map.Entry<K, V> next() {
                         this.currentObject = this.delegateIterator.next();
-                        return this.currentObject;
+                        return new TrackedEntry(iterated, this.currentObject);
                     }
 
                     @Override
                     public void remove() {
                         this.delegateIterator.remove();
                         if (currentObject != null) {
-                            raiseIteratorRemoveChangeEvent(iterated, currentObject.getKey(), currentObject.getValue());
+                            raiseIteratorChangeEvents(iterated, currentObject.getKey(), currentObject.getValue(), null);
                         }
-                    }
-
-                    @Override
-                    public void forEachRemaining(Consumer<? super java.util.Map.Entry<K, V>> action) {
-                        this.delegateIterator.forEachRemaining(action);
                     }
                 };
             }
 
             @Override
             public Object[] toArray() {
-                return this.delegateSet.toArray();
+                return toArray(new Object[0]);
             }
 
             @Override
+            @SuppressWarnings("unchecked")
             public <T> T[] toArray(T[] a) {
-                return this.delegateSet.toArray(a);
+                Hashtable<K, V> iterated = IndirectMap.this.getDelegate();
+                T[] entries = iterated.entrySet().toArray(a);
+                // A larger array has null after the last entry.
+                for (int i = 0; i < entries.length && entries[i] != null; i++) {
+                    entries[i] = (T) new TrackedEntry(iterated, (Map.Entry<K, V>) entries[i]);
+                }
+                return entries;
             }
 
             @Override
@@ -307,10 +309,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
 
             @Override
             public boolean remove(Object o) {
-                if (!(o instanceof Map.Entry)) {
+                if (!(o instanceof Map.Entry<?, ?> entry)) {
                     return false;
                 }
-                return (IndirectMap.this.remove(((Map.Entry) o).getKey()) != null);
+                synchronized (IndirectMap.this) {
+                    // The key can have another value now, the entry is not in the map then.
+                    V value = IndirectMap.this.get(entry.getKey());
+                    return value != null && value.equals(entry.getValue()) && IndirectMap.this.remove(entry.getKey()) != null;
+                }
             }
 
             @Override
@@ -342,11 +348,7 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             public boolean removeAll(Collection<?> c) {
                 boolean result = false;
                 for (Object object : c) {
-                    if (!(object instanceof Map.Entry)) {
-                        continue;
-                    }
-                    Object removed = IndirectMap.this.remove(((Map.Entry) object).getKey());
-                    if (removed != null) {
+                    if (remove(object)) {
                         result = true;
                     }
                 }
@@ -382,25 +384,66 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
             }
 
             @Override
-            public Stream<Map.Entry<K, V>> stream() {
-                return this.delegateSet.stream();
-            }
-
-            @Override
-            public Stream<java.util.Map.Entry<K, V>> parallelStream() {
-                return this.delegateSet.parallelStream();
-            }
-
-            @Override
             public void forEach(Consumer<? super java.util.Map.Entry<K, V>> action) {
-                this.delegateSet.forEach(action);
-            }
-
-            @Override
-            public Spliterator<java.util.Map.Entry<K, V>> spliterator() {
-                return this.delegateSet.spliterator();
+                // Take the map lock before accessing the delegate, as get() and put() do.
+                synchronized (IndirectMap.this) {
+                    Set.super.forEach(action);
+                }
             }
         };
+    }
+
+    /**
+     * An entry of the entry set. A new value raises the same change events as {@link #put(Object, Object)}.
+     */
+    private final class TrackedEntry implements Map.Entry<K, V> {
+
+        private final Hashtable<K, V> iterated;
+        private final Map.Entry<K, V> entry;
+
+        private TrackedEntry(Hashtable<K, V> iterated, Map.Entry<K, V> entry) {
+            this.iterated = iterated;
+            this.entry = entry;
+        }
+
+        @Override
+        public K getKey() {
+            return this.entry.getKey();
+        }
+
+        @Override
+        public V getValue() {
+            return this.entry.getValue();
+        }
+
+        @Override
+        public V setValue(V value) {
+            synchronized (IndirectMap.this) {
+                K key = getKey();
+                // An entry that was removed from the map does not change the map.
+                boolean inMap = getValue() != null && IndirectMap.this.getDelegate().get(key) == getValue();
+                V oldValue = this.entry.setValue(value);
+                if (inMap && IndirectMap.this.getDelegate().get(key) == value) {
+                    raiseIteratorChangeEvents(iterated, key, oldValue, value);
+                }
+                return oldValue;
+            }
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return this.entry.equals(o);
+        }
+
+        @Override
+        public int hashCode() {
+            return this.entry.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return this.entry.toString();
+        }
     }
 
     /**
@@ -954,11 +997,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
     }
 
     /**
-     * Raise the event for an entry that an iterator removed from the map it goes over. Indirect maps that were nested
-     * after the iterator was created don't know about the removal, they have to report it too.
+     * Report an entry removal or replacement to this map and any delegates nested since iteration
+     * began. Hashtable disallows null values, so a null new value denotes removal.
      */
-    private void raiseIteratorRemoveChangeEvent(Hashtable<K, V> iterated, K key, V value) {
-        raiseRemoveChangeEvent(key, value);
+    private void raiseIteratorChangeEvents(Hashtable<K, V> iterated, K key, V oldValue, V newValue) {
+        raiseEntryChangeEvents(key, oldValue, newValue);
+        if (getDelegate() == iterated) {
+            return;
+        }
         List<IndirectMap<K, V>> nestedMaps = new ArrayList<>();
         Hashtable<K, V> current = getDelegate();
         while (current != iterated && current instanceof IndirectMap<K, V> nested) {
@@ -967,7 +1013,14 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
         }
         // It is a different map after a refresh.
         if (current == iterated) {
-            nestedMaps.forEach(nested -> nested.raiseRemoveChangeEvent(key, value));
+            nestedMaps.forEach(nested -> nested.raiseEntryChangeEvents(key, oldValue, newValue));
+        }
+    }
+
+    private void raiseEntryChangeEvents(K key, V oldValue, V newValue) {
+        raiseRemoveChangeEvent(key, oldValue);
+        if (newValue != null) {
+            raiseAddChangeEvent(key, newValue);
         }
     }
 
@@ -1178,13 +1231,7 @@ public class IndirectMap<K, V> extends Hashtable<K, V> implements CollectionChan
 
             @Override
             public boolean removeAll(Collection<?> c) {
-                boolean result = false;
-                for (Iterator<?> iterator = c.iterator(); iterator.hasNext(); ) {
-                    if (remove(iterator.next())) {
-                        result = true;
-                    }
-                }
-                return result;
+                return removeIf(c::contains);
             }
 
             @Override

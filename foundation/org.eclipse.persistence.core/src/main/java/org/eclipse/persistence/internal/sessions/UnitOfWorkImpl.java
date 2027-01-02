@@ -4528,12 +4528,12 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
             Session rootSession = this.getRootSession(null).getParent() == null ? this.getRootSession(null) : this.getRootSession(null).getParent();
             cacheKey = ((org.eclipse.persistence.internal.sessions.IdentityMapAccessor)rootSession.getIdentityMapAccessor()).getCacheKeyForObject(objectToRegister);
             objectToRegisterId = this.getId(objectToRegister);
-            if (cacheKey != null) {
+            if (CacheKey.caches(cacheKey)) {
                 log(SessionLog.FINEST, SessionLog.CACHE, "cache_hit", new Object[] {objectToRegister.getClass(), objectToRegisterId});
             } else {
                 log(SessionLog.FINEST, SessionLog.CACHE, "cache_miss", new Object[] {objectToRegister.getClass(), objectToRegisterId});
             }
-            if (cacheKey != null && currentThread.hashCode() != cacheKey.CREATION_THREAD_HASHCODE) {
+            if (CacheKey.caches(cacheKey) && currentThread.hashCode() != cacheKey.CREATION_THREAD_HASHCODE) {
                 log(SessionLog.FINEST, SessionLog.CACHE, "cache_thread_info", new Object[]{objectToRegister.getClass(), objectToRegisterId,
                         cacheKey.CREATION_THREAD_ID, cacheKey.CREATION_THREAD_NAME,
                         currentThread.getId(), currentThread.getName()});
@@ -4588,7 +4588,7 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
                     if (objectToRegister instanceof PersistenceEntity){
                         cacheKey = ((PersistenceEntity)objectToRegister)._persistence_getCacheKey();
                     }
-                    if (cacheKey == null){
+                    if (!CacheKey.caches(cacheKey)){
                         cacheKey = new CacheKey(primaryKey);
                         cacheKey.setReadTime(System.currentTimeMillis());
                         cacheKey.setIsolated(true); // if the cache does not have a version then this must be built from the supplied version

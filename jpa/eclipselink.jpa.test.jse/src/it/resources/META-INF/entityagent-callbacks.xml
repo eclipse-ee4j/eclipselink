@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
+    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -37,9 +38,8 @@
         <attributes>
             <id name="id"/>
             <basic name="name"/>
-            <basic name="note"/>
+            <basic name="note"><exclude-from-versioning/></basic>
             <version name="version"/>
-            <excluded-from-versioning name="note"/>
             <transient name="events"/>
         </attributes>
     </entity>

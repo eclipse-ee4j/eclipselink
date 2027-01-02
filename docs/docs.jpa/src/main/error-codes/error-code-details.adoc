@@ -2023,6 +2023,10 @@ Message:: The message of the exception that EclipseLink wrapped.
 Cause:: An EIS operation failed with an exception that isn't a resource adapter exception.
 Action:: Inspect the internal exception.
 
+=== 17002
+Cause:: An `EISConnectionSpec` was asked for a JDBC connection, which happens when it is set as the connector of a `DatabaseLogin`. An EIS connection spec only works with an `EISLogin`.
+Action:: Use an EIS connection spec with an `EISLogin`, and a JDBC connector, such as `DefaultConnector` or `JNDIConnector`, with a `DatabaseLogin`.
+
 === 17007
 Cause:: The specified property is not set.
 Action:: Verify your interaction and ensure that the specified property is set.
@@ -2095,6 +2099,14 @@ Cause:: EclipseLink cannot delete the specified file.
 === 17025
 Cause:: No grouping element is specified: this mapping requires a foreign key grouping element, as multiple foreign keys exist.
 Action:: Verify your EIS mappings.
+
+=== 17026
+Cause:: An Oracle NoSQL interaction has neither an interaction spec nor the `nosql.operation` property (`OracleNoSQLPlatform.OPERATION`).
+Action:: Set the `nosql.operation` property on the interaction to an `OracleNoSQLOperation` name, such as `GET` or `PUT`, or set an `OracleNoSQLInteractionSpec` on it.
+
+=== 17027
+Cause:: The descriptor of an Oracle NoSQL query has no table name. For an EIS descriptor the table name is its data type.
+Action:: Set the data type of the descriptor, with `@NoSql(dataType = ...)` or `EISDescriptor.setDataTypeName()`.
 
 == DiscoveryException
 
@@ -2223,6 +2235,13 @@ Action:: Commit or roll back the active transaction first.
 === 23014
 Cause:: `EntityManager.getTransaction()` was used in a persistence unit whose transaction type is JTA.
 Action:: Use JTA transactions, or set the transaction type of the persistence unit to `RESOURCE_LOCAL`.
+
+=== 23017
+Cause:: Defined for an entity transaction operation that needs an active transaction, but EclipseLink doesn't throw it: such cases report 23012.
+
+=== 23018
+Cause:: The JTA 1.1 transaction controller of the GlassFish, JBoss, WildFly or WebLogic server platform could not get the `jakarta.transaction.TransactionSynchronizationRegistry`, because its JNDI lookup failed (`java:comp/TransactionSynchronizationRegistry` on GlassFish, `java:jboss/TransactionSynchronizationRegistry` on JBoss and WildFly, `weblogic/transaction/TransactionSynchronizationRegistry` on WebLogic). The internal exception is the 23001 lookup error.
+Action:: Examine the internal exception, and check that the server platform of the persistence unit matches the application server.
 
 == XMLMarshalException
 

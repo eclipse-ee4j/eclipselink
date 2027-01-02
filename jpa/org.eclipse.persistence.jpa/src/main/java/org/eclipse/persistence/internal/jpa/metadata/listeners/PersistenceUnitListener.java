@@ -1,4 +1,5 @@
 /*
+ * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -27,9 +28,12 @@ import jakarta.persistence.PostCreate;
 import jakarta.persistence.PreClose;
 
 import org.eclipse.persistence.exceptions.ValidationException;
+import org.eclipse.persistence.internal.jpa.metadata.MetadataLogger;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataClass;
 import org.eclipse.persistence.internal.jpa.metadata.accessors.objects.MetadataMethod;
 import org.eclipse.persistence.internal.security.PrivilegedAccessHelper;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
+import org.eclipse.persistence.logging.SessionLog;
 
 /**
  * INTERNAL:
@@ -42,21 +46,21 @@ public final class PersistenceUnitListener {
 
     private final String className;
     private final boolean annotations;
-    private final String postCreate;
-    private final String preClose;
+    private final List<String> postCreate;
+    private final List<String> preClose;
 
-    public PersistenceUnitListener(String className, boolean annotations, String postCreate, String preClose) {
+    public PersistenceUnitListener(String className, boolean annotations, List<String> postCreate, List<String> preClose) {
         this.className = className;
         this.annotations = annotations;
-        this.postCreate = postCreate;
-        this.preClose = preClose;
+        this.postCreate = List.copyOf(postCreate);
+        this.preClose = List.copyOf(preClose);
     }
 
     @Override
     public boolean equals(Object other) {
         return other instanceof PersistenceUnitListener listener
                 && className.equals(listener.className) && annotations == listener.annotations
-                && Objects.equals(postCreate, listener.postCreate) && Objects.equals(preClose, listener.preClose);
+                && postCreate.equals(listener.postCreate) && preClose.equals(listener.preClose);
     }
 
     public String getClassName() {
@@ -85,7 +89,8 @@ public final class PersistenceUnitListener {
     }
 
     /** Resolve and validate only after the public factory's deployment is ready. */
-    public Resolved resolve(ClassLoader loader) {
+    public Resolved resolve(AbstractSession session) {
+        ClassLoader loader = session.getLoader();
         Class<?> listenerClass = PrivilegedAccessHelper.callDoPrivilegedWithException(
                 () -> PrivilegedAccessHelper.getClassForName(className, true, loader),
                 exception -> ValidationException.unableToLoadClass(className, exception));
@@ -109,11 +114,16 @@ public final class PersistenceUnitListener {
         resolveXML(listenerClass, methods, postCreate, createMethods);
         resolveXML(listenerClass, methods, preClose, closeMethods);
         if (annotations) {
+            // XML overrides the annotated method with the same parameter type.
+            Map<Class<?>, Method> xmlCreateMethods = Map.copyOf(createMethods);
+            Map<Class<?>, Method> xmlCloseMethods = Map.copyOf(closeMethods);
             for (Method method : methods) {
-                if (postCreate == null && method.isAnnotationPresent(PostCreate.class)) {
+                if (method.isAnnotationPresent(PostCreate.class)
+                        && !isOverriddenInXML(PostCreate.class, method, xmlCreateMethods, session)) {
                     addMethod(listenerClass, method, createMethods);
                 }
-                if (preClose == null && method.isAnnotationPresent(PreClose.class)) {
+                if (method.isAnnotationPresent(PreClose.class)
+                        && !isOverriddenInXML(PreClose.class, method, xmlCloseMethods, session)) {
                     addMethod(listenerClass, method, closeMethods);
                 }
             }
@@ -145,20 +155,29 @@ public final class PersistenceUnitListener {
         return parameter == EntityManagerFactory.class || parameter == EntityManager.class || parameter == EntityAgent.class;
     }
 
-    private static void resolveXML(Class<?> listenerClass, List<Method> candidates, String name,
+    private boolean isOverriddenInXML(Class<?> event, Method method, Map<Class<?>, Method> xmlMethods, AbstractSession session) {
+        Method xmlMethod = method.getParameterCount() == 1 ? xmlMethods.get(method.getParameterTypes()[0]) : null;
+        if (xmlMethod != null && !xmlMethod.equals(method)) {
+            session.log(SessionLog.WARNING, SessionLog.METADATA, MetadataLogger.IGNORE_ANNOTATED_CALLBACK, new Object[] {
+                    className, event.getName(), method.getName(), xmlMethod.getName(), method.getParameterTypes()[0].getName()});
+        }
+        return xmlMethod != null;
+    }
+
+    private static void resolveXML(Class<?> listenerClass, List<Method> candidates, List<String> names,
             Map<Class<?>, Method> methods) {
-        if (name == null) {
-            return;
-        }
-        // M7 leaves XML overload resolution unspecified. Select each legal exact
-        // lifecycle parameter type, rather than the first method reflection returns.
-        for (Method method : candidates) {
-            if (method.getName().equals(name) && hasLifecycleParameter(method)) {
-                addMethod(listenerClass, method, methods);
+        for (String name : names) {
+            // A name stands for all overloads with a legal lifecycle parameter type.
+            boolean found = false;
+            for (Method method : candidates) {
+                if (method.getName().equals(name) && hasLifecycleParameter(method)) {
+                    addMethod(listenerClass, method, methods);
+                    found = true;
+                }
             }
-        }
-        if (methods.isEmpty()) {
-            throw ValidationException.invalidCallbackMethod(listenerClass, name);
+            if (!found) {
+                throw ValidationException.invalidCallbackMethod(listenerClass, name);
+            }
         }
     }
 

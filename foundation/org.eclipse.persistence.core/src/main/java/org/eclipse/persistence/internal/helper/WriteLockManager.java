@@ -456,7 +456,7 @@ public class WriteLockManager {
                             // set the cache key on the merge manager for
                             // the object that could not be acquired
                             mergeManager.setWriteLockQueued(objectChangeSet.getId());
-                            if (activeCacheKey != null){
+                            if (CacheKey.caches(activeCacheKey)){
                                 //wait on the lock of the object that we couldn't get.
                                 activeCacheKey.getInstanceLock().lock();
                                 try {
@@ -612,7 +612,7 @@ public class WriteLockManager {
             } else {
                 primaryKeyToLock = referenceDescriptor.getObjectBuilder().extractPrimaryKeyFromObject(objectToLock, cloningSession);
                 CacheKey cacheKey = cloningSession.getIdentityMapAccessorInstance().getCacheKeyForObjectForLock(primaryKeyToLock, objectToLock.getClass(), referenceDescriptor);
-                if (cacheKey == null) {
+                if (!CacheKey.caches(cacheKey)) {
                     // Cache key may be null for no-identity map, missing or deleted object, just create a new one to be locked.
                     cacheKey = new CacheKey(primaryKeyToLock);
                     cacheKey.setReadTime(System.currentTimeMillis());

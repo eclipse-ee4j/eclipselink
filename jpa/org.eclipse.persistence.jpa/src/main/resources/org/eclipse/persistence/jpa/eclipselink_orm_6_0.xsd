@@ -1134,7 +1134,6 @@ Contributors:
       <xsd:element name="element-collection" type="orm:element-collection" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="embedded" type="orm:embedded" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="transformation" type="orm:transformation" minOccurs="0" maxOccurs="unbounded"/>
-      <xsd:element name="excluded-from-versioning" type="orm:excluded-from-versioning" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="transient" type="orm:transient" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="structure" type="orm:structure" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="array" type="orm:array" minOccurs="0" maxOccurs="unbounded"/>
@@ -1183,6 +1182,7 @@ Contributors:
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="return-insert" type="orm:return-insert" minOccurs="0"/>
       <xsd:element name="return-update" type="orm:emptyType" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="fetch" type="orm:fetch-type"/>
@@ -1236,6 +1236,7 @@ Contributors:
       <xsd:element name="property" type="orm:property" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string"/>
     <xsd:attribute name="fetch" type="orm:fetch-type"/>
@@ -1309,6 +1310,7 @@ Contributors:
       <xsd:element name="property" type="orm:property" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string"/>
     <xsd:attribute name="fetch" type="orm:fetch-type"/>
@@ -2439,6 +2441,7 @@ Contributors:
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
       <xsd:element name="delete-all" type="orm:emptyType" minOccurs="0"/>
       <xsd:group ref="orm:partitioning-group"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="target-class" type="xsd:string"/>
@@ -2507,6 +2510,7 @@ Contributors:
       </xsd:choice>
       <xsd:element name="property" type="orm:property" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="database-type" type="xsd:string" use="required"/>
@@ -2582,6 +2586,7 @@ Contributors:
       <xsd:element name="property" type="orm:property" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="field" type="orm:field" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="access" type="orm:access-type"/>
@@ -2619,27 +2624,46 @@ Contributors:
         Defines an entity listener to be invoked at lifecycle events
         for the entities that list this listener.
 
+        If the entity listener class has several overloaded methods
+        with the name specified by method-name, then all of them are
+        registered as callback methods for the given lifecycle event.
+
       </xsd:documentation>
     </xsd:annotation>
     <xsd:sequence>
       <xsd:element name="description" type="xsd:string" minOccurs="0"/>
-      <xsd:element name="pre-merge" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="pre-persist" type="orm:pre-persist" minOccurs="0"/>
+      <xsd:element name="pre-merge" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-persist" type="orm:pre-persist"
+                   minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="post-persist" type="orm:post-persist"
-                   minOccurs="0"/>
-      <xsd:element name="pre-remove" type="orm:pre-remove" minOccurs="0"/>
-      <xsd:element name="post-remove" type="orm:post-remove" minOccurs="0"/>
-      <xsd:element name="pre-update" type="orm:pre-update" minOccurs="0"/>
-      <xsd:element name="post-update" type="orm:post-update" minOccurs="0"/>
-      <xsd:element name="pre-upsert" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="post-upsert" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="pre-insert" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="post-insert" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="pre-delete" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="post-delete" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="post-load" type="orm:post-load" minOccurs="0"/>
-      <xsd:element name="post-create" type="orm:lifecycle-callback" minOccurs="0"/>
-      <xsd:element name="pre-close" type="orm:lifecycle-callback" minOccurs="0"/>
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-remove" type="orm:pre-remove"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-remove" type="orm:post-remove"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-update" type="orm:pre-update"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-update" type="orm:post-update"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-upsert" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-upsert" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-insert" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-insert" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-delete" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-delete" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-load" type="orm:post-load"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="post-create" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
+      <xsd:element name="pre-close" type="orm:lifecycle-callback"
+                   minOccurs="0" maxOccurs="unbounded"/>
     </xsd:sequence>
     <xsd:attribute name="class" type="xsd:string" use="required"/>
   </xsd:complexType>
@@ -3340,6 +3364,7 @@ Contributors:
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
       <xsd:group ref="orm:partitioning-group"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="target-entity" type="xsd:string"/>
@@ -3385,6 +3410,7 @@ Contributors:
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
       <xsd:group ref="orm:partitioning-group"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="target-entity" type="xsd:string"/>
@@ -3851,24 +3877,6 @@ Contributors:
       <xsd:enumeration value="FETCHED"/>
     </xsd:restriction>
   </xsd:simpleType>
-
-  <!-- **************************************************** -->
-
-  <xsd:complexType name="excluded-from-versioning">
-    <xsd:annotation>
-      <xsd:documentation>
-
-        @Target({METHOD, FIELD})
-        @Retention(RUNTIME)
-        public @interface ExcludedFromVersioning {}
-
-        EclipseLink allows one excluded-from-versioning element for each
-        attribute that is excluded.
-
-      </xsd:documentation>
-    </xsd:annotation>
-    <xsd:attribute name="name" type="xsd:string" use="required"/>
-  </xsd:complexType>
 
   <!-- **************************************************** -->
 
@@ -4540,6 +4548,7 @@ Contributors:
      <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
      <xsd:element name="delete-all" type="orm:emptyType" minOccurs="0"/>
      <xsd:group ref="orm:partitioning-group"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="target-entity" type="xsd:string"/>
@@ -4590,6 +4599,7 @@ Contributors:
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
       <xsd:group ref="orm:partitioning-group"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="target-entity" type="xsd:string"/>
@@ -5559,6 +5569,7 @@ Contributors:
     <xsd:sequence>
       <xsd:element name="property" type="orm:property" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="access" type="orm:access-type"/>
@@ -6023,6 +6034,7 @@ Contributors:
       <xsd:element name="write-transformer" type="orm:write-transformer" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="property" type="orm:property" minOccurs="0" maxOccurs="unbounded"/>
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="fetch" type="orm:fetch-type"/>
@@ -6243,6 +6255,7 @@ Contributors:
       <xsd:element name="access-methods" type="orm:access-methods" minOccurs="0"/>
       <xsd:element name="noncacheable" type="orm:emptyType" minOccurs="0"/>
       <xsd:group ref="orm:partitioning-group"/>
+      <xsd:element name="exclude-from-versioning" type="orm:emptyType" minOccurs="0"/>
     </xsd:sequence>
     <xsd:attribute name="name" type="xsd:string" use="required"/>
     <xsd:attribute name="target-interface" type="xsd:string"/>

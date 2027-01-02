@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
+ * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2018, 2024 IBM Corporation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -992,6 +992,24 @@ public class ExpressionOperator implements Serializable {
                 return  this.selector == Equal;
             } else if ((left == null) || (right == null)) {
                 return this.selector == NotEqual;
+            }
+            boolean equal = (this.selector == Equal);
+            if (left instanceof Integer leftInteger) {
+                if (right instanceof Integer rightInteger) {
+                    return (leftInteger.intValue() == rightInteger.intValue()) == equal;
+                }
+            } else if (left instanceof Long leftLong) {
+                if (right instanceof Long rightLong) {
+                    return (leftLong.longValue() == rightLong.longValue()) == equal;
+                }
+            } else if (left instanceof Short leftShort) {
+                if (right instanceof Short rightShort) {
+                    return (leftShort.shortValue() == rightShort.shortValue()) == equal;
+                }
+            } else if (left instanceof Byte leftByte) {
+                if (right instanceof Byte rightByte) {
+                    return (leftByte.byteValue() == rightByte.byteValue()) == equal;
+                }
             }
             if (left instanceof Number
                     && left instanceof Comparable<?> c1 && right instanceof Comparable<?> c2

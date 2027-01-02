@@ -47,7 +47,6 @@
         <module>docs.jpa</module>
         <module>docs.moxy</module>
         <module>docs.solutions</module>
-        <module>docs.ug</module>
     </modules>
 
     <build>

@@ -64,6 +64,7 @@ public class PlatformSerializationTest {
     /** The serialVersionUID of each class in master at commit 9dbe97deaa. */
     private static final Map<Class<?>, Long> SERIAL_VERSION_UIDS = new LinkedHashMap<>();
     static {
+        SERIAL_VERSION_UIDS.put(org.eclipse.persistence.internal.databaseaccess.DatasourcePlatform.class, 3877027320107475455L);
         SERIAL_VERSION_UIDS.put(org.eclipse.persistence.internal.databaseaccess.DatabasePlatform.class, -222386250118217116L);
         SERIAL_VERSION_UIDS.put(DatabasePlatform.class, 5863019958471433477L);
         SERIAL_VERSION_UIDS.put(DB2Platform.class, -4227325558365429520L);

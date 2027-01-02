@@ -138,4 +138,57 @@ public class TestEntityAgentGraphCycles {
             assertEquals(1, parent.getNext().getLoads());
         }
     }
+
+    @Test
+    public void multipleKeepsEachCycleWithinItsOwnResult() {
+        try (EntityAgent agent = woven.createEntityAgent()) {
+            agent.<Connection>runWithConnection(connection -> {
+                try (var sql = connection.createStatement()) {
+                    sql.executeUpdate("INSERT INTO EA_GRAPH_LAZY (ID, NAME, DETAIL) VALUES (351, 'one', 'one')");
+                    sql.executeUpdate("INSERT INTO EA_GRAPH_LAZY (ID, NAME, DETAIL) VALUES (352, 'two', 'two')");
+                    sql.executeUpdate("UPDATE EA_GRAPH_LAZY SET NEXT_ID = 352 WHERE ID = 351");
+                    sql.executeUpdate("UPDATE EA_GRAPH_LAZY SET NEXT_ID = 351 WHERE ID = 352");
+                }
+            });
+            var graph = agent.createEntityGraph(AgentLazyNode.class);
+            graph.addSubgraph("next").addAttributeNodes("next");
+            var rows = agent.getMultiple(graph, java.util.List.of(351L, 351L));
+            org.junit.Assert.assertNotSame(rows.getFirst(), rows.getLast());
+            for (var row : rows) {
+                assertSame(row, row.getNext().getNext());
+            }
+        }
+    }
+
+    @Test
+    public void agentGraphOnTwoDistinctMissesUsesOneSelect() {
+        try (EntityAgent agent = woven.createEntityAgent()) {
+            agent.<Connection>runWithConnection(connection -> {
+                try (var sql = connection.createStatement()) {
+                    sql.executeUpdate("INSERT INTO EA_GRAPH_LAZY (ID, NAME, DETAIL) VALUES (401, 'left', 'left detail')");
+                    sql.executeUpdate("INSERT INTO EA_GRAPH_LAZY (ID, NAME, DETAIL) VALUES (402, 'right', 'right detail')");
+                }
+            });
+            var graph = agent.createEntityGraph(AgentLazyNode.class);
+            graph.addAttributeNodes("detail");
+            AtomicInteger calls = new AtomicInteger();
+            SessionEventAdapter counter = new SessionEventAdapter() {
+                @Override
+                public void preExecuteCall(SessionEvent event) {
+                    calls.incrementAndGet();
+                }
+            };
+            var events = woven.unwrap(JpaEntityManagerFactory.class).getServerSession().getEventManager();
+            events.addListener(counter);
+            try {
+                calls.set(0);
+                var rows = agent.findMultiple(graph, java.util.List.of(401L, 402L));
+                assertEquals(2, rows.size());
+                assertEquals("left detail", rows.get(0).getDetail());
+                assertEquals(1, calls.get());
+            } finally {
+                events.removeListener(counter);
+            }
+        }
+    }
 }

@@ -15,12 +15,19 @@
 //     Oracle - initial API and implementation from Oracle TopLink
 package org.eclipse.persistence.exceptions;
 
+import java.io.Serial;
+
 import org.eclipse.persistence.exceptions.i18n.ExceptionMessageGenerator;
 
 /**
  * <P><B>Purpose</B>: Concurrency deadlock or interupts will raise this exception.
  */
 public class ConcurrencyException extends EclipseLinkException {
+
+    // The value computed for the class up to 6.0.0-M1. New error codes don't change the serialized form.
+    @Serial
+    private static final long serialVersionUID = -1670745508506774296L;
+
     public final static int WAIT_WAS_INTERRUPTED = 2001;
     public final static int WAIT_FAILURE_SERVER = 2002;
     public final static int WAIT_FAILURE_CLIENT = 2003;
@@ -32,6 +39,7 @@ public class ConcurrencyException extends EclipseLinkException {
     public final static int MAX_TRIES_EXCEDED_FOR_LOCK_ON_BUILD_OBJECT = 2009;
     public final static int ACTIVE_LOCK_ALREADY_TRANSITIONED = 2010;
     public final static int WAIT_TIMEOUT_CONNECTION_POOL = 2011;
+    public final static int WAIT_TIMEOUT_NON_POOLED_CONNECTION = 2012;
 
     /**
      * INTERNAL:
@@ -114,6 +122,17 @@ public class ConcurrencyException extends EclipseLinkException {
 
         ConcurrencyException concurrencyException = new ConcurrencyException(ExceptionMessageGenerator.buildMessage(ConcurrencyException.class, WAIT_TIMEOUT_CONNECTION_POOL, args));
         concurrencyException.setErrorCode(WAIT_TIMEOUT_CONNECTION_POOL);
+        return concurrencyException;
+    }
+
+    /**
+     * The thread did not get a connection outside the connection pools within the wait timeout of the server session.
+     */
+    public static ConcurrencyException waitTimeoutOnNonPooledConnection(int waitTimeout, int maxNumberOfConnections) {
+        Object[] args = { String.valueOf(waitTimeout), String.valueOf(maxNumberOfConnections) };
+
+        ConcurrencyException concurrencyException = new ConcurrencyException(ExceptionMessageGenerator.buildMessage(ConcurrencyException.class, WAIT_TIMEOUT_NON_POOLED_CONNECTION, args));
+        concurrencyException.setErrorCode(WAIT_TIMEOUT_NON_POOLED_CONNECTION);
         return concurrencyException;
     }
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2026 IBM Corporation. All rights reserved.
  *
@@ -1536,7 +1536,8 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
         }
         if (query.isObjectLevelReadQuery()) {
             LoadGroup group = query.getLoadGroup();
-            if (group != null) {
+            // A report query applies its group to the selected objects.
+            if (group != null && !query.isReportQuery()) {
                 session.load(domainObject, group, query.getDescriptor(), false);
             }
         }
@@ -2699,6 +2700,10 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
                 AbstractSession session = unitOfWork.getParentIdentityMapSession(query);
                 if (preFetchedCacheKey == null){
                     originalCacheKey = session.getIdentityMapAccessorInstance().getCacheKeyForObject(primaryKey, descriptor.getJavaClass(), descriptor, false);
+                    // Mappings need a null source key to build from the row on a cache miss.
+                    if (!CacheKey.caches(originalCacheKey)) {
+                        originalCacheKey = null;
+                    }
                 }else{
                     originalCacheKey = preFetchedCacheKey;
                     originalCacheKey.acquireLock(query);

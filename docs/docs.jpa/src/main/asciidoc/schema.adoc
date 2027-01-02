@@ -92,8 +92,8 @@ metadata can be written in `orm.xml` and `eclipselink-orm.xml`:
 `post-insert`, `pre-delete` and `post-delete` lifecycle callbacks on
 `entity`, `mapped-superclass` and `entity-listener`, and `post-create`
 and `pre-close` on `entity-listener`
-* `excluded-from-versioning` in `attributes`. EclipseLink allows it more
-than once, one element for each attribute.
+* `exclude-from-versioning` in each mapping element of `attributes`
+except `id`, `embedded-id`, `version` and `transient`
 * `lock-scope` and `entity-graph` elements and the `result-class`
 attribute of `named-query`
 * `entity` results in `constructor-result`

@@ -15,6 +15,8 @@
  */
 // Contributors:
 //     Doug Clarke - initial implementation
+//     12/30/2026 - Doug Clarke
+//       - #3577: fail on bundle messages that MessageFormat can't show as written
 // Generated with the assistance of Claude Code (Anthropic)
 
 import java.io.File;
@@ -370,6 +372,14 @@ public final class ErrorCodeReference {
                         + ": add one with an introduction of the exception");
             }
         }
+        for (Bundle b : bundles.values()) {
+            for (Map.Entry<Integer, String> m : b.messages().entrySet()) {
+                String problem = patternProblem(m.getValue());
+                if (problem != null) {
+                    problems.add(b.bundleClass() + " error code " + m.getKey() + ": " + problem);
+                }
+            }
+        }
         // the codes of each section: those of its bundle and those described with a Message:: of their own
         List<Map.Entry<Family, TreeMap<Integer, Entry>>> sections = new ArrayList<>();
         Map<Integer, String> owners = new TreeMap<>();
@@ -465,6 +475,26 @@ public final class ErrorCodeReference {
 
     static String range(int first, int last) {
         return first == last ? String.valueOf(first) : first + "\u2013" + last;
+    }
+
+    /**
+     * Why ExceptionMessageGenerator can't show the bundle message as written, or null.
+     * It formats every message with MessageFormat, where a single quote starts quoted
+     * text: the quote is dropped, and so is any parameter up to the next quote
+     * ("query's" shows as "querys"). EclipseLink messages don't quote on purpose, so
+     * every apostrophe must be written as ''.
+     */
+    static String patternProblem(String pattern) {
+        if (pattern.replace("''", "").indexOf('\'') >= 0) {
+            return "a single quote, which MessageFormat drops (with any parameter up to the next quote):"
+                    + " write an apostrophe as '' in \"" + pattern + "\"";
+        }
+        try {
+            new MessageFormat(pattern);
+        } catch (IllegalArgumentException e) {
+            return "not a valid MessageFormat pattern (" + e.getMessage() + "): \"" + pattern + "\"";
+        }
+        return null;
     }
 
     /**

@@ -1,7 +1,7 @@
 /*
  * Copyright (c) 2006, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2006, 2026 IBM Corporation. All rights reserved.
- * Copyright (c) 2024 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2024, 2026 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -51,6 +51,7 @@
 package org.eclipse.persistence.internal.jpa.jpql;
 
 import org.eclipse.persistence.descriptors.ClassDescriptor;
+import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.expressions.ExpressionMath;
@@ -2324,7 +2325,7 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
         int lastIndex = pathExpression.pathSize() - 1;
 
         // Create the right chain of expressions
-        visitPathExpression(pathExpression, false, lastIndex - 1);
+        visitPathExpression(pathExpression, false, lastIndex);
 
         // Now create the SIZE expression
         String name = pathExpression.getPath(lastIndex);
@@ -3009,7 +3010,16 @@ final class ExpressionBuilderVisitor extends JPQLFunctionsAbstractBuilder implem
                             descriptor = queryContext.getDescriptor(referenceQueryKey.getReferenceClass());
                         }
                     }
-                    // Nothing was found
+                    // The root of the query, "this" is accepted in any case unless an attribute has that name
+                    else if (index == 0 && AbstractPathExpression.THIS.equalsIgnoreCase(path)) {
+                        continue;
+                    }
+                    // Nothing was found. The validation does not check all paths without an identification variable,
+                    // and without this segment the path would lead to something else.
+                    else if (expression.hasVirtualIdentificationVariable()) {
+                        throw QueryException.invalidQueryKeyInExpression(expression.toParsedText());
+                    }
+                    // Nothing was found, e.g. for the ID function if several attributes are the identifier
                     else {
                         break;
                     }

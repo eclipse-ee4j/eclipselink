@@ -59,7 +59,7 @@ import java.util.Set;
 import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -87,12 +87,16 @@ public class ConcurrencyManager implements Serializable {
     public static final Map<Thread, DeferredLockManager> DEFERRED_LOCK_MANAGERS = initializeDeferredLockManagers();
     // Used for logging in case of dead-lock detection. Unique instance id.
     private static final AtomicLong CONCURRENCY_MANAGER_ID = new AtomicLong(0);
+    private static final AtomicIntegerFieldUpdater<ConcurrencyManager> DEPTH = AtomicIntegerFieldUpdater.newUpdater(ConcurrencyManager.class, "depth");
 
     protected static boolean shouldTrackStack = PrivilegedAccessHelper.getSystemProperty(SystemProperties.RECORD_STACK_ON_LOCK) != null;
 
-    protected AtomicInteger numberOfReaders;
-    protected AtomicInteger depth;
-    protected AtomicInteger numberOfWritersWaiting;
+    // PERF: every cache key is a ConcurrencyManager, so the counters are plain values, not objects of their own.
+    // The numbers of readers and of waiting writers are only counted up and down while the instance lock is held.
+    // Isolated cache keys count the depth without the lock, so it is counted atomically.
+    protected volatile int numberOfReaders;
+    protected volatile int depth;
+    protected volatile int numberOfWritersWaiting;
     protected volatile transient Thread activeThread;
 
     protected boolean lockedByMergeManager;
@@ -115,7 +119,8 @@ public class ConcurrencyManager implements Serializable {
     private volatile long numberOfFailedReleasesForReading;
 
     private final Lock instanceLock  = new ReentrantLock();
-    private final Condition instanceLockCondition = instanceLock.newCondition();
+    // PERF: created by the first thread that waits, as almost no cache key ever has one. Guarded by the instance lock.
+    private transient Condition instanceLockCondition;
 
     private static final Map<Thread, ConcurrencyManager> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK = new ConcurrentHashMap<>();
     private static final Map<Thread, String> THREADS_TO_WAIT_ON_ACQUIRE_READ_LOCK_NAME_OF_METHOD_CREATING_TRACE = new ConcurrentHashMap<>();
@@ -140,12 +145,26 @@ public class ConcurrencyManager implements Serializable {
 
     /**
      * Initialize the newly allocated instance of this class.
-     * Set the depth to zero.
      */
     public ConcurrencyManager() {
-        this.depth  = new AtomicInteger(0);
-        this.numberOfReaders = new AtomicInteger(0);
-        this.numberOfWritersWaiting = new AtomicInteger(0);
+    }
+
+    /**
+     * Wait until another thread signals a change of this lock, or until the time is over.
+     * The caller must hold the instance lock.
+     */
+    private void awaitChange(long milliseconds) throws InterruptedException {
+        getInstanceLockCondition().await(milliseconds, TimeUnit.MILLISECONDS);
+    }
+
+    /**
+     * Wake up all threads that wait for a change of this lock. The caller must hold the instance lock.
+     */
+    private void signalChange() {
+        // Without a condition no thread has ever waited.
+        if (this.instanceLockCondition != null) {
+            this.instanceLockCondition.signalAll();
+        }
     }
 
     /**
@@ -165,13 +184,14 @@ public class ConcurrencyManager implements Serializable {
      */
     public void acquire(boolean forMerge) throws ConcurrencyException {
         instanceLock.lock();
+        boolean waiting = false;
         try {
             Thread currentThread = Thread.currentThread();
 
             // Waiting to acquire cache key will now start on the while loop
             // NOTE: this step bares no influence in acquiring or not acquiring locks
             // is just storing debug metadata that we can use when we detect the system is frozen in a dead lock
-            final boolean currentThreadWillEnterTheWhileWait = ((this.activeThread != null) || (this.numberOfReaders.get() > 0)) && (this.activeThread != currentThread);
+            final boolean currentThreadWillEnterTheWhileWait = ((this.activeThread != null) || (this.numberOfReaders > 0)) && (this.activeThread != currentThread);
             // PERF: only a thread that waits needs these, see the loop.
             long whileStartTimeMillis = 0L;
             DeferredLockManager lockManager = null;
@@ -179,9 +199,12 @@ public class ConcurrencyManager implements Serializable {
             if (currentThreadWillEnterTheWhileWait) {
                 putThreadAsWaitingToAcquireLockForWriting(currentThread, ACQUIRE_METHOD_NAME);
             }
-            while (((this.activeThread != null) || (this.numberOfReaders.get() > 0)) && (this.activeThread != Thread.currentThread())) {
+            while (((this.activeThread != null) || (this.numberOfReaders > 0)) && (this.activeThread != Thread.currentThread())) {
                 // Not decided by the flag above: setActiveThread does not take the instance lock, so an owner can appear late.
-                if (whileStartTimeMillis == 0L) {
+                if (!waiting) {
+                    // PERF: counted once, not for every try, as each write slows down the thread that owns the lock.
+                    waiting = true;
+                    this.numberOfWritersWaiting++;
                     //Flag the time when we start the while loop
                     whileStartTimeMillis = System.currentTimeMillis();
                     lockManager = getDeferredLockManager(currentThread);
@@ -189,8 +212,7 @@ public class ConcurrencyManager implements Serializable {
                 }
                 // This must be in a while as multiple threads may be released, or another thread may rush the acquire after one is released.
                 try {
-                    this.numberOfWritersWaiting.incrementAndGet();
-                    instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
+                    awaitChange(ConcurrencyUtil.SINGLETON.getAcquireWaitTime());
                     // Run a method that will fire up an exception if we having been sleeping for too long
                     ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
                 } catch (InterruptedException exception) {
@@ -202,11 +224,6 @@ public class ConcurrencyManager implements Serializable {
                         removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
                     }
                     throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
-                } finally {
-                    // Since above we increments the number of writers
-                    // whether or not the thread is exploded by an interrupt
-                    // we need to make sure we decrement the number of writer to not allow the code to be corrupted
-                    this.numberOfWritersWaiting.decrementAndGet();
                 }
             } // end of while loop
             // Waiting to acquire cahe key is is over
@@ -220,8 +237,12 @@ public class ConcurrencyManager implements Serializable {
                 }
             }
             this.lockedByMergeManager = forMerge;
-            this.depth.incrementAndGet();
+            incrementDepth();
         } finally {
+            // Whether or not the thread is exploded by an interrupt.
+            if (waiting) {
+                this.numberOfWritersWaiting--;
+            }
             instanceLock.unlock();
         }
     }
@@ -244,7 +265,7 @@ public class ConcurrencyManager implements Serializable {
     public boolean acquireNoWait(boolean forMerge) throws ConcurrencyException {
         instanceLock.lock();
         try {
-            if ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == Thread.currentThread())) {
+            if ((this.activeThread == null && this.numberOfReaders == 0) || (this.activeThread == Thread.currentThread())) {
                 //if I own the lock increment depth
                 acquire(forMerge);
                 return true;
@@ -266,20 +287,20 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             final Thread currentThread = Thread.currentThread();
-            if ((this.activeThread == null && this.numberOfReaders.get() == 0) || (this.activeThread == currentThread)) {
+            if ((this.activeThread == null && this.numberOfReaders == 0) || (this.activeThread == currentThread)) {
                 // if I own the lock increment depth
                 acquire(forMerge);
                 return true;
             } else {
                 try {
                     putThreadAsWaitingToAcquireLockForWriting(currentThread, ACQUIRE_WITH_WAIT_METHOD_NAME);
-                    instanceLockCondition.await(wait, TimeUnit.MILLISECONDS);
+                    awaitChange(wait);
                 } catch (InterruptedException e) {
                     return false;
                 } finally {
                     removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
                 }
-                if ((this.activeThread == null && this.numberOfReaders.get() == 0)
+                if ((this.activeThread == null && this.numberOfReaders == 0)
                         || (this.activeThread == currentThread)) {
                     acquire(forMerge);
                     return true;
@@ -301,7 +322,7 @@ public class ConcurrencyManager implements Serializable {
         instanceLock.lock();
         try {
             // Only acquire lock if active thread is null. Do not check current thread.
-            if (this.activeThread == null && this.numberOfReaders.get() == 0) {
+            if (this.activeThread == null && this.numberOfReaders == 0) {
                 // if lock is unowned increment depth
                 acquire(forMerge);
                 return true;
@@ -326,13 +347,16 @@ public class ConcurrencyManager implements Serializable {
         }
         lockManager.incrementDepth();
         instanceLock.lock();
+        boolean waiting = false;
         try {
             final long whileStartTimeMillis = System.currentTimeMillis();
-            final boolean currentThreadWillEnterTheWhileWait = this.numberOfReaders.get() != 0;
+            final boolean currentThreadWillEnterTheWhileWait = this.numberOfReaders != 0;
             if(currentThreadWillEnterTheWhileWait) {
+                waiting = true;
+                this.numberOfWritersWaiting++;
                 putThreadAsWaitingToAcquireLockForWriting(currentThread, ACQUIRE_DEFERRED_LOCK_METHOD_NAME); 
             }
-            while (this.numberOfReaders.get() != 0) {
+            while (this.numberOfReaders != 0) {
                 // There are readers of this object, wait until they are done before determining if
                 //there are any other writers.  If not we will wait on the readers for acquire.  If another
                 //thread is also waiting on the acquire then a deadlock could occur.  See bug 3049635
@@ -340,8 +364,7 @@ public class ConcurrencyManager implements Serializable {
                 //we could make the readers get a hard lock, but then we would just build a deferred lock even though
                 //the object is not being built.
                 try {
-                    this.numberOfWritersWaiting.incrementAndGet();
-                    instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
+                    awaitChange(ConcurrencyUtil.SINGLETON.getAcquireWaitTime());
                     ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
                 } catch (InterruptedException exception) {
                     // If the thread is interrupted we want to make sure we release all of the locks the thread was owning
@@ -350,11 +373,12 @@ public class ConcurrencyManager implements Serializable {
                         removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
                     }
                     throw ConcurrencyException.waitWasInterrupted(exception.getMessage());
-                } finally {
-                    this.numberOfWritersWaiting.decrementAndGet();
                 }
             }
-            if (currentThreadWillEnterTheWhileWait) {
+            if (waiting) {
+                // A late owner may make acquire() wait again. Count this writer only once.
+                this.numberOfWritersWaiting--;
+                waiting = false;
                 removeThreadNoLongerWaitingToAcquireLockForWriting(currentThread);
             }
             if ((this.activeThread == currentThread) || (!isAcquired())) {
@@ -367,6 +391,9 @@ public class ConcurrencyManager implements Serializable {
                 }
             }
         } finally {
+            if (waiting) {
+                this.numberOfWritersWaiting--;
+            }
             instanceLock.unlock();
         }
     }
@@ -424,7 +451,7 @@ public class ConcurrencyManager implements Serializable {
                 }
                 try {
                     failIfThisWaitClosesACycle(true);
-                    instanceLockCondition.await(ConcurrencyUtil.SINGLETON.getAcquireWaitTime(), TimeUnit.MILLISECONDS);
+                    awaitChange(ConcurrencyUtil.SINGLETON.getAcquireWaitTime());
                     ConcurrencyUtil.SINGLETON.determineIfReleaseDeferredLockAppearsToBeDeadLocked(this, whileStartTimeMillis, lockManager, readLockManager, ConcurrencyUtil.SINGLETON.isAllowInterruptedExceptionFired());
                 } catch (ConcurrencyException exception) {
                     // Do not release the locks of the thread: they belong to the enclosing object builds, which release
@@ -448,7 +475,7 @@ public class ConcurrencyManager implements Serializable {
             try {
                 addReadLockToReadLockManager();
             } finally {
-                this.numberOfReaders.incrementAndGet();
+                this.numberOfReaders++;
                 this.numberOfKeysAcquiredForReading++;
             }
         } finally {
@@ -578,7 +605,7 @@ public class ConcurrencyManager implements Serializable {
      * Return the current depth of the active thread.
      */
     public int getDepth() {
-        return depth.get();
+        return depth;
     }
 
     /**
@@ -586,7 +613,7 @@ public class ConcurrencyManager implements Serializable {
      * This is used to ensure that a writer is not starved.
      */
     public int getNumberOfReaders() {
-        return numberOfReaders.get();
+        return numberOfReaders;
     }
 
     /**
@@ -594,14 +621,14 @@ public class ConcurrencyManager implements Serializable {
      * This is used to ensure that a writer is not starved.
      */
     public int getNumberOfWritersWaiting() {
-        return numberOfWritersWaiting.get();
+        return numberOfWritersWaiting;
     }
 
     /**
      * Return if a thread has acquire this manager.
      */
     public boolean isAcquired() {
-        return depth.get() > 0;
+        return depth > 0;
     }
 
     /**
@@ -743,7 +770,7 @@ public class ConcurrencyManager implements Serializable {
      * Return if this manager is within a nested acquire.
      */
     public boolean isNested() {
-        return depth.get() > 1;
+        return depth > 1;
     }
 
     public void putDeferredLock(Thread thread, DeferredLockManager lockManager) {
@@ -760,18 +787,18 @@ public class ConcurrencyManager implements Serializable {
     public void release() throws ConcurrencyException {
         instanceLock.lock();
         try {
-            if (this.depth.get() == 0) {
+            if (this.depth == 0) {
                 throw ConcurrencyException.signalAttemptedBeforeWait();
             } else {
-                this.depth.decrementAndGet();
+                decrementDepth();
             }
-            if (this.depth.get() == 0) {
+            if (this.depth == 0) {
                 this.activeThread = null;
                 if (shouldTrackStack) {
                     this.stack = null;
                 }
                 this.lockedByMergeManager = false;
-                instanceLockCondition.signalAll();
+                signalChange();
             }
         } finally {
             instanceLock.unlock();
@@ -925,7 +952,7 @@ public class ConcurrencyManager implements Serializable {
     public void releaseReadLock() throws ConcurrencyException {
         instanceLock.lock();
         try {
-            if (this.numberOfReaders.get() == 0) {
+            if (this.numberOfReaders == 0) {
                 this.numberOfFailedReleasesForReading++;
                 try {
                     removeReadLockFromReadLockManager();
@@ -937,12 +964,12 @@ public class ConcurrencyManager implements Serializable {
                 try {
                     removeReadLockFromReadLockManager();
                 } finally {
-                    this.numberOfReaders.decrementAndGet();
+                    this.numberOfReaders--;
                     this.numberOfKeysReleasedForReading++;
                 }
             }
-            if (this.numberOfReaders.get() == 0) {
-                instanceLockCondition.signalAll();
+            if (this.numberOfReaders == 0) {
+                signalChange();
             }
         } finally {
             instanceLock.unlock();
@@ -1001,7 +1028,21 @@ public class ConcurrencyManager implements Serializable {
      * Set the current depth of the active thread.
      */
     protected void setDepth(int depth) {
-        this.depth.set(depth);
+        this.depth = depth;
+    }
+
+    /**
+     * Count one more acquire of the active thread.
+     */
+    protected final void incrementDepth() {
+        DEPTH.incrementAndGet(this);
+    }
+
+    /**
+     * Count one release of the active thread.
+     */
+    protected final void decrementDepth() {
+        DEPTH.decrementAndGet(this);
     }
 
     /**
@@ -1017,7 +1058,7 @@ public class ConcurrencyManager implements Serializable {
      * Track the number of readers.
      */
     protected void setNumberOfReaders(int numberOfReaders) {
-        this.numberOfReaders.set(numberOfReaders);
+        this.numberOfReaders = numberOfReaders;
     }
 
     /**
@@ -1025,7 +1066,7 @@ public class ConcurrencyManager implements Serializable {
      * This is used to ensure that a writer is not starved.
      */
     protected void setNumberOfWritersWaiting(int numberOfWritersWaiting) {
-        this.numberOfWritersWaiting.set(numberOfWritersWaiting);
+        this.numberOfWritersWaiting = numberOfWritersWaiting;
     }
 
     public void transitionToDeferredLock() {
@@ -1273,7 +1314,7 @@ public class ConcurrencyManager implements Serializable {
             // We have a problem we do not want ever see a decrement on the number of readers if we
             // are not tracing one or more predecessor add read lock keys.
             // so we will put the error message into a fresh new read lock manager
-            final int currentNumberOfReaders = this.numberOfReaders.get();
+            final int currentNumberOfReaders = this.numberOfReaders;
             final int decrementedNumberOfReaders = currentNumberOfReaders - 1;
             String errorMessage = ConcurrencyUtil.SINGLETON.readLockManagerProblem01CreateLogErrorMessageToIndicateThatCurrentThreadHasNullReadLockManagerWhileDecrementingNumberOfReaders(currentNumberOfReaders, decrementedNumberOfReaders, this);
             readLockManager = getReadLockManagerEnsureResultIsNotNull(currentThread);
@@ -1333,7 +1374,13 @@ public class ConcurrencyManager implements Serializable {
         return this.instanceLock;
     }
 
+    /**
+     * Return the condition of the instance lock. The caller must hold the instance lock.
+     */
     public Condition getInstanceLockCondition() {
+        if (this.instanceLockCondition == null) {
+            this.instanceLockCondition = this.instanceLock.newCondition();
+        }
         return this.instanceLockCondition;
     }
 

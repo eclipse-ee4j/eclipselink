@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2020 IBM Corporation. All rights reserved.
  *
@@ -78,6 +78,7 @@ import org.eclipse.persistence.queries.BatchFetchPolicy;
 import org.eclipse.persistence.queries.Call;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.FetchGroup;
+import org.eclipse.persistence.queries.LoadGroup;
 import org.eclipse.persistence.queries.ObjectBuildingQuery;
 import org.eclipse.persistence.queries.ObjectLevelModifyQuery;
 import org.eclipse.persistence.queries.ObjectLevelReadQuery;
@@ -747,9 +748,9 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
         nestedQuery.setShouldUseSerializedObjectPolicy(baseQuery.shouldUseSerializedObjectPolicy());
         if (isLockingFetchedMapping(baseQuery)) {
             nestedQuery.setShouldLockFetchedRelationships(true);
-            ObjectLevelReadQuery source = (ObjectLevelReadQuery) baseQuery;
-            if (source.getLoadGroup() != null) {
-                nestedQuery.setLoadGroup(source.getLoadGroup().getGroup(getAttributeName()));
+            LoadGroup group = ((ObjectLevelReadQuery) baseQuery).getLoadGroup(getDescriptor());
+            if (group != null) {
+                nestedQuery.setLoadGroup(group.getGroup(getAttributeName()));
             }
         }
         // Must cascade for nested partial/join attributes, the expressions must be filter to only the nested ones.
@@ -2403,9 +2404,9 @@ public abstract class ForeignReferenceMapping extends DatabaseMapping {
                 ObjectLevelReadQuery fetchedQuery = (ObjectLevelReadQuery) targetQuery;
                 fetchedQuery.setLockMode(sourceQuery.getLockMode());
                 fetchedQuery.setShouldLockFetchedRelationships(true);
-                ObjectLevelReadQuery source = (ObjectLevelReadQuery) sourceQuery;
-                if (source.getLoadGroup() != null) {
-                    fetchedQuery.setLoadGroup(source.getLoadGroup().getGroup(getAttributeName()));
+                LoadGroup group = ((ObjectLevelReadQuery) sourceQuery).getLoadGroup(getDescriptor());
+                if (group != null) {
+                    fetchedQuery.setLoadGroup(group.getGroup(getAttributeName()));
                 }
             }
 

@@ -841,7 +841,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
             cacheKey = map.getCacheKey(key, false);
         }
 
-        if ((cacheKey != null) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
+        if (CacheKey.caches(cacheKey) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
             // BUG#4772232 - The read-lock must be checked to avoid returning a partial object,
             // PERF: Just check the read-lock to avoid acquire if not locked.
             // This is ok if you get the object first, as the object cannot gc and identity is always maintained.
@@ -958,7 +958,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
             cacheKey = map.getCacheKey(key, false);
         }
 
-        if ((cacheKey != null) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
+        if (CacheKey.caches(cacheKey) && (shouldReturnInvalidatedObjects || !descriptor.getCacheInvalidationPolicy().isInvalidated(cacheKey))) {
             // PERF: Just check the read-lock to avoid acquire if not locked.
             // This is ok if you get the object first, as the object cannot gc and identity is always maintained.
             domainObject = cacheKey.getObject();
@@ -1057,7 +1057,7 @@ public class IdentityMapManager implements Serializable, Cloneable {
         }
 
         CacheKey key = map.getCacheKey(queryResultKey(query, parameters), false);
-        if ((key == null) || (shouldCheckExpiry && query.getQueryResultsCachePolicy().getCacheInvalidationPolicy().isInvalidated(key))) {
+        if (!CacheKey.caches(key) || (shouldCheckExpiry && query.getQueryResultsCachePolicy().getCacheInvalidationPolicy().isInvalidated(key))) {
             return null;
         }
         return key.getObject();

@@ -26,7 +26,9 @@ import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.queries.ExpressionQueryMechanism;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.internal.queries.StatementQueryMechanism;
+import org.eclipse.persistence.mappings.AggregateCollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.eclipse.persistence.queries.ReportQuery;
 import org.eclipse.persistence.queries.SQLCall;
 
@@ -95,27 +97,11 @@ public class SubSelectExpression extends BaseExpression {
      * INTERNAL:
      * This method creates a report query that counts the number of values in baseExpression.anyOf(attribute)
      * <p>
-     * For most queries, a ReportQuery will be created that does a simple count using an anonymous query.  In the case of
-     * a DirectCollectionMapping, the ReportQuery will use the baseExpression to create a join to the table
-     * containing the Direct fields and count based on that join.
+     * The ReportQuery does a simple count using an anonymous query. In the case of a collection table
+     * normalizeSubSelect changes it to count the rows of that table.
      */
     protected void initializeCountSubQuery(){
         if (criteriaBase != null && (subQuery.getItems() == null || subQuery.getItems().isEmpty())){
-            if (baseExpression.getSession() != null && ((ObjectExpression)baseExpression).getDescriptor() != null){
-                Class<?> sourceClass = ((ObjectExpression)baseExpression).getDescriptor().getJavaClass();
-                ClassDescriptor descriptor = baseExpression.getSession().getDescriptor(sourceClass);
-                if (descriptor != null){
-                    DatabaseMapping mapping = descriptor.getMappingForAttributeName(attribute);
-                    if (mapping != null && (mapping.isDirectCollectionMapping() || mapping.isAggregateCollectionMapping())){
-                        subQuery.setExpressionBuilder(baseExpression.getBuilder());
-                        subQuery.setReferenceClass(sourceClass);
-                        if (mapping.isDirectCollectionMapping() || subQuery.getItems().isEmpty()) {
-                            subQuery.addCount(attribute, baseExpression.anyOf(attribute), returnType);
-                        }
-                        return;
-                    }
-                }
-             }
             // Use an anonymous subquery that will get its reference class
             // set during SubSelectExpression.normalize.
              subQuery.addCount("COUNT", subQuery.getExpressionBuilder(), returnType);
@@ -235,6 +221,7 @@ public class SubSelectExpression extends BaseExpression {
             return this;
         }
         this.hasBeenNormalized = true;
+        boolean countsCollectionTable = false;
         normalizer.getStatement().setRequiresAliases(true);
         // Anonymous subqueries: The following is to support sub-queries created
         // on the fly by OSQL Expressions isEmpty(), isNotEmpty(), size().
@@ -250,7 +237,13 @@ public class SubSelectExpression extends BaseExpression {
             }
             if (criteria.isRelationExpression()) {
                 Expression rightChild = ((RelationExpression)criteria).getSecondChild();
-                if (rightChild.isQueryKeyExpression()) {
+                // Only the generated counts have a criteria base, a sub-query of the user can have a criteria of the same form.
+                DatabaseField ownerKey = this.criteriaBase != null && rightChild.isQueryKeyExpression()
+                        ? getCollectionTableOwnerKey(((QueryKeyExpression)rightChild).getMapping()) : null;
+                if (ownerKey != null) {
+                    countCollectionTableRows((QueryKeyExpression)rightChild, ownerKey);
+                    countsCollectionTable = true;
+                } else if (rightChild.isQueryKeyExpression()) {
                     ClassDescriptor descriptor = ((QueryKeyExpression)rightChild).getDescriptor();
                     // descriptor will be null here for query key expressions
                     if (descriptor ==null){
@@ -267,6 +260,11 @@ public class SubSelectExpression extends BaseExpression {
         if (!getSubQuery().isCallQuery()) {
             SQLSelectStatement statement = (SQLSelectStatement)((StatementQueryMechanism)getSubQuery().getQueryMechanism()).getSQLStatement();
 
+            if (countsCollectionTable) {
+                // The parent statement already has the criteria of the owner's descriptor (inheritance, tenant).
+                statement.setWhereClause(null);
+            }
+
             // setRequiresAliases was already set for parent statement.
             statement.setRequiresAliases(true);
             statement.setParentStatement(normalizer.getStatement());
@@ -277,6 +275,37 @@ public class SubSelectExpression extends BaseExpression {
             }
         }
         return this;
+    }
+
+    /**
+     * Return the first foreign key field to the owner in the table of a collection of basic values or embeddables,
+     * or {@code null} for any other mapping.
+     */
+    private static DatabaseField getCollectionTableOwnerKey(DatabaseMapping mapping) {
+        if (mapping instanceof DirectCollectionMapping directCollection) {
+            return directCollection.getReferenceKeyFields().get(0);
+        } else if (mapping instanceof AggregateCollectionMapping aggregateCollection) {
+            return aggregateCollection.getTargetForeignKeyFields().get(0);
+        }
+        return null;
+    }
+
+    /**
+     * Count the rows of the collection table that belong to the owner in the parent statement.
+     * The elements have no identity, so the sub-query cannot select them as objects. It uses the builder
+     * of the parent statement instead, which leaves the collection table as the only table of the sub-query.
+     */
+    private void countCollectionTableRows(QueryKeyExpression collection, DatabaseField ownerKey) {
+        // The parent statement can use the same expression, e.g. to select the size, and has its own alias for the table.
+        QueryKeyExpression countedCollection = new QueryKeyExpression(collection.getName(), collection.getBaseExpression());
+        countedCollection.doQueryToManyRelationship();
+        ExpressionBuilder builder = collection.getBuilder();
+        subQuery.setSelectionCriteria(null);
+        subQuery.setExpressionBuilder(builder);
+        subQuery.setReferenceClass(builder.getQueryClass());
+        ReportItem count = new CollectionTableCount(countedCollection.getField(ownerKey).count());
+        count.setResultType(returnType);
+        subQuery.setItems(new ArrayList<>(List.of(count)));
     }
 
     /**
@@ -557,5 +586,20 @@ public class SubSelectExpression extends BaseExpression {
             expression.returnType = returnType;
         }
         return expression;
+    }
+
+    /**
+     * The count of the rows in a collection table. Its expression already uses the builder of the parent statement.
+     * Rebuilding it on that builder would replace the collection with one that the parent statement joins.
+     */
+    private static final class CollectionTableCount extends ReportItem {
+        private CollectionTableCount(Expression count) {
+            super("COUNT", count);
+        }
+
+        @Override
+        public void initialize(ReportQuery query) {
+            // The count has no mapping and no joined attributes.
+        }
     }
 }
