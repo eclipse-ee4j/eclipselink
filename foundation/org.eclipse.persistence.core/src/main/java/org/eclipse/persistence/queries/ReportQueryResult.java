@@ -90,7 +90,7 @@ public class ReportQueryResult implements Serializable, Map {
     private List<Object> distinctKeySegments;
     private int previousEntryEnd;
 
-    /** A direct-map ENTRY is a pair of values, not a delimited string or an Association identity. */
+    /** An ENTRY is a pair of values, not a delimited string or an Association identity. */
     static final class DistinctEntryKey implements Serializable {
         private static final long serialVersionUID = 1L;
         private final Object[] values;
@@ -316,9 +316,7 @@ public class ReportQueryResult implements Serializable, Map {
                         && entry.shouldReturnMapEntry();
                 Object entryKey = null;
                 if (mapEntry) {
-                    DirectCollectionMapping collection = (DirectCollectionMapping) mapping;
-                    List<DatabaseField> keyFields = collection.getContainerPolicy().getAdditionalFieldsForJoin(collection);
-                    int end = itemIndex + collection.getSelectFields().size() + (keyFields == null ? 0 : keyFields.size());
+                    int end = itemIndex + item.getSelectionSize(query);
                     if (end > rowSize) {
                         throw QueryException.reportQueryResultSizeMismatch(end, rowSize);
                     }
@@ -333,11 +331,7 @@ public class ReportQueryResult implements Serializable, Map {
                 // GF_ISSUE_395+
                 if (this.key != null) {
                     if (mapEntry) {
-                        if (distinctKeySegments == null) {
-                            distinctKeySegments = new ArrayList<>();
-                        }
-                        distinctKeySegments.add(this.key.substring(previousEntryEnd));
-                        distinctKeySegments.add(new DistinctEntryKey(entryKey, value));
+                        addDistinctEntry(entryKey, value);
                     }
                     this.key.append(value);
                     this.key.append("_");
@@ -362,7 +356,7 @@ public class ReportQueryResult implements Serializable, Map {
                 int subRowEnd = rowSize;
                 if (mapping != null && mapping.isAggregateObjectMapping() && !item.hasJoining()) {
                     // Same width as used for the item offset in DatasourceCallQueryMechanism.computeAndSetItemOffset.
-                    subRowEnd = Math.min(itemIndex + item.getAggregateSelectionSize(), rowSize);
+                    subRowEnd = Math.min(itemIndex + item.getSelectionSize(query), rowSize);
                 }
                 AbstractRecord subRow = row;
                 // Check if the sub-row is the whole row, then avoid building a subRow.
@@ -420,10 +414,19 @@ public class ReportQueryResult implements Serializable, Map {
                 // GF_ISSUE_395
                 if (this.key != null) {
                     Object primaryKey = descriptor.getObjectBuilder().extractPrimaryKeyFromRow(subRow, query.getSession());
+                    boolean mapEntry = item.getAttributeExpression() instanceof MapEntryExpression entry && entry.shouldReturnMapEntry();
+                    if (mapEntry) {
+                        // The same value can have several keys, whose columns are the last ones of the item
+                        int end = itemIndex + item.getSelectionSize(query);
+                        addDistinctEntry(row.getValues().subList(end - item.getCollectionFieldCount(), end).toArray(), primaryKey);
+                    }
                     if (primaryKey != null){//GF3233 NPE is caused by processing the null PK being extracted from referenced target with null values in database.
                         this.key.append(primaryKey);
                     }
                     this.key.append("_");
+                    if (mapEntry) {
+                        previousEntryEnd = this.key.length();
+                    }
                 }
             } else {
                 value = row.getValues().get(itemIndex);
@@ -445,6 +448,15 @@ public class ReportQueryResult implements Serializable, Map {
             }
         }
         return value;
+    }
+
+    /** Entries are compared by their key and value, the items before this one by the text collected so far. */
+    private void addDistinctEntry(Object entryKey, Object value) {
+        if (distinctKeySegments == null) {
+            distinctKeySegments = new ArrayList<>();
+        }
+        distinctKeySegments.add(this.key.substring(previousEntryEnd));
+        distinctKeySegments.add(new DistinctEntryKey(entryKey, value));
     }
 
     private static void registerBatchRows(BatchFetchPolicy policy, ClassDescriptor descriptor, List<AbstractRecord> rows) {

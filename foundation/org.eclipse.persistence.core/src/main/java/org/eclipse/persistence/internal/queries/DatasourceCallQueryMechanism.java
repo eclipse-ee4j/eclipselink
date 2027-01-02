@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 1998, 2024 IBM Corporation. All rights reserved.
  *
@@ -30,14 +30,12 @@ import org.eclipse.persistence.exceptions.QueryException;
 import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.databaseaccess.DatabaseCall;
 import org.eclipse.persistence.internal.databaseaccess.DatasourceCall;
-import org.eclipse.persistence.internal.expressions.MapEntryExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
 import org.eclipse.persistence.internal.helper.DatabaseTable;
 import org.eclipse.persistence.internal.helper.EntityAgentProperties;
 import org.eclipse.persistence.internal.sessions.AbstractRecord;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.mappings.DatabaseMapping.WriteType;
-import org.eclipse.persistence.mappings.DirectCollectionMapping;
 import org.eclipse.persistence.queries.ConstructorReportItem;
 import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.queries.DeleteAllQuery;
@@ -800,23 +798,10 @@ public class DatasourceCallQueryMechanism extends DatabaseQueryMechanism {
                 item.setResultIndex(itemOffset);
                 if (item.getAttributeExpression() != null) {
                     if (item.hasJoining()){
-                        itemOffset = item.getJoinedAttributeManager().computeJoiningMappingIndexes(true, getSession(), itemOffset);
+                        // The joined attributes follow the key or order column of the item
+                        itemOffset = item.getJoinedAttributeManager().computeJoiningMappingIndexes(true, getSession(), itemOffset + item.getCollectionFieldCount());
                     } else {
-                        if (item.getDescriptor() != null) {
-                            itemOffset += item.getDescriptor().getAllSelectionFields(query).size();
-                        } else {
-                            if (item.getMapping() != null && item.getMapping().isAggregateObjectMapping()) {
-                                itemOffset += item.getAggregateSelectionSize();
-                            } else if (item.getMapping() != null && item.getMapping().isDirectCollectionMapping()
-                                    && item.getAttributeExpression() instanceof MapEntryExpression entry
-                                    && entry.shouldReturnMapEntry()) {
-                                DirectCollectionMapping collection = (DirectCollectionMapping) item.getMapping();
-                                List<DatabaseField> keyFields = collection.getContainerPolicy().getAdditionalFieldsForJoin(collection);
-                                itemOffset += collection.getSelectFields().size() + (keyFields == null ? 0 : keyFields.size());
-                            } else {
-                                ++itemOffset; //only a single attribute can be selected
-                            }
-                        }
+                        itemOffset += item.getSelectionSize(query);
                     }
                 }
             }

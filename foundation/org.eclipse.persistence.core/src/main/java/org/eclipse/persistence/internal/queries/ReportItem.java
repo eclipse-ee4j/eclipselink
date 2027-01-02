@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2026 Oracle and/or its affiliates. All rights reserved.
  * Copyright (c) 2019 IBM Corporation. All rights reserved.
  *
@@ -22,9 +22,12 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.expressions.ExpressionBuilder;
 import org.eclipse.persistence.internal.expressions.FieldExpression;
 import org.eclipse.persistence.internal.expressions.FunctionExpression;
+import org.eclipse.persistence.internal.expressions.ObjectExpression;
 import org.eclipse.persistence.internal.expressions.QueryKeyExpression;
 import org.eclipse.persistence.internal.helper.DatabaseField;
+import org.eclipse.persistence.mappings.CollectionMapping;
 import org.eclipse.persistence.mappings.DatabaseMapping;
+import org.eclipse.persistence.mappings.foundation.MapKeyMapping;
 import org.eclipse.persistence.queries.LoadGroup;
 import org.eclipse.persistence.queries.ReportQuery;
 
@@ -76,6 +79,9 @@ public class ReportItem implements Cloneable, java.io.Serializable {
 
     /** Additional columns selected for the relationships of an aggregate projection. */
     private int aggregateOwnerFieldCount;
+
+    /** Additional columns selected for a joined collection, its map key or order column. */
+    private int collectionFieldCount;
 
     public ReportItem() {
         super();
@@ -180,9 +186,46 @@ public class ReportItem implements Cloneable, java.io.Serializable {
         }
     }
 
-    /** Width of the aggregate's row, including its relationship source keys. */
-    public int getAggregateSelectionSize() {
-        return mapping.getFields().size() + aggregateOwnerFieldCount;
+    /**
+     * INTERNAL:
+     * Return the number of columns selected for this item, without those of its joined attributes. It must match the
+     * fields which the expression selects: a joined map also selects its key and an ordered list its order column.
+     */
+    public int getSelectionSize(ReportQuery query) {
+        if (descriptor != null) {
+            return descriptor.getAllSelectionFields(query).size() + collectionFieldCount;
+        }
+        if (mapping == null) {
+            return 1;
+        }
+        if (attributeExpression.isMapEntryExpression() && !mapping.isCollectionMapping()) {
+            // The key of a map, which has its own mapping
+            return ((MapKeyMapping)mapping).getAllFieldsForMapKey().size() + aggregateOwnerFieldCount;
+        }
+        if (mapping.isAggregateObjectMapping()) {
+            // Includes the source keys of its relationships
+            return mapping.getFields().size() + aggregateOwnerFieldCount;
+        }
+        if (mapping.isCollectionMapping() && attributeExpression.isQueryKeyExpression()) {
+            int valueSize = mapping.isDirectCollectionMapping()
+                    ? mapping.getSelectFields().size() : mapping.getReferenceDescriptor().getAllSelectionFields(query).size();
+            return valueSize + collectionFieldCount;
+        }
+        return 1;
+    }
+
+    /**
+     * INTERNAL:
+     * Return the number of columns selected for the map key or order column of a joined collection. They follow the
+     * columns of the value and precede those of its joined attributes.
+     */
+    public int getCollectionFieldCount() {
+        return collectionFieldCount;
+    }
+
+    private static int countAdditionalFields(CollectionMapping mapping) {
+        List<DatabaseField> fields = mapping.getContainerPolicy().getAdditionalFieldsForJoin(mapping);
+        return fields == null ? 0 : fields.size();
     }
 
     public String getName() {
@@ -245,8 +288,15 @@ public class ReportItem implements Cloneable, java.io.Serializable {
                         }
                     }
                 } else {
+                    this.collectionFieldCount = this.attributeExpression.isQueryKeyExpression() && mapping instanceof CollectionMapping
+                            ? countAdditionalFields((CollectionMapping)mapping) : 0;
                     if (mapping.isAbstractDirectMapping() || this.attributeExpression.isMapEntryExpression() || mapping.isAggregateObjectMapping() || mapping.isDirectCollectionMapping()){
                             setMapping(mapping);
+                            if (this.attributeExpression.isMapEntryExpression() && mapping.isCollectionMapping()
+                                    && mapping.getReferenceDescriptor() != null && mapping.getReferenceDescriptor().hasInheritance()) {
+                                // The entry selects the fields of the value, which can be a subclass with its own table
+                                ((ObjectExpression)((QueryKeyExpression)this.attributeExpression).getBaseExpression()).setShouldUseOuterJoinForMultitableInheritance(true);
+                            }
                     //Bug4942640  Widen the check to support collection mapping too
                     } else if (mapping.isForeignReferenceMapping()) {
                         // DirectCollectionMapping doesn't have reference descriptor
