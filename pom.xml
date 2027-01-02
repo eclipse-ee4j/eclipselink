@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
 
-    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+    Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2019, 2025 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -895,6 +895,30 @@ mvn clean install -Ptest1 \
     <profiles>
         <!--Testing database profiles-->
         <!--TODO simplify properties part db.driver.XXXX to load it from file-->
+        <!--Embedded in-memory Derby: no server, each test JVM gets its own database,
+            so test modules don't share a port or a schema and can run in parallel (mvn -T).
+            The default derby profile shares one network server, don't combine it with -T.
+            The Maven daemon (mvnd) builds in parallel, so it uses this profile by default: only the daemon sets
+            mvnd.home. Must stay before the other database profiles, so that one chosen with -P wins.-->
+        <profile>
+            <id>derby-inmemory</id>
+            <activation>
+                <property>
+                    <name>mvnd.home</name>
+                </property>
+            </activation>
+            <properties>
+                <test.properties.file>${user.home}/${test.derby-inmemory.properties.file}</test.properties.file>
+                <test.properties.fileName>${test.derby-inmemory.properties.file}</test.properties.fileName>
+                <test.database>derby</test.database>
+                <!--Used by sql-maven-plugin-->
+                <db.driver.groupId>org.apache.derby</db.driver.groupId>
+                <db.driver.artifactId>derby</db.driver.artifactId>
+                <db.driver.version>${derby.version}</db.driver.version>
+                <test.skip.in-memory.db>true</test.skip.in-memory.db>
+            </properties>
+        </profile>
+
         <profile>
             <id>derby</id>
             <activation>
@@ -908,23 +932,7 @@ mvn clean install -Ptest1 \
                 <db.driver.groupId>org.apache.derby</db.driver.groupId>
                 <db.driver.artifactId>derbyclient</db.driver.artifactId>
                 <db.driver.version>${derby.version}</db.driver.version>
-            </properties>
-        </profile>
-
-        <!--Embedded in-memory Derby: no server, each test JVM gets its own database,
-            so test modules don't share a port or a schema and can run in parallel (mvn -T).
-            The default derby profile shares one network server, don't combine it with -T.-->
-        <profile>
-            <id>derby-inmemory</id>
-            <properties>
-                <test.properties.file>${user.home}/${test.derby-inmemory.properties.file}</test.properties.file>
-                <test.properties.fileName>${test.derby-inmemory.properties.file}</test.properties.fileName>
-                <test.database>derby</test.database>
-                <!--Used by sql-maven-plugin-->
-                <db.driver.groupId>org.apache.derby</db.driver.groupId>
-                <db.driver.artifactId>derby</db.driver.artifactId>
-                <db.driver.version>${derby.version}</db.driver.version>
-                <test.skip.in-memory.db>true</test.skip.in-memory.db>
+                <test.skip.in-memory.db>false</test.skip.in-memory.db>
             </properties>
         </profile>
 
